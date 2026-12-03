@@ -3,7 +3,7 @@
 /// Messages describe only what went wrong. They omit secrets, auth keys, SAS values, names, addresses, and paths.
 public enum PairingError: Error, Sendable, Equatable {
     /// An unusable value. The node device is not `.inProcess`, the port is zero or in use, the lifetime is outside 1–3600 seconds, the device name
-    /// is not 1–64 bytes of displayable text, or the OS socket's `localAddress` is outside the tailnet range.
+    /// is not 1–64 bytes of displayable text, or the OS socket address list is empty or contains an address outside the tailnet ranges.
     case invalidConfiguration(String)
     /// The auth key supplied to `openOffer` cannot be put in a link (including wrapped keys, contract behavior O2).
     case invalidAuthKey
@@ -18,7 +18,7 @@ public enum PairingError: Error, Sendable, Equatable {
     case storeWriteFailed
     /// The host's `challenge` did not arrive within 60 seconds (name lookup failed, no route, or the host does not know this node yet).
     case unreachable
-    /// The OS socket became ready, but its numeric local endpoint address differs from `localAddress` or its numeric remote endpoint is outside the
+    /// The OS socket became ready, but its numeric local endpoint address matches none of the supplied addresses or its numeric remote endpoint is outside the
     /// tailnet ranges. This occurs before any pairing payload is sent. DNS resolution and TCP setup may already have happened.
     /// If the dial never becomes ready or numeric endpoints remain unavailable, the result is `unreachable` after the retry window.
     case notOnTailnet

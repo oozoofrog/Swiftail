@@ -161,7 +161,7 @@ struct JoinerDriverTests {
         // The OS socket dial has no endpoint injection seam. Apply its endpoint check at the driver's injected dial boundary.
         let error = await pairingError {
             try await PairingJoiner.join(Sample.offer(), deviceName: "rd-phone-5e6f7a8b", awaitingApproval: { _ in }) {
-                guard endpoints.isOnTailnet(localAddress: localAddress) else { return .failed(.notOnTailnet) }
+                guard endpoints.isOnTailnet(localAddresses: [localAddress]) else { return .failed(.notOnTailnet) }
                 return .connected(peer, endpoints)
             }
         }

@@ -40,7 +40,7 @@ struct TailnetPairingTransport: PairingTransport {
 final class SocketPairingTransport: PairingTransport {
     /// The amount read at a time. Every protocol message is smaller.
     private static let maximumReadLength = 4096
-    private static let log = Logger(subsystem: "Swiftail", category: "pairing")
+    static let log = Logger(subsystem: "Swiftail", category: "pairing")
 
     private let connection: NWConnection
 
@@ -50,24 +50,23 @@ final class SocketPairingTransport: PairingTransport {
 
     /// A plaintext TCP connection dialed to `host:port`. The OS resolves names (MagicDNS when the tunnel is connected).
     ///
-    /// - Parameter isIPv4: The IP version to use. Dial only with the same version as this device's tailnet address so the local endpoint can be compared with it.
-    convenience init(host: String, port: NWEndpoint.Port, isIPv4: Bool) {
-        self.init(NWConnection(host: NWEndpoint.Host(host), port: port, using: Self.parameters(isIPv4: isIPv4)))
+    /// Uses only address families for which the tunnel has supplied a local address.
+    convenience init(host: String, port: NWEndpoint.Port, localAddresses: [SwiftailBase.IPAddress]) {
+        self.init(NWConnection(host: NWEndpoint.Host(host), port: port, using: Self.parameters(for: localAddresses)))
     }
 
-    /// The dial parameters: TCP without delay, pinned to one IP version (which also filters DNS answers to that version).
-    ///
     /// Restricts no interface types. Network.framework counts a path through a VPN as using the VPN's underlying interface
     /// (`nw_path_uses_interface_type`: "routing through a tunnel that goes over a physical interface"), so prohibiting Wi-Fi and cellular
     /// also prohibits the packet tunnel's path and the connection stays in `waiting` (contract J2, gate 13 status). Requiring `.other` is no restriction
     /// at all (`nw_parameters_get_required_interface_type` returns `other` when none is set). The joiner instead checks the ready connection's
     /// endpoints before sending anything (J2).
-    static func parameters(isIPv4: Bool) -> NWParameters {
+    static func parameters(for localAddresses: [SwiftailBase.IPAddress]) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcp)
-        if let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
-            ip.version = isIPv4 ? .v4 : .v6
+        if let first = localAddresses.first, localAddresses.allSatisfy({ $0.isIPv4 == first.isIPv4 }),
+           let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options {
+            ip.version = first.isIPv4 ? .v4 : .v6
         }
         return parameters
     }
@@ -78,27 +77,34 @@ final class SocketPairingTransport: PairingTransport {
 
     /// Starts the connection and waits for readiness. Returns true when ready.
     ///
-    /// On refusal or name resolution failure, `NWConnection` stays in `waiting` and retries on its own. The caller handles redialing
-    /// (contract behavior J1), so treat this as a failure here. Logs each state change (see `logState(_:path:)`).
+    /// A waiting connection can recover on a path change. Retry it after one second as well, since a
+    /// listener or DNS record can become available without a path change. J1 bounds the entire dial.
     func open() async -> Bool {
-        let (states, continuation) = AsyncStream.makeStream(of: Bool.self)
+        let (states, continuation) = AsyncStream.makeStream(of: NWConnection.State.self)
         let connection = connection
-        connection.stateUpdateHandler = { state in
-            Self.logState(state, path: connection.currentPath)
-            switch state {
-            case .ready: continuation.yield(true)
-            case .waiting, .failed, .cancelled: continuation.yield(false)
-            default: break
+        let queue = DispatchQueue(label: "Swiftail.Pairing")
+        connection.stateUpdateHandler = { [weak connection] state in
+            Self.logState(state, path: connection?.currentPath)
+            continuation.yield(state)
+            if case .waiting = state {
+                // Network.framework ignores restart() unless this connection is still waiting.
+                queue.asyncAfter(deadline: .now() + .seconds(1)) { [weak connection] in connection?.restart() }
             }
         }
-        connection.start(queue: DispatchQueue(label: "Swiftail.Pairing"))
-        var isReady = false
+        connection.start(queue: queue)
+        defer { connection.stateUpdateHandler = nil }
+        return await Self.waitForReady(states)
+    }
+
+    static func waitForReady(_ states: AsyncStream<NWConnection.State>) async -> Bool {
         for await state in states {
-            isReady = state
-            break
+            switch state {
+            case .ready: return !Task.isCancelled
+            case .failed, .cancelled: return false
+            default: continue
+            }
         }
-        connection.stateUpdateHandler = nil
-        return isReady
+        return false
     }
 
     /// The two endpoints of the ready connection (local, remote), or nil if they are not IP addresses.

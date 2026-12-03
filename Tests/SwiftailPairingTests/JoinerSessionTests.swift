@@ -319,18 +319,18 @@ struct JoinerSessionTests {
     func requiresLocalAddressAndTailnetPeer() throws {
         let local = try #require(IPAddress("100.64.0.2"))
         let local6 = try #require(IPAddress("fd7a:115c:a1e0::2"))
-        #expect(try Sample.endpoints().isOnTailnet(localAddress: local))
-        #expect(try Sample.endpoints(joiner: "[::ffff:100.64.0.2]:49152").isOnTailnet(localAddress: local))
+        #expect(try Sample.endpoints().isOnTailnet(localAddresses: [local]))
+        #expect(try Sample.endpoints(joiner: "[::ffff:100.64.0.2]:49152").isOnTailnet(localAddresses: [local]))
         #expect(
             try Sample.endpoints(joiner: "[fd7a:115c:a1e0::2]:49152", host: "[fd7a:115c:a1e0::1]:4747")
-                .isOnTailnet(localAddress: local6))
+                .isOnTailnet(localAddresses: [local6]))
 
         // A local network uses the same range with the tunnel off. Both endpoints are in 100.64.0.0/10, but the local endpoint is not this device's address.
-        #expect(try !Sample.endpoints(joiner: "100.64.0.77:49152").isOnTailnet(localAddress: local))
-        #expect(try !Sample.endpoints(joiner: "[fd7a:115c:a1e0::2]:49152").isOnTailnet(localAddress: local))
-        #expect(try !Sample.endpoints(joiner: "192.168.0.7:49152").isOnTailnet(localAddress: local))
-        #expect(try !Sample.endpoints(host: "203.0.113.5:4747").isOnTailnet(localAddress: local))
-        #expect(try !Sample.endpoints(host: "192.168.0.1:4747").isOnTailnet(localAddress: local))
+        #expect(try !Sample.endpoints(joiner: "100.64.0.77:49152").isOnTailnet(localAddresses: [local]))
+        #expect(try !Sample.endpoints(joiner: "[fd7a:115c:a1e0::2]:49152").isOnTailnet(localAddresses: [local]))
+        #expect(try !Sample.endpoints(joiner: "192.168.0.7:49152").isOnTailnet(localAddresses: [local]))
+        #expect(try !Sample.endpoints(host: "203.0.113.5:4747").isOnTailnet(localAddresses: [local]))
+        #expect(try !Sample.endpoints(host: "192.168.0.1:4747").isOnTailnet(localAddresses: [local]))
     }
 
     @Test("A localAddress outside the tailnet range prevents dialing and returns invalidConfiguration", arguments: ["192.168.0.7", "127.0.0.1", "100.128.0.1", "fe80::1"])

@@ -83,34 +83,64 @@ public enum PairingJoiner {
         awaitingApproval: @escaping @Sendable (_ confirmationCode: String) -> Void = { _ in }
     ) async throws(PairingError) -> PairedHost {
         try await pair(
-            with: offer, deviceName: deviceName, localAddress: localAddress, requiringTunnel: true,
+            with: offer, deviceName: deviceName, localAddresses: [localAddress], awaitingApproval: awaitingApproval)
+    }
+
+    /// Joins using an OS socket and the device's addresses from the tunnel node's `status.addresses`.
+    ///
+    /// Pass both families when available so Network.framework can select a working path. Before sending
+    /// `hello`, the local endpoint must match a supplied address and the remote endpoint must be in the
+    /// tailnet ranges. IPv4-mapped IPv6 addresses compare as IPv4.
+    /// - Throws: The same errors as the single-address overload, including `invalidConfiguration` if the
+    ///   list is empty or contains an address outside the tailnet ranges.
+    public static func pair(
+        with offer: PairingOffer, deviceName: String, localAddresses: [SwiftailBase.IPAddress],
+        awaitingApproval: @escaping @Sendable (_ confirmationCode: String) -> Void = { _ in }
+    ) async throws(PairingError) -> PairedHost {
+        try await joinOverSocket(
+            offer, deviceName: deviceName, localAddresses: localAddresses, requiringTunnel: true,
             awaitingApproval: awaitingApproval)
     }
 
-    /// Joins using an OS socket. Only loopback tests turn off `requiringTunnel` (which is internal). Turning it off skips the range checks.
-    /// The local endpoint must still match `localAddress`.
+    /// Loopback tests disable only the range checks. The source address must still match.
     static func pair(
-        with offer: PairingOffer, deviceName: String, localAddress suppliedAddress: SwiftailBase.IPAddress,
-        requiringTunnel: Bool,
+        with offer: PairingOffer, deviceName: String, localAddress: SwiftailBase.IPAddress, requiringTunnel: Bool,
         awaitingApproval: @escaping @Sendable (_ confirmationCode: String) -> Void
     ) async throws(PairingError) -> PairedHost {
-        let localAddress = suppliedAddress.unmappedIPv4
-        guard !requiringTunnel || localAddress.isTailscaleAddress else {
-            throw .invalidConfiguration("localAddress must be this device's tailnet address")
+        try await joinOverSocket(
+            offer, deviceName: deviceName, localAddresses: [localAddress], requiringTunnel: requiringTunnel,
+            awaitingApproval: awaitingApproval)
+    }
+
+    private static func joinOverSocket(
+        _ offer: PairingOffer, deviceName: String, localAddresses suppliedAddresses: [SwiftailBase.IPAddress],
+        requiringTunnel: Bool, awaitingApproval: @escaping @Sendable (String) -> Void
+    ) async throws(PairingError) -> PairedHost {
+        let localAddresses = suppliedAddresses.map(\.unmappedIPv4)
+        guard !localAddresses.isEmpty, !requiringTunnel || localAddresses.allSatisfy(\.isTailscaleAddress) else {
+            throw .invalidConfiguration("Supply this device's tailnet addresses")
         }
         return try await join(offer, deviceName: deviceName, awaitingApproval: awaitingApproval) {
             guard let port = NWEndpoint.Port(rawValue: offer.port), port.rawValue != 0 else {
                 return .failed(.invalidConfiguration("The port must be nonzero"))
             }
-            let transport = SocketPairingTransport(host: offer.host, port: port, isIPv4: localAddress.isIPv4)
-            guard await transport.open(), let ends = transport.endpoints else {
+            let transport = SocketPairingTransport(host: offer.host, port: port, localAddresses: localAddresses)
+            guard await transport.open() else {
+                await transport.close()
+                return .unreachable
+            }
+            guard let ends = transport.endpoints else {
+                SocketPairingTransport.log.info("Ready pairing socket has no numeric endpoint pair")
                 await transport.close()
                 return .unreachable
             }
             let endpoints = PairingEndpoints(joiner: ends.local, host: ends.remote)
             // This check is what keeps pairing off other networks: `attempt` sends `hello` only after `.connected`.
-            guard requiringTunnel ? endpoints.isOnTailnet(localAddress: localAddress) : endpoints.isLocal(localAddress)
-            else {
+            let verified = requiringTunnel
+                ? endpoints.isOnTailnet(localAddresses: localAddresses)
+                : localAddresses.contains(where: endpoints.isLocal)
+            guard verified else {
+                SocketPairingTransport.log.info("Ready pairing socket failed endpoint validation")
                 await transport.close()
                 return .failed(.notOnTailnet)
             }

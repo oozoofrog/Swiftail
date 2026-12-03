@@ -10,13 +10,13 @@ struct PairingEndpoints: Sendable, Equatable {
     var host: IPEndpoint
 
     /// Checks whether an OS socket connection can be treated as having traversed the tunnel (contract behavior J2). The local endpoint must be this device's
-    /// tailnet address, `localAddress`, and the remote endpoint must be in the same tailnet ranges used by the engine.
+    /// tailnet address, as reported by the tunnel, and the remote endpoint must be in the same tailnet ranges used by the engine.
     ///
     /// The OS socket joiner relies on the OS for name resolution and routing. A range check alone would allow connections leaving through a local
     /// network that uses the same range (carrier NAT or router) while the tunnel is off. WireGuard did not authenticate that connection, so withhold
     /// hello. Compare the local endpoint with the app-supplied value to determine whether it is the tunnel address.
-    func isOnTailnet(localAddress: IPAddress) -> Bool {
-        isLocal(localAddress) && Self.isTailnetAddress(host.address)
+    func isOnTailnet(localAddresses: [IPAddress]) -> Bool {
+        localAddresses.contains(where: isLocal) && Self.isTailnetAddress(host.address)
     }
 
     /// Checks whether the local endpoint is `address`. Treats IPv4 and its IPv4-mapped IPv6 form as the same address.
