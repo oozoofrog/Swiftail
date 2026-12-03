@@ -299,7 +299,7 @@ What gate (a) does not cover: the test control server's auth keys have no expira
 Gate (b), real environment (requires the owner's OAuth client):
 
 12. Create a key with the real management API. Use it to join a real tailnet as a new node and pair. Check whether `whoIs` answers for the tagged node.
-13. Pair from an iPhone app (tunnel extension) through an OS socket. Passed on Wi-Fi. Cellular pending.
+13. Pair from the containing app through a packet tunnel using an OS socket. Passed on an iPhone over Wi-Fi and on an iPad using an iPhone cellular hotspot.
 
 ### Gate 13 Status (2026-11-19, First Adopter, Real iPhone)
 
@@ -307,11 +307,22 @@ The first adopter tested pin `57ad407` on a real iPhone with the node in a packe
 
 **Passed on Wi-Fi.** The host received the request within a few seconds of the tunnel coming up, in one attempt with no visible retries. Both sides displayed the same six-digit SAS. The host approved, the device appeared in the paired-peer list, and the phone returned to its normal connected state. The same device and flow timed out twice after 60 seconds on `5dc8152`, before the fix in `e6ca87c`.
 
-Cellular and a Console capture of the `Swiftail`/`pairing` diagnostics are pending. The `NWConnection` `.waiting` diagnosis on the old pin is inferred from the SDK documentation (J2).
+This Wi-Fi run did not capture the socket state transitions. The `NWConnection` `.waiting` diagnosis on the old pin is inferred from the SDK documentation (J2).
 
 ### Gate 13 Status (2026-12-03, First Adopter, Real iPad)
 
-On an iPhone cellular hotspot with the packet tunnel connected, the first adopter reported that Safari reached the pairing listener by MagicDNS name and by IPv4 literal in about 100 ms. With pin `57ad407`, pairing to the same name and port using the single IPv4 address returned `.unreachable` after 60 seconds. The host logged peer path activity but no accepted pairing connection during the attempt. No containing-app socket state trace was available. Which state or address selection caused the device timeout remains unverified, as does the outcome with the revised dialer.
+On an iPhone cellular hotspot with the packet tunnel connected, the first adopter reported that Safari reached the pairing listener by MagicDNS name and by IPv4 literal in about 100 ms. With pin `57ad407`, pairing to the same name and port using the single IPv4 address returned `.unreachable` after 60 seconds. The host logged peer path activity but no accepted pairing connection during the attempt. No containing-app socket state trace was available. The cause of the timeout on that build remains unverified.
+
+**Passed on the same iPad and hotspot.** The first adopter retested with RemoteDebugPhone 0.2.0 (78) and Swiftail `5a610bf`. The app passed one IPv4 and one IPv6 address from the tunnel node's `status.addresses`. Times are relative to the call to `pair(with:deviceName:localAddresses:awaitingApproval:)`.
+
+| Elapsed | Observed event |
+| --- | --- |
+| 0.44 s | The host accepted the TCP connection on port 4747 and its pairing listener accepted the connection. |
+| 0.48 s | The host verified the proof and requested app approval. |
+| 0.49 s | The client entered `awaitingApproval`. The six-digit SAS matched on both devices. |
+| 9.37 s | After approval, the host closed the connection with the result `Paired`. |
+
+The client's `OSLogStore` capture contained one pairing socket entry: `ready` on a satisfied path using `other` and `wifi`, with a tunnel interface listed. Both endpoints were private. The capture did not identify the selected IP family or record a `waiting` state.
 
 ### Gate 12 Results (2026-11-18, Real Server and Real Devices)
 
@@ -337,8 +348,7 @@ Unverified: whether the token request succeeded with Basic or fell back to the b
 - Gate 12 confirmed that the real management API returned a JSON token response and an `expires` value the library could parse. The app did not record whether Basic or the body method succeeded, or the exact `expires` format. Form-encoded token responses are unsupported. The upper limit on lifetime remains unverified.
 - Delivery when custom schemes conflict on iOS, and whether the fragment reaches the app when opening an associated domain link (gate 13).
 - Whether `CIQRCodeGenerator` adds a margin (check in implementation and add it if absent).
-- Whether the OS-socket joiner pairs through a real packet tunnel on cellular, including whether its `NWConnection` local endpoint matches the tunnel's tailnet address (gate 13, J2).
-- When MagicDNS returns both IPv4 and IPv6 addresses for the host's name, whether the dual-stack dial selects a working family and the local endpoint matches a tunnel-reported address on cellular (gate 13).
+- Gate 13 covered an iPad on an iPhone cellular hotspot. Pairing on a device using its own cellular interface remains unverified.
 
 ### Accepted residual risk
 
