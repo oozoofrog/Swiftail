@@ -1,0 +1,16 @@
+version: 1
+builder:
+  configs:
+    - documentation_targets:
+        - Swiftail
+        - SwiftailBase
+        - SwiftailPairing
+        - SwiftailCertificates
+        - SwiftailLoopback
+        - SwiftailControl
+        - SwiftailEngine
+        - SwiftailMagicsock
+        - SwiftailDERP
+        - SwiftailWireGuard
+        - SwiftailHTTP2
+        - SwiftailCrypto

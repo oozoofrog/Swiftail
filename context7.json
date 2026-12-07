@@ -1,0 +1,43 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Swiftail",
+  "description": "Pure Swift Tailscale tailnet node library for iOS 18+ and macOS 15+ (in-process TCP stack, packet tunnel utun mode, MagicDNS, WireGuard, DERP, Tailnet Lock verification, ts.net ACME certificates, loopback bridge, and QR/link pairing).",
+  "folders": [],
+  "excludeFolders": [
+    "Tests",
+    "Tests/**",
+    "Tools",
+    "Tools/**",
+    "Scripts",
+    "Scripts/**",
+    "Examples",
+    "Examples/**",
+    ".build",
+    ".swiftpm",
+    ".github",
+    "DerivedData",
+    "interop-evidence"
+  ],
+  "excludeFiles": [
+    "LICENSE",
+    "Package.swift",
+    "Package.resolved",
+    "THIRD-PARTY-NOTICES.md",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "context7.json",
+    ".spi.yml",
+    ".gitignore"
+  ],
+  "rules": [
+    "Swiftail requires Swift 6 (strict concurrency), iOS 18+ or macOS 15+, and has zero third-party packages or C code. Pin pre-1.0 releases with .upToNextMinor(from: \"0.1.3\").",
+    "Import Swiftail for TailnetNode and connections; it re-exports IPAddress, IPEndpoint, IPPrefix, ControlError, TailnetLockStatus, TunnelNetworkSettings, and PeerPath. Add SwiftailCertificates, SwiftailLoopback, or SwiftailPairing when needed.",
+    "TailnetNode, CertificateManager, and PairingHost are actors (no @MainActor in the library). Call run() once per instance and cancel its Task to stop; events, networkSettings, and certificates support a single subscriber.",
+    "Choose TunnelDevice by mode: .inProcess (MTU 1280) is required for listen(port:), connect(to:port:), and PairingHost; .utun(fileDescriptor:mtu:) (MTU 1280...1420) powers packet tunnel extensions; .memory(mtu:) is for tests.",
+    "Swiftail uses typed throws: TailnetNode.run()/logOut() throw NodeError (use do throws(NodeError) inside Task), TCP APIs throw ConnectionError, CertificateManager throws CertificateError, and pairing throws PairingError.",
+    "TailnetConnection allows at most one concurrent read and one concurrent write (a second call in the same direction throws .concurrentUse). Close connections explicitly because deinit aborts with RST; canceling write() also aborts with RST.",
+    "A node locked by Tailnet Lock still reaches NodeState.running. Always inspect NodeStatus.tailnetLock (mode, signingRequest, issue) and NodeEvent.tailnetLockChanged; call TailnetNode.whoIs(_:) to authenticate peers by PeerIdentity.stableID.",
+    "For LoopbackBridge, bind NWListener only to 127.0.0.1, append makeListenerProtocolOptions() at the end of applicationProtocols (below TLS), call origin(of:) once after .ready before reading, abort if nil, and cancel plus release ended connections.",
+    "For SwiftailPairing, AuthKeyIssuer needs a TailscaleOAuthClient with at least one tag: and issues single-use keys. Treat PairingOffer links, QR images, and auth keys as secrets, and verify the 6-digit confirmationCode (SAS) before approving."
+  ]
+}

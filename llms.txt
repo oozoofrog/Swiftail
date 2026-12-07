@@ -1,0 +1,41 @@
+# Swiftail
+
+> A Tailscale tailnet node library written entirely in Swift (Swift 6, iOS 18+, macOS 15+) with zero external packages and no C code. Join a tailnet in-process with a pure-Swift TCP stack or power an iOS/macOS Network Extension packet tunnel without embedding Go's `tsnet`.
+
+Swiftail is pre-1.0 (`0.1.3`). Pin with `.upToNextMinor(from: "0.1.3")` because minor versions may break API compatibility while patch releases preserve it. Swiftail is an independent project and is not made, endorsed, or supported by Tailscale Inc.
+
+Key facts for agents:
+- Platforms & toolchain: Swift 6 language mode (`swift-tools-version: 6.0`, strict concurrency), `.iOS(.v18)`, `.macOS(.v15)`.
+- Primary library products: `Swiftail` (re-exports `IPAddress`, `IPEndpoint`, `IPPrefix`, `ControlError`, `TailnetLockStatus`, `TunnelNetworkSettings`, `PeerPath`), `SwiftailBase`, `SwiftailCertificates`, `SwiftailLoopback`, `SwiftailPairing`.
+- Building-block products: `SwiftailControl`, `SwiftailEngine`, `SwiftailMagicsock`, `SwiftailDERP`, `SwiftailWireGuard`, `SwiftailHTTP2`, `SwiftailCrypto`.
+- Edge actors: `TailnetNode`, `CertificateManager`, `PairingHost` (no `@MainActor` in the library; protocol logic lives in `Sendable` value-type state machines).
+- Not implemented: subnet routers, exit nodes, Taildrop, Tailscale SSH, Funnel, Serve.
+
+## Core Documentation
+
+- [AI Reference](docs/ai-reference.md): Verified API reference for `TailnetNode`, `TunnelDevice`, in-process TCP, `whoIs`, `CertificateManager`, `LoopbackBridge`, `PairingHost`, `PairingJoiner`, `AuthKeyIssuer`, typed errors, concurrency contracts, and runnable snippets.
+- [README](README.md): Project overview, feature matrix, installation, quick start, testing, and security status.
+- [Agent Skill](skills/swiftail/SKILL.md): Concise integration checklist and pitfalls for coding agents using Swiftail.
+- [Security Policy](SECURITY.md): Vulnerability reporting and security boundaries.
+- [Architecture Plan](docs/plan.md): Scope, design decisions, milestones, and code standards.
+
+## Module Contracts
+
+- [Tunnel & Node API Contract](docs/contracts/SwiftailTunnel.md): `TailnetNode`, `TunnelDevice`, `TunnelNetworkSettings`, `setDefaultInterface`, and lifecycle behavior.
+- [In-Process TCP Netstack Contract](docs/contracts/SwiftailNetstack.md): `listen(port:)`, `connect(to:port:)`, `TailnetListener`, `TailnetConnection`, and `ConnectionError`.
+- [Host Services Contract](docs/contracts/SwiftailHost.md): `whoIs`, `logOut`, `CertificateManager` (ACME DNS-01), and `LoopbackBridge` (admission framer and origin lookup).
+- [Pairing Contract](docs/contracts/SwiftailPairing.md): `PairingHost`, `PairingJoiner`, `PairingOffer`, `AuthKeyIssuer`, SAS verification, and paired peer storage.
+- [Tailnet Lock Contract](docs/contracts/SwiftailTailnetLock.md): `TailnetLockStatus` modes, signing requests, and peer filtering.
+- [Engine Contract](docs/contracts/SwiftailEngine.md): `TailnetEngine`, packet filtering, and MagicDNS responder.
+- [Control Client Contract](docs/contracts/SwiftailControl.md): `ControlClient`, ts2021 Noise transport, registration, and netmap streaming.
+- [Magicsock Contract](docs/contracts/SwiftailMagicsock.md): `Magicsock`, disco path discovery, STUN, and `PeerPath`.
+- [DERP Client Contract](docs/contracts/SwiftailDERP.md): `DERPClient` relay protocol and framing.
+- [WireGuard Contract](docs/contracts/SwiftailWireGuard.md): `WireGuardDevice`, Noise IK, cookies, and rekeying.
+- [HTTP/2 Contract](docs/contracts/SwiftailHTTP2.md): `HTTP2ClientConnection` minimal client for the control channel.
+- [Crypto Contract](docs/contracts/SwiftailCrypto.md): Pure-Swift cryptographic primitives and constant-time comparison.
+
+## Optional
+
+- [Protocol Notes Index](docs/protocol-notes/README.md): Tailscale protocol details verified against Go reference sources.
+- [PairingDemo Sample App](Examples/PairingDemo/README.md): Complete macOS and iOS SwiftUI app demonstrating `TailnetNode` and `SwiftailPairing`.
+- [Contributor & Agent Rules](AGENTS.md): Repository rules, build/test commands, and privacy constraints for contributors.
