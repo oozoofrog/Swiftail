@@ -1,5 +1,7 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
+  "url": "https://context7.com/oozoofrog/swiftail",
+  "public_key": "pk_BAsNWGfvnx5marATUDX4J",
   "projectTitle": "Swiftail",
   "description": "Pure Swift Tailscale tailnet node library for iOS 18+ and macOS 15+ (in-process TCP stack, packet tunnel utun mode, MagicDNS, WireGuard, DERP, Tailnet Lock verification, ts.net ACME certificates, loopback bridge, and QR/link pairing).",
   "folders": [],
