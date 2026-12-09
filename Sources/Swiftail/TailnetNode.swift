@@ -129,7 +129,7 @@ public actor TailnetNode {
         }
         interfaceAddresses = (try? LocalInterfaceAddresses.current()) ?? ([], [])
         if let defaultInterface {
-            defaultLink = DefaultLink(defaultInterface, addresses: interfaceAddresses)
+            defaultLink = DefaultLink(defaultInterface)
         }
         let socket: DatagramSocket
         do {

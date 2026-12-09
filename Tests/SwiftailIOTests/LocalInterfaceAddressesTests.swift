@@ -132,6 +132,66 @@ struct LocalInterfaceAddressesTests {
         #expect(Self.texts(result.regular) == ["10.0.0.3"])
     }
 
+    @Test("Returns only the named interface's IPv4 and non-link-local IPv6 addresses in ascending order")
+    func scopedToInterface() {
+        let result = LocalInterfaceAddresses.select(from: [
+            Self.interface("en0", "192.168.1.20"),
+            Self.interface("pdp_ip0", "10.20.30.40"),
+            Self.interface("pdp_ip0", "2001:db8::1"),
+            Self.interface("pdp_ip0", "10.1.1.1"),
+            Self.interface("awdl0", "172.16.0.2"),
+        ], forInterfaceNamed: "pdp_ip0")
+        #expect(Self.texts(result) == ["10.1.1.1", "10.20.30.40", "2001:db8::1"])
+    }
+
+    @Test("A scoped lookup skips IPv6 link-local (fe80::/10) and Tailscale addresses")
+    func scopedSkipsLinkLocalAndTailscale() {
+        let result = LocalInterfaceAddresses.select(from: [
+            Self.interface(
+                "pdp_ip0", "fe80::1", "febf::1", "fec0::1", "fd7a:115c:a1e0::5", "100.64.0.9", "2001:db8::2", "10.0.0.5"
+            ),
+        ], forInterfaceNamed: "pdp_ip0")
+        #expect(Self.texts(result) == ["10.0.0.5", "2001:db8::2", "fec0::1"])
+    }
+
+    @Test("A scoped lookup uses IPv4 link-local addresses only when the interface has no regular IPv4 address")
+    func scopedLinkLocalFallback() {
+        let only = LocalInterfaceAddresses.select(from: [Self.interface("en0", "169.254.7.7")], forInterfaceNamed: "en0")
+        #expect(Self.texts(only) == ["169.254.7.7"])
+
+        let mixed = LocalInterfaceAddresses.select(from: [
+            Self.interface("en0", "169.254.7.7", "192.168.0.4"),
+            Self.interface("en1", "10.0.0.1"),
+        ], forInterfaceNamed: "en0")
+        #expect(Self.texts(mixed) == ["192.168.0.4"])
+    }
+
+    @Test("A scoped lookup yields nothing for a missing, down or loopback interface")
+    func scopedMissingDownOrLoopback() {
+        let interfaces = [
+            Self.interface("en0", up: false, "192.168.1.20"),
+            Self.interface("lo0", loopback: true, "127.0.0.1"),
+            Self.interface("en1", "10.1.1.1"),
+        ]
+        #expect(LocalInterfaceAddresses.select(from: interfaces, forInterfaceNamed: "en0").isEmpty)
+        #expect(LocalInterfaceAddresses.select(from: interfaces, forInterfaceNamed: "lo0").isEmpty)
+        #expect(LocalInterfaceAddresses.select(from: interfaces, forInterfaceNamed: "pdp_ip0").isEmpty)
+    }
+
+    @Test("A scoped lookup deduplicates repeated addresses")
+    func scopedDeduplicates() {
+        let result = LocalInterfaceAddresses.select(from: [
+            Self.interface("en0", "10.0.0.1", "10.0.0.1"),
+            Self.interface("en0", "10.0.0.1"),
+        ], forInterfaceNamed: "en0")
+        #expect(Self.texts(result) == ["10.0.0.1"])
+    }
+
+    @Test("A live scoped lookup of the loopback interface returns nothing")
+    func liveScopedLookup() throws {
+        #expect(try LocalInterfaceAddresses.addresses(forInterfaceNamed: "lo0").isEmpty)
+    }
+
     @Test("A live call returns loopback addresses separately without crashing")
     func currentReportsLoopback() throws {
         let result = try LocalInterfaceAddresses.current()
