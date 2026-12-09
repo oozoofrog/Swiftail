@@ -80,6 +80,7 @@ extension TCPConnection {
             let threshold = congestionControl.slowStartThreshold
             congestionControl.retransmissionTimerExpired(sendUnacknowledged: sendUnacknowledged, sendNext: sendNext)
             if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
+            sackScoreboard.clear()
             roundTripSample = nil
             transmitNext = sendUnacknowledged
             timers[.retransmission] = now + retransmissionTimeout

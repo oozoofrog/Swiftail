@@ -278,6 +278,111 @@ struct NewRenoCongestionControlTests {
         #expect(control.recover == newNext)
     }
 
+    private func scoreboard(_ ranges: [(Int, Int)], sendNext: SequenceNumber) -> SACKScoreboard {
+        var scoreboard = SACKScoreboard()
+        let blocks = ranges.map {
+            TCPSegment.SACKBlock(leftEdge: una.advanced(by: UInt32($0.0)), rightEdge: una.advanced(by: UInt32($0.1)))
+        }
+        _ = scoreboard.update(with: blocks, sendUnacknowledged: una, sendNext: sendNext, dataEnd: sendNext)
+        return scoreboard
+    }
+
+    @Test("SACK connection: IsLost(SND.UNA) enters fast retransmit on the first duplicate ACK with cwnd = ssthresh + 3·SMSS")
+    func sackLossEntersOnFirstDuplicateACK() {
+        var control = control()
+        let sendNext = windowEnd
+        let lost = scoreboard([(1_220, 3_661)], sendNext: sendNext)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: lost)
+            == .retransmitFirstUnacknowledgedSegment)
+        #expect(control.isInFastRecovery)
+        #expect(control.slowStartThreshold == 12_200)
+        #expect(control.congestionWindow == 12_200 + 3 * 1_220)
+        #expect(control.recover == sendNext)
+    }
+
+    @Test("SACK connection: without IsLost(SND.UNA), the first two duplicate ACKs do not enter, and the third does")
+    func sackThreeDuplicateACKs() {
+        var control = control()
+        let sendNext = windowEnd
+        let notLost = scoreboard([(1_220, 3_660)], sendNext: sendNext)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: notLost) == .none)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: notLost) == .none)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: SACKScoreboard())
+            == .retransmitFirstUnacknowledgedSegment)
+    }
+
+    @Test("SACK connection enters when SEG.ACK == recover (RFC 6675 5.1). NewReno requires SEG.ACK > recover", arguments: [true, false])
+    func sackEntryAtRecover(usesSACK: Bool) {
+        var control = control()
+        let sendNext = windowEnd
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: sendNext)
+        let newNext = sendNext.advanced(by: 10 * 1_220)
+        _ = control.acknowledgeNewData(bytes: 20 * 1_220, ackNumber: sendNext, sendNext: newNext)
+        #expect(control.recover == sendNext)
+        let board: SACKScoreboard? = usesSACK ? SACKScoreboard() : nil
+        _ = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        _ = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        let instruction = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        #expect(instruction == (usesSACK ? .retransmitFirstUnacknowledgedSegment : .none))
+        #expect(control.isInFastRecovery == usesSACK)
+    }
+
+    @Test("SACK connection: duplicate ACKs below recover after RTO do not enter even when IsLost holds")
+    func sackEntryBelowRecover() {
+        var control = control()
+        let sendNext = windowEnd
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: sendNext)
+        let lost = scoreboard([(1_220, 6_100)], sendNext: sendNext)
+        for _ in 0..<5 {
+            #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: lost) == .none)
+        }
+        #expect(!control.isInFastRecovery)
+    }
+
+    @Test("Limited Transmit is permitted only on the first and second duplicate ACKs outside recovery")
+    func permitsLimitedTransmit() {
+        var control = control()
+        let sendNext = windowEnd
+        #expect(!control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(!control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(!control.permitsLimitedTransmit)
+    }
+
+    @Test("Data sent by Limited Transmit is excluded from FlightSize for ssthresh, and cwnd does not change when it is sent (RFC 5681 3.2 step 2)")
+    func limitedTransmitExcludedFromFlightSize() {
+        var control = control()
+        let sendNext = windowEnd
+        let window = control.congestionWindow
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        control.recordLimitedTransmit(bytes: 1_220)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext.advanced(by: 1_220))
+        control.recordLimitedTransmit(bytes: 1_220)
+        #expect(control.congestionWindow == window)
+        let withLimitedTransmit = sendNext.advanced(by: 2_440)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: withLimitedTransmit)
+            == .retransmitFirstUnacknowledgedSegment)
+        #expect(control.slowStartThreshold == 12_200)
+        #expect(control.congestionWindow == 12_200 + 3 * 1_220)
+    }
+
+    @Test("A new ACK discards Limited Transmit bytes from the FlightSize correction")
+    func limitedTransmitBytesReset() {
+        var control = control()
+        let sendNext = windowEnd
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        control.recordLimitedTransmit(bytes: 1_220)
+        let ack = una.advanced(by: 1_220)
+        _ = control.acknowledgeNewData(bytes: 1_220, ackNumber: ack, sendNext: sendNext)
+        for _ in 0..<3 { _ = control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) }
+        #expect(control.slowStartThreshold == 19 * 1_220 / 2)
+    }
+
     @Test("Three duplicate ACKs enter fast retransmit even if the first segment of the initial window is lost (initial recover = ISS)")
     func firstWindowLoss() {
         var control = control()

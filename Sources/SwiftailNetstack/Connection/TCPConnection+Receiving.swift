@@ -121,18 +121,16 @@ extension TCPConnection {
         if !readClosed || sendUnacknowledged.precedes(ack) || peerWindow > 0 { zeroWindowProbeCount = 0 }
 
         if !segment.sackBlocks.isEmpty { statistics.acknowledgmentsWithSACK += 1 }
-        if sendUnacknowledged.precedes(ack) {
-            acknowledge(upTo: ack, at: now, into: &outputs)
-        } else if ack == sendUnacknowledged, isDuplicateAcknowledgment(segment, peerWindow: peerWindow) {
-            statistics.duplicateAcknowledgments += 1
-            hasDuplicateAcknowledgmentSignal = true
-            let threshold = congestionControl.slowStartThreshold
-            if congestionControl.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment {
-                isFastRetransmitPending = true
-                statistics.fastRetransmits += 1
-                if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
-            }
-        } else if ack == sendUnacknowledged, hasOutstandingData, !segment.sackBlocks.isEmpty {
+        let isAtSendUnacknowledged = ack == sendUnacknowledged
+        let meetsDuplicateDefinition = isDuplicateAcknowledgment(segment, peerWindow: peerWindow)
+        if sendUnacknowledged.precedes(ack) { acknowledge(upTo: ack, at: now, into: &outputs) }
+        let hasNewSACKInformation = peerPermitsSACK && !segment.sackBlocks.isEmpty
+            && sackScoreboard.update(
+                with: segment.sackBlocks, sendUnacknowledged: sendUnacknowledged, sendNext: sendNext,
+                dataEnd: dataSendNext)
+        if hasOutstandingData, hasNewSACKInformation || meetsDuplicateDefinition {
+            receiveDuplicateAcknowledgment(ack, carriesNewSACKInformation: hasNewSACKInformation)
+        } else if isAtSendUnacknowledged, hasOutstandingData, !segment.sackBlocks.isEmpty {
             statistics.sackExcludedDuplicateAcknowledgments += 1
             hasDuplicateAcknowledgmentSignal = true
         }
@@ -156,8 +154,24 @@ extension TCPConnection {
         return true
     }
 
+    private mutating func receiveDuplicateAcknowledgment(_ ack: SequenceNumber, carriesNewSACKInformation: Bool) {
+        statistics.duplicateAcknowledgments += 1
+        hasDuplicateAcknowledgmentSignal = true
+        let threshold = congestionControl.slowStartThreshold
+        let instruction = congestionControl.receiveDuplicateACK(
+            ackNumber: ack, sendNext: sendNext, sackScoreboard: peerPermitsSACK ? sackScoreboard : nil)
+        if instruction == .retransmitFirstUnacknowledgedSegment {
+            isFastRetransmitPending = true
+            statistics.fastRetransmits += 1
+            if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
+        } else if congestionControl.permitsLimitedTransmit, !peerPermitsSACK || carriesNewSACKInformation {
+            isLimitedTransmitPending = true
+        }
+    }
+
     mutating func acknowledge(upTo ack: SequenceNumber, at now: ContinuousClock.Instant, into outputs: inout [Output]) {
         let acknowledgedCount = Int(ack.distance(from: sendUnacknowledged))
+        sackScoreboard.advance(by: acknowledgedCount)
         let finAcked = finRequested && ack == finSequence.advanced(by: 1)
         let released = sendBuffer.acknowledge(upTo: finAcked ? finSequence : ack)
         sendUnacknowledged = ack
@@ -248,6 +262,7 @@ extension TCPConnection {
         timers[.timeWait] = now + Self.timeWaitDuration
         timeWaitEnteredAt = now
         roundTripSample = nil
+        sackScoreboard.clear()
     }
 
     mutating func refreshKeepalive(at now: ContinuousClock.Instant) {
