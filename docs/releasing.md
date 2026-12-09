@@ -5,7 +5,7 @@ Before 1.0, bump MINOR for any change that can break source compatibility or val
 The lead session may tag and push PATCH releases once the conditions below hold. MINOR and 1.0 releases and any action on an existing tag require the owner's instruction. Other sessions never tag or push.
 
 - [ ] Read the diff since the previous tag and choose the version using the rule above.
-- [ ] Update the hard-coded versions in the `README.md` installation example, the `User-Agent` in `Sources/SwiftailCertificates/ACME/URLSessionACMETransport.swift`, its expectation in `Tests/SwiftailCertificatesTests/ACME/URLSessionACMETransportTests.swift`, and the `User-Agent` example in `docs/contracts/SwiftailHost.md`.
+- [ ] Update the hard-coded versions in the `README.md` installation example, the `User-Agent` in `Sources/SwiftailCertificates/ACME/ACMETransport.swift`, its expectation in `Tests/SwiftailCertificatesTests/ACME/URLSessionACMETransportTests.swift`, the `User-Agent` example in `docs/contracts/SwiftailHost.md`, and the package version examples in `context7.json`, `llms.txt`, `docs/ai-reference.md`, and `skills/swiftail/SKILL.md`.
 - [ ] Update the corresponding Korean copies in `docs/ko/` when `README.md`, `SECURITY.md`, or `docs/releasing.md` change.
 - [ ] Pass the local gate with a zero-warning `-warnings-as-errors` build, all unit tests, and local interoperability tests.
 - [ ] Confirm that the GitHub CI `push` run on `main` passed for the exact commit SHA to be tagged.

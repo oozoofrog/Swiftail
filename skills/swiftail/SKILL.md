@@ -11,7 +11,7 @@ Read [docs/ai-reference.md](../../docs/ai-reference.md) for full API signatures,
 
 ## Quick Setup
 
-- **Version pinning:** Use `.upToNextMinor(from: "0.1.3")` while pre-1.0.
+- **Version pinning:** Use `.upToNextMinor(from: "0.1.4")` while pre-1.0.
 - **Imports:**
   - `import Swiftail` — `TailnetNode`, `NodeConfiguration`, `TunnelDevice`, `TailnetListener`, `TailnetConnection`, `PeerIdentity`, plus re-exported `IPAddress`, `IPEndpoint`, `IPPrefix`, `ControlError`, `TailnetLockStatus`, `TunnelNetworkSettings`, `PeerPath`.
   - `import SwiftailBase` — Only needed if using `PrefixedKey` (`NodePublicKey`, etc.) directly.

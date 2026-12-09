@@ -36,7 +36,7 @@ enum ACMETransportError: Error, Sendable, Equatable {
 }
 
 final class URLSessionACMETransport: ACMETransport {
-    static let userAgent = "Swiftail/0.1.3"
+    static let userAgent = "Swiftail/0.1.4"
     static let requestTimeout: TimeInterval = 30
 
     private let session: EphemeralHTTPSession

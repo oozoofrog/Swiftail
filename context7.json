@@ -32,7 +32,7 @@
     ".gitignore"
   ],
   "rules": [
-    "Swiftail requires Swift 6 (strict concurrency), iOS 18+ or macOS 15+, and has zero third-party packages or C code. Pin pre-1.0 releases with .upToNextMinor(from: \"0.1.3\").",
+    "Swiftail requires Swift 6 (strict concurrency), iOS 18+ or macOS 15+, and has zero third-party packages or C code. Pin pre-1.0 releases with .upToNextMinor(from: \"0.1.4\").",
     "Import Swiftail for TailnetNode and connections; it re-exports IPAddress, IPEndpoint, IPPrefix, ControlError, TailnetLockStatus, TunnelNetworkSettings, and PeerPath. Add SwiftailCertificates, SwiftailLoopback, or SwiftailPairing when needed.",
     "TailnetNode, CertificateManager, and PairingHost are actors (no @MainActor in the library). Call run() once per instance and cancel its Task to stop; events, networkSettings, and certificates support a single subscriber.",
     "Choose TunnelDevice by mode: .inProcess (MTU 1280) is required for listen(port:), connect(to:port:), and PairingHost; .utun(fileDescriptor:mtu:) (MTU 1280...1420) powers packet tunnel extensions; .memory(mtu:) is for tests.",
