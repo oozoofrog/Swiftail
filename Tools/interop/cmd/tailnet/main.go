@@ -66,6 +66,13 @@ type command struct {
 	RootPEM            string              `json:"rootPEM"`
 	Stop               bool                `json:"stop"`
 	Mode               string              `json:"mode"`
+	// Benchmark transfer and UDP impairment commands (transfers.go, impair.go).
+	Verify        string   `json:"verify"`
+	Receive       *uint64  `json:"receive"`
+	Loss          *float64 `json:"loss"`
+	OneWayDelayMs *float64 `json:"oneWayDelayMs"`
+	Hold          bool     `json:"hold"`
+	TransferID    uint64   `json:"transferID"`
 	// Tailnet Lock commands (lock.go).
 	LockKey     string   `json:"lockKey"`
 	Signers     []string `json:"signers"`
@@ -100,6 +107,7 @@ type network struct {
 	transfers          []*transfer
 	host               hostTools
 	lock               lockTools
+	impair             impairment
 }
 
 func newNetwork() (*network, error) {
@@ -127,7 +135,7 @@ func newNetwork() (*network, error) {
 				n.mu.Lock()
 				n.stunRequests++
 				n.mu.Unlock()
-				_, _ = n.stun.WriteToUDPAddrPort(stun.Response(id, addr), addr)
+				_, _ = n.stun.WriteToUDPAddrPort(stun.Response(id, n.impair.mapped(addr)), addr)
 			}
 		}
 	}()
@@ -162,6 +170,7 @@ func newNetwork() (*network, error) {
 }
 func (n *network) close() {
 	n.closeHostTools()
+	defer n.impair.close()
 	for _, p := range n.peers {
 		p.transfers.close()
 		if p.capture != nil {
@@ -214,6 +223,8 @@ func (n *network) execute(c command) (map[string]any, error) {
 	case "setLockCapability", "setLockBootstrapFault", "lockRequestResign", "lockRegistrations", "lockRequests",
 		"lockStatus", "lockInit", "lockSign", "lockWrapAuthKey", "lockModify", "lockDisable":
 		return n.executeLock(c)
+	case "impairStart", "impair", "impairStatus", "procStats":
+		return n.executeImpair(c)
 	case "addPeer":
 		if !validName.MatchString(c.Name) {
 			return nil, errors.New("invalid name")
@@ -229,7 +240,7 @@ func (n *network) execute(c command) (map[string]any, error) {
 		if c.AuthKey != nil { // When registering with an auth key wrapped by lockWrapAuthKey
 			authKey = *c.AuthKey
 		}
-		s, st, e := startPeer(c.Name, dir, n.control.ExplicitBaseURL, authKey)
+		s, st, e := n.impair.startPeer(c.Name, dir, n.control.ExplicitBaseURL, authKey)
 		if e != nil {
 			os.RemoveAll(dir)
 			return nil, e
@@ -249,7 +260,7 @@ func (n *network) execute(c command) (map[string]any, error) {
 		if e := p.server.Close(); e != nil {
 			return nil, e
 		}
-		s, st, e := startPeer(c.Name, p.dir, n.control.ExplicitBaseURL, n.authKey)
+		s, st, e := n.impair.startPeer(c.Name, p.dir, n.control.ExplicitBaseURL, n.authKey)
 		if e != nil {
 			p.stopped = true
 			return nil, e
@@ -399,7 +410,7 @@ func (n *network) execute(c command) (map[string]any, error) {
 			}
 			result = map[string]any{"event": "peerPing", "name": c.Name, "result": ping}
 		}
-	case "peerServe", "peerDial", "peerClose", "transfers":
+	case "peerServe", "peerDial", "peerClose", "transfers", "peerRelease":
 		if c.Cmd == "peerClose" && c.Stop {
 			return n.stopPeer(c)
 		}
@@ -600,8 +611,9 @@ func main() {
 }
 
 // startPeer launches a tsnet peer with state directory dir and opens TCP and UDP echo services on port 7. On failure, it closes anything it opened.
-func startPeer(name, dir, controlURL, authKey string) (*tsnet.Server, *ipnstate.Status, error) {
-	s := &tsnet.Server{Dir: dir, Hostname: name, ControlURL: controlURL, AuthKey: authKey, UserLogf: func(string, ...any) {}}
+// A nonzero port fixes the magicsock UDP port for both IPv4 and IPv6.
+func startPeer(name, dir, controlURL, authKey string, port uint16) (*tsnet.Server, *ipnstate.Status, error) {
+	s := &tsnet.Server{Dir: dir, Hostname: name, ControlURL: controlURL, AuthKey: authKey, Port: port, UserLogf: func(string, ...any) {}}
 	ok := false
 	defer func() {
 		if !ok {

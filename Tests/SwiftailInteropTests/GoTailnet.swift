@@ -11,8 +11,25 @@ actor GoTailnet {
         let received: UInt64
         let receivedSHA256: String
         let elapsedMs: Int64
+        let transferUs: Int64?
         let error: String
         let state: String
+    }
+
+    struct ImpairMapping: Decodable, Sendable {
+        let name: String
+        let real: String
+        let proxy: String
+    }
+
+    struct ImpairLane: Decodable, Sendable {
+        let name: String
+        let to: String
+        let packets: UInt64
+        let bytes: UInt64
+        let lost: UInt64
+        let overflow: UInt64
+        let disco: UInt64
     }
 
     struct Event: Decodable, Sendable {
@@ -79,6 +96,9 @@ actor GoTailnet {
         let alreadyDisabled: Bool?
         let registrations: [LockRegistration]?
         let backendState: String?
+        let mappings: [ImpairMapping]?
+        let lanes: [ImpairLane]?
+        let cpuSeconds: Double?
     }
 
     struct SetDNSRequest: Decodable, Sendable {
@@ -137,6 +157,12 @@ actor GoTailnet {
         var removeKeys: [String]? = nil
         var wrongSecret: Bool? = nil
         var omitTKAInfo: Bool? = nil
+        var verify: String? = nil
+        var receive: UInt64? = nil
+        var hold: Bool? = nil
+        var transferID: Int? = nil
+        var loss: Double? = nil
+        var oneWayDelayMs: Double? = nil
     }
 
     private let process = Process()
