@@ -443,8 +443,8 @@ Only the authenticated peer for a connection can send SACK blocks within the tai
 ### 12.11 Unverified Items
 
 1. Whether IsLost's "DupThresh discontiguous SACKed sequences" in RFC 6675 means a count of segments or SACK ranges. The source text does not elaborate. gVisor counts merged ranges.
-2. The texts of RFC 8985 (RACK and TLP), RFC 6937 (PRR), RFC 5682 (F-RTO), and RFC 3042 (limited transmit). For limited transmit as cited by RFC 6675, only the description in RFC 6675 5 (3) was read.
+2. The texts of RFC 8985 (RACK and TLP), RFC 6937 (PRR), and RFC 5682 (F-RTO). RFC 3042 (limited transmit) was verified against the RFC text on 2026-12-09: §2 allows sending one new segment on each of the first two duplicate ACKs outside recovery up to `cwnd + 2 * SMSS` without changing `cwnd`, requires new SACK information on SACK connections (MUST NOT send on duplicate ACKs without new SACK information), and excludes limited-transmit bytes from `FlightSize` when setting `ssthresh` (RFC 5681 §3.2 step 2).
 3. How to implement the "robust reneging detection" mentioned by erratum 1610. The RFC leaves it unspecified. Linux's implementation was unread.
-4. Whether XNU (iPhone and macOS kernel) sends SACK-Permitted, SACK blocks, or D-SACK, and whether it reneges. Source and real-device captures were unexamined (same gap as §11 item 2).
+4. Real-device captures confirmed XNU negotiates SACK and emits SACK blocks (`SACK negotiated true`, `ACKs with SACK 435` in a 100 MiB transfer, `SwiftailNetstack.md`). Whether XNU sends D-SACK or reneges remains unverified (same gap as §11 item 2).
 5. gVisor runtime behavior. §12.8 difference 6 (timer branch) and the reversed block in §12.9 are conclusions from source. No packet tests were run.
 6. Whether gVisor as a receiver with no data to send sends one ACK per segment for a batch of out-of-order segments. The review read as far as `rcv.go:482-515` calling immediate ACK, without tracing whether batching combines the ACKs.
