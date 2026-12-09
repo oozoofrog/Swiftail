@@ -159,16 +159,18 @@ final class MinimalHTTPServer: Sendable {
         domain: String, ipaSeed: UInt64, ipaLength: UInt64, hold: TransferHold? = nil
     ) async throws -> MinimalHTTPServer {
         let parameters: NWParameters
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
         switch mode {
         case .plain:
-            parameters = .tcp
+            parameters = NWParameters(tls: nil, tcp: tcp)
         case .tls:
             let tls = NWProtocolTLS.Options()
             let options = tls.securityProtocolOptions
             sec_protocol_options_set_local_identity(options, try makeIdentity(try requireValue(certificate, "TLS mode requires a certificate")))
             sec_protocol_options_set_min_tls_protocol_version(options, .TLSv12)
             sec_protocol_options_add_tls_application_protocol(options, "http/1.1")
-            parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+            parameters = NWParameters(tls: tls, tcp: tcp)
         }
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
         parameters.defaultProtocolStack.applicationProtocols.append(bridge.makeListenerProtocolOptions())

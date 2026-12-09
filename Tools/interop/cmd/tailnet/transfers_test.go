@@ -53,6 +53,9 @@ func TestTransferValidation(t *testing.T) {
 		func(c *command) { c.Seed = nil },
 		func(c *command) { value := 0; c.TimeoutSec = &value },
 		func(c *command) { value := 3601; c.TimeoutSec = &value },
+		func(c *command) { c.Verify = "md5" },
+		func(c *command) { c.Verify = "count" },
+		func(c *command) { value := maxTransferBytes + 1; c.Receive = &value },
 	} {
 		c := base
 		change(&c)
@@ -207,7 +210,7 @@ func TestPeerTransfers(t *testing.T) {
 		t.Fatal(err)
 	}
 	local := n.newTransfer("peer-a", "", "running")
-	if err := local.exchange(conn, 3, 9); err != nil {
+	if err := local.exchange(conn, 3, 9, transferMode{}); err != nil {
 		t.Fatal(err)
 	}
 	local.finish(nil)
@@ -256,6 +259,160 @@ func TestPeerTransfers(t *testing.T) {
 	if jobs[total-1].State != "error" {
 		t.Fatal("peer removal did not cancel Dial")
 	}
+}
+
+// patternHash is the SHA-256 of count bytes of the repeating first 64KiB of the seed's stream.
+func patternHash(count, seed uint64) string {
+	pattern := make([]byte, patternBytes)
+	newStream(seed).Read(pattern)
+	h := sha256.New()
+	for count > 0 {
+		size := min(count, patternBytes)
+		h.Write(pattern[:size])
+		count -= size
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func TestPatternTransfers(t *testing.T) {
+	n, err := newNetwork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	var server map[string]any
+	for _, name := range []string{"peer-a", "peer-b"} {
+		if server, err = n.execute(command{Cmd: "addPeer", Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := server["addresses"].([]netip.Addr)[0].String()
+	timeout := 60
+	if _, err := n.execute(command{Cmd: "peerServe", Name: "peer-b", Port: 9200, TimeoutSec: &timeout, Verify: "sha256"}); err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, tc := range []struct{ send, receive uint64 }{{3 << 20, 0}, {0, 3 << 20}, {5<<20 + 7, 2<<20 + 3}} {
+		send, receive, seed := tc.send, tc.receive, uint64(11)
+		if _, err := n.execute(command{Cmd: "peerDial", Name: "peer-a", To: to, Port: 9200, Send: &send, Receive: &receive, Seed: &seed, TimeoutSec: &timeout, Verify: "sha256"}); err != nil {
+			t.Fatal(err)
+		}
+		total += 2
+		jobs := waitTransfers(t, n, total)
+		for _, job := range jobs[total-2:] {
+			sent, received := tc.send, tc.receive
+			if job.Name == "peer-b" {
+				sent, received = tc.receive, tc.send
+			}
+			if job.State != "complete" || job.Sent != sent || job.Received != received || job.SentSHA256 != patternHash(sent, seed) || job.ReceivedSHA256 != patternHash(received, seed) || job.TransferUs <= 0 {
+				t.Fatalf("pattern transfer mismatch: %+v", job)
+			}
+		}
+	}
+	held := uint64(1 << 20)
+	r, err := n.execute(command{Cmd: "peerDial", Name: "peer-a", To: to, Port: 9200, Send: &held, Seed: &held, TimeoutSec: &timeout, Verify: "sha256", Hold: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := r["transferID"].(uint64)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		jobs := waitHeld(t, n, id)
+		if jobs.State == "held" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("peerDial with hold did not reach held: %+v", jobs)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if job := waitHeld(t, n, id); job.State != "held" || job.Sent != 0 || job.Received != 0 {
+		t.Fatalf("a held transfer must not exchange data: %+v", job)
+	}
+	for _, bad := range []uint64{0, id + 100} {
+		if _, err := n.execute(command{Cmd: "peerRelease", TransferID: bad}); err == nil {
+			t.Fatal("releasing a missing transfer must fail")
+		}
+	}
+	if _, err := n.execute(command{Cmd: "peerRelease", TransferID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := n.execute(command{Cmd: "peerRelease", TransferID: id}); err == nil {
+		t.Fatal("a second release must fail")
+	}
+	total += 2
+	jobs := waitTransfers(t, n, total)
+	if job := jobs[id-1]; job.State != "complete" || job.Sent != held || job.Received != held || job.SentSHA256 != patternHash(held, held) {
+		t.Fatalf("released transfer: %+v", job)
+	}
+}
+
+func waitHeld(t *testing.T, n *network, id uint64) transferStatus {
+	t.Helper()
+	r, err := n.execute(command{Cmd: "transfers"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r["transfers"].([]transferStatus)[id-1]
+}
+
+func TestPatternListenerSendsFINAfterEOF(t *testing.T) {
+	n, err := newNetwork()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	r, err := n.execute(command{Cmd: "addPeer", Name: "peer-a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = n.execute(command{Cmd: "peerServe", Name: "peer-a", Port: 9100, Verify: "sha256"}); err != nil {
+		t.Fatal(err)
+	}
+	ip := r["addresses"].([]netip.Addr)[0]
+	conn, err := n.peers["peer-a"].server.Dial(t.Context(), "tcp", net.JoinHostPort(ip.String(), "9100"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := conn.SetDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var preface [16]byte
+	binary.BigEndian.PutUint64(preface[:8], 5)
+	binary.BigEndian.PutUint64(preface[8:], 1)
+	if err := writeAll(conn, append(preface[:], 1, 2, 3)); err != nil {
+		t.Fatal(err)
+	}
+	var got [5]byte
+	if _, err := io.ReadFull(conn, got[:]); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Read(got[:1]); err == nil || err == io.EOF {
+		t.Fatal("the listener must hold FIN until it reads EOF", err)
+	}
+	if err := conn.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.(interface{ CloseWrite() error }).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := conn.Read(got[:1]); n != 0 || err != io.EOF {
+		t.Fatal("the listener must send FIN after it reads EOF", n, err)
+	}
+	jobs := waitTransfers(t, n, 1)
+	if jobs[0].State != "complete" || jobs[0].Received != 3 || jobs[0].ReceivedSHA256 != hex.EncodeToString(sha256Sum([]byte{1, 2, 3})) {
+		t.Fatalf("listener record: %+v", jobs[0])
+	}
+}
+
+func sha256Sum(b []byte) []byte {
+	sum := sha256.Sum256(b)
+	return sum[:]
 }
 
 func TestTransferMalformedPreface(t *testing.T) {
