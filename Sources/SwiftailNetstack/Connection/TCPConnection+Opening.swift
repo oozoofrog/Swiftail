@@ -93,7 +93,7 @@ extension TCPConnection {
         }
         sendWindow = Int(syn.window)
         maximumSendWindow = sendWindow
-        lastPeerWindow = sendWindow
+        lastPeerWindow = sendWindowShift == 0 ? sendWindow : nil
         sendWindowUpdateSequence = syn.sequenceNumber
     }
 

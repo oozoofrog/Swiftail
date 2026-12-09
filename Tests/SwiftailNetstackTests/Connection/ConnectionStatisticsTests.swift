@@ -36,7 +36,7 @@ struct ConnectionStatisticsTests {
             == NewRenoCongestionControl.initialWindow(maximumSegmentSize: 1_240))
     }
 
-    @Test("One RTO: expiration after two ACKs carrying SACK, with one segment retransmitted")
+    @Test("One RTO at the tail: three segments in flight allow only two duplicate ACKs carrying SACK, so one segment is retransmitted by RTO")
     func retransmissionTimeout() throws {
         var pair = try ConnectionPair.established()
         dropFirstDataSegment(&pair)
@@ -48,13 +48,15 @@ struct ConnectionStatisticsTests {
         #expect(statistics.sentBytes == data.count)
         #expect(statistics.retransmittedBytes == 1_240)
         #expect(statistics.retransmissionTimeouts == 1)
+        #expect(statistics.retransmissionTimeoutsAtTail == 1)
         #expect(statistics.fastRetransmits == 0)
-        #expect(statistics.duplicateAcknowledgments == 1)
+        #expect(statistics.duplicateAcknowledgments == 2)
         #expect(statistics.acknowledgmentsWithSACK == 2)
+        #expect(statistics.sackExcludedDuplicateAcknowledgments == 0)
         #expect(statistics.slowStartThresholdReductions == 1)
     }
 
-    @Test("One fast retransmit: seven ACKs carrying SACK, six duplicate ACKs (the first is excluded because its window differs), and no RTO")
+    @Test("One fast retransmit after an active open: all seven ACKs carrying SACK count as duplicate ACKs, and no RTO")
     func fastRetransmit() throws {
         var pair = try ConnectionPair.established()
         pair.batched = false
@@ -69,8 +71,9 @@ struct ConnectionStatisticsTests {
         #expect(statistics.retransmissionTimeouts == 0)
         #expect(statistics.fastRetransmits == 1)
         #expect(statistics.partialAcknowledgmentRetransmits == 0)
-        #expect(statistics.duplicateAcknowledgments == 6)
+        #expect(statistics.duplicateAcknowledgments == 7)
         #expect(statistics.acknowledgmentsWithSACK == 7)
+        #expect(statistics.sackExcludedDuplicateAcknowledgments == 0)
         #expect(statistics.slowStartThresholdReductions == 1)
     }
 
@@ -90,6 +93,92 @@ struct ConnectionStatisticsTests {
         #expect(peer.connection.statistics.acknowledgmentsWithSACK == 2)
         #expect(peer.connection.statistics.duplicateAcknowledgments == 3)
         #expect(peer.connection.statistics.fastRetransmits == 1)
+    }
+
+    @Test("ACKs carrying SACK at SND.UNA that change the window or carry data count as SACK-excluded, not as duplicate ACKs")
+    func sackExcludedDuplicateAcknowledgments() throws {
+        var peer = try ManualPeer.established()
+        _ = peer.connection.write(patternBytes(count: 4 * 1_240)[...], at: peer.now)
+        let unacknowledged = peer.connection.sendUnacknowledged
+        let block = TCPSegment.SACKBlock(
+            leftEdge: unacknowledged.advanced(by: 1_240), rightEdge: unacknowledged.advanced(by: 2_480))
+        var windowChange = peer.segment(acknowledgment: unacknowledged, flags: [.ack], window: 60_000)
+        windowChange.sackBlocks = [block]
+        _ = peer.receive(try windowChange.roundTripped())
+        var withData = peer.segment(acknowledgment: unacknowledged, flags: [.ack], payload: [1], window: 60_000)
+        withData.sackBlocks = [block]
+        peer.peerNext = peer.peerNext.advanced(by: 1)
+        _ = peer.receive(try withData.roundTripped())
+        var duplicate = peer.segment(acknowledgment: unacknowledged, flags: [.ack], window: 60_000)
+        duplicate.sackBlocks = [block]
+        _ = peer.receive(try duplicate.roundTripped())
+        var cumulative = peer.segment(acknowledgment: unacknowledged.advanced(by: 1_240), flags: [.ack], window: 50_000)
+        cumulative.sackBlocks = [block]
+        _ = peer.receive(try cumulative.roundTripped())
+        let statistics = peer.connection.statistics
+        #expect(statistics.acknowledgmentsWithSACK == 4)
+        #expect(statistics.sackExcludedDuplicateAcknowledgments == 2)
+        #expect(statistics.duplicateAcknowledgments == 1)
+    }
+
+    struct TimeoutCause: Sendable, CustomTestStringConvertible {
+        let segments: Int
+        let acknowledgments: Int
+        let changesWindow: Bool
+        let causes: [Int]
+        var testDescription: String {
+            "segments=\(segments), ACKs at SND.UNA=\(acknowledgments), changesWindow=\(changesWindow)"
+        }
+    }
+
+    static let timeoutCauses: [TimeoutCause] = [
+        TimeoutCause(segments: 8, acknowledgments: 3, changesWindow: false, causes: [1, 0, 0, 0]),
+        TimeoutCause(segments: 3, acknowledgments: 2, changesWindow: false, causes: [0, 0, 1, 0]),
+        TimeoutCause(segments: 8, acknowledgments: 2, changesWindow: false, causes: [0, 0, 0, 1]),
+        TimeoutCause(segments: 8, acknowledgments: 2, changesWindow: true, causes: [0, 0, 0, 1]),
+        TimeoutCause(segments: 8, acknowledgments: 0, changesWindow: false, causes: [0, 0, 0, 0]),
+    ]
+
+    @Test("Classifies an RTO as in recovery, at the tail, after duplicate ACK signals, or without feedback", arguments: timeoutCauses)
+    func retransmissionTimeoutCause(_ cause: TimeoutCause) throws {
+        var peer = try ManualPeer.established()
+        _ = peer.connection.write(patternBytes(count: cause.segments * 1_240)[...], at: peer.now)
+        let unacknowledged = peer.connection.sendUnacknowledged
+        for index in 0..<cause.acknowledgments {
+            var acknowledgment = peer.segment(
+                acknowledgment: unacknowledged, flags: [.ack],
+                window: cause.changesWindow ? UInt16(60_000 - index) : nil)
+            acknowledgment.sackBlocks = [
+                TCPSegment.SACKBlock(
+                    leftEdge: unacknowledged.advanced(by: 1_240),
+                    rightEdge: unacknowledged.advanced(by: UInt32(1_240 * (index + 2))))
+            ]
+            _ = peer.receive(try acknowledgment.roundTripped())
+        }
+        _ = peer.advance(by: peer.connection.retransmissionTimeout)
+        let statistics = peer.connection.statistics
+        #expect(statistics.retransmissionTimeouts == 1)
+        #expect(Self.causes(statistics) == cause.causes)
+        #expect(statistics.duplicateAcknowledgments == (cause.changesWindow ? 0 : cause.acknowledgments))
+        #expect(statistics.sackExcludedDuplicateAcknowledgments == (cause.changesWindow ? cause.acknowledgments : 0))
+    }
+
+    @Test("An RTO with no ACK progress since the previous RTO counts as repeated")
+    func repeatedRetransmissionTimeout() throws {
+        var peer = try ManualPeer.established()
+        _ = peer.connection.write(patternBytes(count: 8 * 1_240)[...], at: peer.now)
+        _ = peer.advance(by: peer.connection.retransmissionTimeout)
+        _ = peer.advance(by: peer.connection.retransmissionTimeout)
+        let statistics = peer.connection.statistics
+        #expect(statistics.retransmissionTimeouts == 2)
+        #expect(Self.causes(statistics) == [0, 1, 0, 0])
+    }
+
+    private static func causes(_ statistics: TCPConnection.Statistics) -> [Int] {
+        [
+            statistics.retransmissionTimeoutsDuringRecovery, statistics.retransmissionTimeoutsRepeated,
+            statistics.retransmissionTimeoutsAtTail, statistics.retransmissionTimeoutsWithDuplicateAcks,
+        ]
     }
 
     @Test("The stack's .closed carries statistics at the time the connection ends")
