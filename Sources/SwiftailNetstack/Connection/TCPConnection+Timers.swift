@@ -64,6 +64,7 @@ extension TCPConnection {
             outputs.append(.segment(synchronizeSegment()))
         default:
             guard hasOutstandingData else { return }
+            let isRepeated = retransmissionCount > 0
             let peerIsAnswering = sendWindow == 0 && acknowledgedSinceRetransmissionTimeout
             acknowledgedSinceRetransmissionTimeout = false
             if !peerIsAnswering || readClosed {
@@ -75,7 +76,7 @@ extension TCPConnection {
                 retransmissionCount += 1
             }
             retransmissionEstimator.retransmissionTimerExpired()
-            statistics.retransmissionTimeouts += 1
+            recordRetransmissionTimeoutCause(isRepeated: isRepeated)
             let threshold = congestionControl.slowStartThreshold
             congestionControl.retransmissionTimerExpired(sendUnacknowledged: sendUnacknowledged, sendNext: sendNext)
             if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
@@ -83,6 +84,20 @@ extension TCPConnection {
             transmitNext = sendUnacknowledged
             timers[.retransmission] = now + retransmissionTimeout
             transmit(at: now, into: &outputs)
+        }
+    }
+
+    private mutating func recordRetransmissionTimeoutCause(isRepeated: Bool) {
+        statistics.retransmissionTimeouts += 1
+        let flight = Int(transmitNext.distance(from: sendUnacknowledged))
+        if congestionControl.isInFastRecovery {
+            statistics.retransmissionTimeoutsDuringRecovery += 1
+        } else if isRepeated {
+            statistics.retransmissionTimeoutsRepeated += 1
+        } else if flight <= NewRenoCongestionControl.duplicateACKThreshold * sendMaximumSegmentSize {
+            statistics.retransmissionTimeoutsAtTail += 1
+        } else if hasDuplicateAcknowledgmentSignal {
+            statistics.retransmissionTimeoutsWithDuplicateAcks += 1
         }
     }
 

@@ -253,7 +253,10 @@ extension TCPConnection.Statistics {
             + "RTO \(retransmissionTimeouts), fast retransmits \(fastRetransmits), "
             + "partial ACK retransmits \(partialAcknowledgmentRetransmits), duplicate ACKs \(duplicateAcknowledgments), "
             + "ACKs with SACK \(acknowledgmentsWithSACK), SACK negotiated \(sackPermitted), "
-            + "peak cwnd \(maximumCongestionWindow)B, ssthresh reductions \(slowStartThresholdReductions)"
+            + "peak cwnd \(maximumCongestionWindow)B, ssthresh reductions \(slowStartThresholdReductions), "
+            + "SACK-excluded duplicate ACKs \(sackExcludedDuplicateAcknowledgments), "
+            + "RTO in recovery \(retransmissionTimeoutsDuringRecovery), RTO repeated \(retransmissionTimeoutsRepeated), RTO at tail \(retransmissionTimeoutsAtTail), "
+            + "RTO after duplicate ACKs \(retransmissionTimeoutsWithDuplicateAcks)"
             + (afterRelease ? ", closed after release" : "")
     }
 }

@@ -42,6 +42,11 @@ package struct TCPConnection: Sendable {
         package var partialAcknowledgmentRetransmits = 0
         package var duplicateAcknowledgments = 0
         package var acknowledgmentsWithSACK = 0
+        package var sackExcludedDuplicateAcknowledgments = 0
+        package var retransmissionTimeoutsDuringRecovery = 0
+        package var retransmissionTimeoutsRepeated = 0
+        package var retransmissionTimeoutsAtTail = 0
+        package var retransmissionTimeoutsWithDuplicateAcks = 0
         package var maximumCongestionWindow = 0
         package var slowStartThresholdReductions = 0
 
@@ -81,7 +86,7 @@ package struct TCPConnection: Sendable {
     var maximumSendWindow = 0
     var sendWindowUpdateSequence: SequenceNumber
     var sendWindowUpdateAcknowledgment: SequenceNumber
-    var lastPeerWindow = 0
+    var lastPeerWindow: Int?
     var sendWindowShift = 0
     package internal(set) var sendMaximumSegmentSize: Int
     var sendBuffer: SendBuffer
@@ -104,6 +109,7 @@ package struct TCPConnection: Sendable {
     var congestionControl: NewRenoCongestionControl
     var retransmissionCount = 0
     var isFastRetransmitPending = false
+    var hasDuplicateAcknowledgmentSignal = false
     var acknowledgedSinceRetransmissionTimeout = false
     var roundTripSample: RoundTripSample?
     let synchronizeSentAt: ContinuousClock.Instant

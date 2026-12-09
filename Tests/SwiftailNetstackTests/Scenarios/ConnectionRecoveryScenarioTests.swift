@@ -171,6 +171,35 @@ struct ConnectionRecoveryScenarioTests {
         #expect(peer.connection.unacknowledgedSendByteCount == 0)
     }
 
+    @Test("After an active open with window scaling, three duplicate ACKs for a lost first segment trigger fast retransmit")
+    func activeOpenFirstWindowLoss() throws {
+        var peer = try ScriptedTCPPeer(window: 65_535, scale: 7)
+        let original = peer.connection.write(scenarioBytes(4 * 1240)[...], at: peer.now).outputs.scenarioSegments
+        #expect(original.count == 4)
+        for index in 1...3 {
+            let output = peer.receive(peer.segment(window: 512)).scenarioSegments
+            if index < 3 { #expect(output.isEmpty) }
+            else {
+                #expect(output.first?.sequenceNumber == peer.localStart)
+                #expect(output.first?.payload == original.first?.payload)
+            }
+        }
+        #expect(peer.connection.statistics.duplicateAcknowledgments == 3)
+        #expect(peer.connection.statistics.fastRetransmits == 1)
+    }
+
+    @Test("After an active open, a window change still excludes an ACK from duplicate ACKs", arguments: [UInt8?(7), nil])
+    func activeOpenWindowChange(_ scale: UInt8?) throws {
+        var peer = try ScriptedTCPPeer(window: scale == nil ? 32_768 : 65_535, scale: scale)
+        _ = peer.connection.write(scenarioBytes(4 * 1240)[...], at: peer.now)
+        let windows: [UInt16] = scale == nil ? [32_767, 32_766, 32_765] : [512, 511, 510]
+        for window in windows {
+            #expect(peer.receive(peer.segment(window: window)).scenarioSegments.isEmpty)
+        }
+        #expect(peer.connection.statistics.duplicateAcknowledgments == (scale == nil ? 0 : 1))
+        #expect(peer.connection.statistics.fastRetransmits == 0)
+    }
+
     @Test("ACKs that carry data or change the window do not count toward three duplicate ACKs", arguments: [false, true])
     func nonDuplicateAcknowledgmentsDoNotRetransmit(_ carriesData: Bool) throws {
         var peer = try ScriptedTCPPeer()

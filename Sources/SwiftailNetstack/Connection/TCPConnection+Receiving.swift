@@ -125,12 +125,16 @@ extension TCPConnection {
             acknowledge(upTo: ack, at: now, into: &outputs)
         } else if ack == sendUnacknowledged, isDuplicateAcknowledgment(segment, peerWindow: peerWindow) {
             statistics.duplicateAcknowledgments += 1
+            hasDuplicateAcknowledgmentSignal = true
             let threshold = congestionControl.slowStartThreshold
             if congestionControl.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment {
                 isFastRetransmitPending = true
                 statistics.fastRetransmits += 1
                 if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
             }
+        } else if ack == sendUnacknowledged, hasOutstandingData, !segment.sackBlocks.isEmpty {
+            statistics.sackExcludedDuplicateAcknowledgments += 1
+            hasDuplicateAcknowledgmentSignal = true
         }
         lastPeerWindow = peerWindow
 
@@ -159,6 +163,7 @@ extension TCPConnection {
         sendUnacknowledged = ack
         if transmitNext.precedes(ack) { transmitNext = ack }
         retransmissionCount = 0
+        hasDuplicateAcknowledgmentSignal = false
         if let sample = roundTripSample, sample.end.precedesOrEquals(ack) {
             retransmissionEstimator.recordSample(now - sample.sentAt)
             roundTripSample = nil
@@ -189,7 +194,7 @@ extension TCPConnection {
     func isDuplicateAcknowledgment(_ segment: TCPSegment, peerWindow: Int) -> Bool {
         hasOutstandingData && segment.payload.isEmpty && !segment.flags.contains(.syn)
             && !segment.flags.contains(.fin) && segment.acknowledgmentNumber == sendUnacknowledged
-            && peerWindow == lastPeerWindow
+            && peerWindow == (lastPeerWindow ?? peerWindow)
     }
 
     mutating func processText(_ text: InboundText, at now: ContinuousClock.Instant, into outputs: inout [Output]) {
