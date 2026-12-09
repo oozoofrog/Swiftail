@@ -204,6 +204,41 @@ struct DERPClientTests {
         #expect(server.sentPacketIndices() == Array(0..<total))
     }
 
+    @Test("Cancelling a batch send that waits for room at the queue limit returns at once instead of waiting for the write deadline")
+    func cancelledBatchSendReturnsPromptly() async throws {
+        let server = try FakeDERPServer(.silent)
+        defer { server.close() }
+        let client = try Self.client(port: try await server.port(), writeTimeout: .seconds(60))
+        let log = EventLog()
+        let peer = try DERPFixtures.nodeKey(7)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await client.run() }
+            group.addTask { await log.record(client.events) }
+            try await log.wait(for: ["connected"], within: .seconds(10))
+            var isStalled = false
+            for _ in 0..<10_000 where !isStalled {
+                await client.send(Self.packet, to: peer)
+                guard await client.queuedPackets.count == DERPClient.queuedPacketLimit else { continue }
+                try await Task.sleep(for: .milliseconds(50))
+                isStalled = await client.queuedPackets.count == DERPClient.queuedPacketLimit
+            }
+            try #require(isStalled)
+
+            let sender = Task { () -> ContinuousClock.Instant in
+                await client.send([(peer: peer, packet: Self.packet)])
+                return .now
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            let cancelled = ContinuousClock.now
+            sender.cancel()
+            let returned = await sender.value
+            #expect(returned >= cancelled, "The batch send waited while the queue was full")
+            #expect(returned - cancelled < .milliseconds(500))
+            #expect(await client.queuedPackets.count == DERPClient.queuedPacketLimit)
+        }
+    }
+
     @Test("While disconnected, a batch returns at once, skips oversized packets, and keeps the newest 32")
     func batchWhileDisconnectedKeepsNewest() async throws {
         let client = try Self.client(port: 9, writeTimeout: .seconds(5))

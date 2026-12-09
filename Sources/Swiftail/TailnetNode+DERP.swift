@@ -27,12 +27,22 @@ extension TailnetNode {
 
         func push(_ datagram: DERPDatagram) { queue.push(datagram) }
         func push(contentsOf datagrams: [DERPDatagram]) { queue.push(contentsOf: datagrams) }
-        func close() { queue.finish(discardingBuffered: true) }
+        private let closedSignal = AsyncStream.makeStream(of: Void.self)
+
+        func close() {
+            queue.finish(discardingBuffered: true)
+            closedSignal.continuation.finish()
+        }
+
+        func waitUntilClosed() async {
+            for await _ in closedSignal.stream {}
+        }
+
         func next() async -> DERPDatagram? { await queue.next() }
 
         func nextBatch() async -> [(peer: NodePublicKey, packet: [UInt8])]? {
             guard let first = await queue.next() else { return nil }
-            return ([first] + queue.takeAll()).map { ($0.peer, $0.bytes) }
+            return ([first] + queue.take(upTo: DERPClient.queuedPacketLimit - 1)).map { ($0.peer, $0.bytes) }
         }
 
         var backlog: (count: Int, bytes: Int) { queue.backlog }
@@ -90,6 +100,7 @@ extension TailnetNode {
             group.addTask {
                 while let batch = await link.outbox.nextBatch() { await link.client.send(batch) }
             }
+            group.addTask { await link.outbox.waitUntilClosed() }
             await group.next()
             group.cancelAll()
         }

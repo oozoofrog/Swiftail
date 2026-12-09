@@ -48,6 +48,19 @@ struct BoundedAsyncQueueTests {
         #expect(sized.takeAll() == [[2, 2], [3, 3]])
     }
 
+    @Test("take(upTo:) removes at most the given number of the oldest elements and leaves the rest queued")
+    func takeUpToLimit() {
+        let queue = BoundedAsyncQueue<Int>(countLimit: 8)
+        queue.push(contentsOf: Array(0..<5))
+        #expect(queue.take(upTo: 0).isEmpty)
+        #expect(queue.take(upTo: 3) == [0, 1, 2])
+        #expect(queue.backlog.count == 2)
+        #expect(queue.take(upTo: 10) == [3, 4])
+        #expect(queue.take(upTo: 1).isEmpty)
+        queue.push(5)
+        #expect(queue.takeAll() == [5])
+    }
+
     @Test("push(contentsOf:) after finish is ignored")
     func pushContentsAfterFinish() async {
         let queue = BoundedAsyncQueue<Int>(countLimit: 8)

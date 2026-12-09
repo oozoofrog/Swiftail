@@ -34,7 +34,7 @@ public actor DERPClient {
 
     static let eventBufferLimit = 256
     static let eventBufferByteLimit = 1 << 20
-    static let queuedPacketLimit = 32
+    package static let queuedPacketLimit = 32
     static let maximumWriteBytes = 64 * 1024
     static let writeTimeout = Duration.seconds(5)
     static let tcpTimeout = Duration.milliseconds(1500)
@@ -55,7 +55,8 @@ public actor DERPClient {
     private var connection: DERPConnection?
     private(set) var queuedPackets: [(peer: NodePublicKey, packet: [UInt8])] = []
     private var writeSignal: AsyncStream<Void>.Continuation?
-    private var capacityWaiters: [CheckedContinuation<Void, Never>] = []
+    private var capacityWaiters: [(id: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    private var nextCapacityWaiterID: UInt64 = 0
     private var writeStartedAt: ContinuousClock.Instant?
     private var lastReceive = ContinuousClock.now
     private var consecutiveFailures = 0
@@ -111,13 +112,35 @@ public actor DERPClient {
 
     package func send(_ batch: [(peer: NodePublicKey, packet: [UInt8])]) async {
         for (peer, packet) in batch {
-            while writeSignal != nil, queuedPackets.count == Self.queuedPacketLimit, !Task.isCancelled {
+            while writeSignal != nil, queuedPackets.count == Self.queuedPacketLimit {
+                guard !Task.isCancelled else { return }
                 writeSignal?.yield()
-                await withCheckedContinuation { capacityWaiters.append($0) }
+                await waitForCapacity()
             }
             enqueue(packet, to: peer)
         }
         writeSignal?.yield()
+    }
+
+    private func waitForCapacity() async {
+        let id = nextCapacityWaiterID
+        nextCapacityWaiterID &+= 1
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    capacityWaiters.append((id, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelCapacityWait(id) }
+        }
+    }
+
+    private func cancelCapacityWait(_ id: UInt64) {
+        guard let index = capacityWaiters.firstIndex(where: { $0.id == id }) else { return }
+        capacityWaiters.remove(at: index).continuation.resume()
     }
 
     package nonisolated func takeQueuedEvents() -> [Event] {
@@ -133,7 +156,7 @@ public actor DERPClient {
     private func resumeCapacityWaiters() {
         let waiters = capacityWaiters
         capacityWaiters = []
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters { waiter.continuation.resume() }
     }
 
     private func serveOneConnection() async -> Bool {

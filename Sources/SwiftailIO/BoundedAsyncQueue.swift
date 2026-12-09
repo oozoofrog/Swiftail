@@ -75,6 +75,15 @@ package final class BoundedAsyncQueue<Element: Sendable>: Sendable {
         }
     }
 
+    package func take(upTo limit: Int) -> [Element] {
+        state.withLock { state in
+            var taken: [Element] = []
+            taken.reserveCapacity(max(0, min(limit, state.count)))
+            while taken.count < limit, let element = popFirst(from: &state) { taken.append(element) }
+            return taken
+        }
+    }
+
     package func takeAll() -> [Element] {
         state.withLock { state in
             let taken = state.slots[state.head...].compactMap { $0 }
