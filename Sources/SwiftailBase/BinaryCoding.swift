@@ -1,29 +1,59 @@
 import Foundation
 
 package extension FixedWidthInteger {
+    @inlinable
     var bigEndianBytes: [UInt8] {
-        stride(from: Self.bitWidth - 8, through: 0, by: -8).map { UInt8(truncatingIfNeeded: self >> $0) }
+        var result: [UInt8] = []
+        result.reserveCapacity(Self.bitWidth / 8)
+        var shift = Self.bitWidth - 8
+        while shift >= 0 {
+            result.append(UInt8(truncatingIfNeeded: self &>> shift))
+            shift -= 8
+        }
+        return result
     }
 
+    @inlinable
     var littleEndianBytes: [UInt8] {
-        stride(from: 0, to: Self.bitWidth, by: 8).map { UInt8(truncatingIfNeeded: self >> $0) }
+        var result: [UInt8] = []
+        result.reserveCapacity(Self.bitWidth / 8)
+        var shift = 0
+        while shift < Self.bitWidth {
+            result.append(UInt8(truncatingIfNeeded: self &>> shift))
+            shift += 8
+        }
+        return result
     }
 
+    @inlinable
     init(bigEndianBytes bytes: some Collection<UInt8>) {
-        self = bytes.reduce(0) { ($0 << 8) | Self($1) }
+        var value: Self = 0
+        for byte in bytes {
+            value = (value &<< 8) | Self(truncatingIfNeeded: byte)
+        }
+        self = value
     }
 
+    @inlinable
     init(littleEndianBytes bytes: some Collection<UInt8>) {
-        self = bytes.reversed().reduce(0) { ($0 << 8) | Self($1) }
+        var value: Self = 0
+        var shift = 0
+        for byte in bytes.prefix(Self.bitWidth / 8) {
+            value |= Self(truncatingIfNeeded: byte) &<< shift
+            shift += 8
+        }
+        self = value
     }
 }
 
 package extension Collection where Element == UInt8, Index == Int {
+    @inlinable
     func bigEndianUInt16(at offset: Int) -> UInt16 {
         let index = startIndex + offset
         return UInt16(self[index]) << 8 | UInt16(self[index + 1])
     }
 
+    @inlinable
     func bigEndianUInt32(at offset: Int) -> UInt32 {
         let index = startIndex + offset
         return UInt32(self[index]) << 24 | UInt32(self[index + 1]) << 16
@@ -32,14 +62,25 @@ package extension Collection where Element == UInt8, Index == Int {
 }
 
 package extension Array where Element == UInt8 {
+    @inlinable
     mutating func appendBigEndian<Value: FixedWidthInteger>(_ value: Value) {
-        append(contentsOf: value.bigEndianBytes)
+        var shift = Value.bitWidth - 8
+        while shift >= 0 {
+            append(UInt8(truncatingIfNeeded: value &>> shift))
+            shift -= 8
+        }
     }
 
+    @inlinable
     mutating func appendLittleEndian<Value: FixedWidthInteger>(_ value: Value) {
-        append(contentsOf: value.littleEndianBytes)
+        var shift = 0
+        while shift < Value.bitWidth {
+            append(UInt8(truncatingIfNeeded: value &>> shift))
+            shift += 8
+        }
     }
 
+    @inlinable
     mutating func replaceBigEndian(_ value: UInt16, at offset: Int) {
         self[offset] = UInt8(truncatingIfNeeded: value >> 8)
         self[offset + 1] = UInt8(truncatingIfNeeded: value)
@@ -56,25 +97,33 @@ package extension Array where Element == UInt8 {
 }
 
 package struct ByteReader: Sendable {
-    private let bytes: ArraySlice<UInt8>
-    private var offset: Int
+    @usableFromInline let bytes: ArraySlice<UInt8>
+    @usableFromInline var offset: Int
 
+    @inlinable
     package init(_ bytes: some Collection<UInt8>) {
         let slice = ArraySlice(bytes)
         self.bytes = slice
         offset = slice.startIndex
     }
 
+    @inlinable
     package mutating func littleEndian<Value: FixedWidthInteger>(_ type: Value.Type = Value.self) -> Value? {
-        takeBytes(Value.bitWidth / 8).map(Value.init(littleEndianBytes:))
+        let width = Value.bitWidth / 8
+        guard bytes.endIndex - offset >= width else { return nil }
+        let value = Value(littleEndianBytes: bytes[offset..<(offset + width)])
+        offset += width
+        return value
     }
 
+    @inlinable
     package mutating func takeBytes(_ count: Int) -> [UInt8]? {
         guard count >= 0, bytes.endIndex - offset >= count else { return nil }
         defer { offset += count }
         return Array(bytes[offset..<(offset + count)])
     }
 
+    @inlinable
     package mutating func rest() -> ArraySlice<UInt8> {
         defer { offset = bytes.endIndex }
         return bytes[offset...]
