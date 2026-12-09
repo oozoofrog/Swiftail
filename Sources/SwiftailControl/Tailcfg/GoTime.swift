@@ -1,27 +1,12 @@
 import Foundation
 
-/// Conversion between Go `time.Time` JSON text (RFC 3339) and `Date`.
-///
-/// The control server can include fractional seconds (1~9 digits with trailing zeros removed) and a non-UTC offset in a timestamp
-/// (`"2026-01-02T03:04:05.123456789+09:00"`). Foundation's default ISO 8601 decoder cannot accept both together,
-/// so parse directly. Calendar calculations use a formula for Gregorian dates ↔ days since 1970
-/// (requires no time zone database).
-///
-/// Go's zero time (`0001-01-01T00:00:00Z`) marks absence. A timestamp field that cannot be omitted
-/// is sent as this string even if it has no value.
-///
-/// `docs/protocol-notes/control-map.md` §3.1.
-enum GoTime {
-    /// Go's zero time, −62,135,596,800 seconds relative to 1970.
+package enum GoTime {
     static let zero = Date(timeIntervalSince1970: -62_135_596_800)
 
-    /// Returns `nil` for the zero time. Used to map fields where zero time means absence to Swift `Optional`.
     static func nonZero(_ date: Date) -> Date? {
         date == zero ? nil : date
     }
 
-    /// Parses RFC 3339 text. Returns `nil` for an invalid format or an out-of-range date or time.
-    /// Accepts fractional seconds with 10 or more digits but uses only the first 9 (nanoseconds), matching Go.
     static func parse(_ text: String) -> Date? {
         var scanner = Scanner(Array(text.utf8))
         guard let year = scanner.digits(4), scanner.skip("-"),
@@ -58,8 +43,6 @@ enum GoTime {
         return Date(timeIntervalSince1970: Double(seconds) + Double(nanoseconds) / 1e9)
     }
 
-    /// Formats as RFC 3339 text in UTC. Strips trailing zeros from fractional seconds and omits the fraction if 0 (Go's `RFC3339Nano`).
-    /// Like Go, cannot write years outside 0~9999 and returns `nil` for them.
     static func format(_ date: Date) -> String? {
         let interval = date.timeIntervalSince1970
         guard interval.isFinite, abs(interval) < 1e12 else { return nil }
@@ -84,9 +67,7 @@ enum GoTime {
         return text + "Z"
     }
 
-    // MARK: Calendar
-
-    private static func daysIn(month: Int, year: Int) -> Int {
+    package static func daysIn(month: Int, year: Int) -> Int {
         switch month {
         case 2: isLeap(year) ? 29 : 28
         case 4, 6, 9, 11: 30
@@ -98,9 +79,7 @@ enum GoTime {
         year.isMultiple(of: 4) && (!year.isMultiple(of: 100) || year.isMultiple(of: 400))
     }
 
-    /// Gregorian date → number of days since 1970-01-01.
-    /// Uses Howard Hinnant's `days_from_civil` from "chrono-Compatible Low-Level Date Algorithms".
-    private static func daysSince1970(year: Int, month: Int, day: Int) -> Int {
+    package static func daysSince1970(year: Int, month: Int, day: Int) -> Int {
         let shiftedYear = month <= 2 ? year - 1 : year
         let era = shiftedYear.floorDivided(by: 400)
         let yearOfEra = shiftedYear - era * 400
@@ -109,7 +88,6 @@ enum GoTime {
         return era * 146_097 + dayOfEra - 719_468
     }
 
-    /// Days since 1970-01-01 → Gregorian date. Uses `civil_from_days` from the same article.
     private static func civilDate(daysSince1970 days: Int) -> (year: Int, month: Int, day: Int) {
         let shifted = days + 719_468
         let era = shifted.floorDivided(by: 146_097)
@@ -127,7 +105,6 @@ enum GoTime {
         return String(repeating: "0", count: max(0, width - digits.count)) + digits
     }
 
-    /// A cursor that reads one character at a time from the start. Handles ASCII only.
     private struct Scanner {
         private let bytes: [UInt8]
         private var index = 0
@@ -142,7 +119,6 @@ enum GoTime {
             return true
         }
 
-        /// A decimal number of exactly count digits.
         mutating func digits(_ count: Int) -> Int? {
             guard bytes.count - index >= count else { return nil }
             var value = 0
@@ -154,7 +130,6 @@ enum GoTime {
             return value
         }
 
-        /// Converts at least one digit after the decimal point to nanoseconds. Discards digits from the 10th onward.
         mutating func fraction() -> Int? {
             var nanoseconds = 0
             var count = 0
@@ -168,7 +143,6 @@ enum GoTime {
             return nanoseconds
         }
 
-        /// `+` is 1 and `-` is −1.
         mutating func sign() -> Int? {
             if skip("+") { return 1 }
             if skip("-") { return -1 }
@@ -182,7 +156,6 @@ enum GoTime {
 }
 
 private extension Int {
-    /// The quotient rounded toward negative infinity. For days before 1970, Swift's `/` rounds toward 0 instead.
     func floorDivided(by divisor: Int) -> Int {
         let quotient = self / divisor
         return (self % divisor != 0 && (self < 0) != (divisor < 0)) ? quotient - 1 : quotient

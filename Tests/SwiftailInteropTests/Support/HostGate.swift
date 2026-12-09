@@ -1,6 +1,3 @@
-// Harness for M7 gate (a): the `tailnet` tool (testcontrol + DERP + STUN + pebble), two Go peers, and one `.inProcess` Swift node.
-// Isolates and cleans up the tool and nodes like `withGate` in the existing gate (state directories are under TMPDIR).
-
 import CryptoKit
 import Foundation
 import Network
@@ -14,7 +11,6 @@ import Testing
 
 @testable import SwiftailCertificates
 
-/// One gate run. Starts a fresh tool and nodes for each test.
 struct HostGate: Sendable {
     let tool: GoTailnet
     let node: TailnetNode
@@ -26,12 +22,9 @@ struct HostGate: Sendable {
     let rootDER: [UInt8]
     let facts: FactsRelay
     let setDNS: SetDNSRecorder
-    /// Retains this to reuse the existing gate's injection helper (`Gate.inject(_:marker:)`).
     let gate: Gate
     static let fqdn = "rd-mac-1a2b3c4d.tail0001.test"
 
-    /// A manager connected to pebble. Passes through the node's `package` interface, but it actually goes through a relay (restarting the manager needs
-    /// a new stream. The node's stream has one subscriber and ends when the first manager stops).
     func makeManager(transport: CountingTransport, clock: TestClock? = nil) throws -> CertificateManager {
         let node = self.node
         let recorder = setDNS
@@ -56,7 +49,6 @@ struct HostGate: Sendable {
 
     var certificatesDirectory: URL { node.stateDirectory.appending(path: "certs") }
 
-    /// Deletes any stored certificate but keeps the account key, allowing fresh issuance with the same account.
     func removeStoredCertificate() throws {
         for suffix in ["crt", "key"] {
             let file = certificatesDirectory.appending(path: "\(Self.fqdn).\(suffix)")
@@ -64,7 +56,6 @@ struct HostGate: Sendable {
         }
     }
 
-    /// An HTTP request sent by a Go peer over the tailnet. The tool handles `peerHTTP` in the background, so send without waiting.
     func startHTTP(_ peer: String, path: String, method: String = "GET", range: String? = nil, body: UInt64? = nil,
                    scheme: String = "https", port: UInt16? = nil, timeout: Int = 60) async throws -> Int {
         let authority = port.map { "\(Self.fqdn):\($0)" } ?? Self.fqdn
@@ -79,19 +70,15 @@ struct HostGate: Sendable {
         return try await tool.response(to: id, expecting: "peerHTTP", timeout: .seconds(timeout + 10))
     }
 
-    /// The Go peer `name`'s `LocalClient().WhoIs(address)`.
     func goWhoIs(from name: String = "go-peer-a", _ address: SwiftailBase.IPAddress) async throws -> GoTailnet.Event {
         try await tool.command(.init(cmd: "peerWhoIs", name: name, to: address.description), expecting: "peerWhoIs")
     }
 
-    /// Removes a peer from the Swift node's netmap (`PeersRemoved`). The tool's `removePeer` leaves the testcontrol list intact.
-    /// This injection suppresses subsequent automatic maps for this node (README `injectMapResponse`). Use it only in the last stage of a test.
     func removeFromNetmap(_ peer: GatePeer, marker: UInt8) async throws {
         try await gate.inject(MapInjection(PeersRemoved: [try peer.mapNode.ID]), marker: marker)
     }
 }
 
-/// Consumes the node's single-subscriber `certificateFacts` stream and creates a fresh stream for each manager. A new subscriber starts with the most recent fact.
 final class FactsRelay: Sendable {
     private struct State {
         var latest: CertificateFacts?
@@ -143,7 +130,6 @@ final class FactsRelay: Sendable {
     }
 }
 
-/// Wraps the production transport to count requests. Checks "no requests" (items 4 and 7) and `badNonce` retries (item 5).
 final class CountingTransport: ACMETransport {
     struct Exchange: Sendable {
         let method: ACMEHTTPRequest.Method
@@ -177,7 +163,6 @@ final class CountingTransport: ACMETransport {
     }
 }
 
-/// The TXT value published by the manager and the `set-dns` round-trip time (item 2).
 final class SetDNSRecorder: Sendable {
     struct Call: Sendable {
         let name: String
@@ -203,7 +188,6 @@ final class SetDNSRecorder: Sendable {
     }
 }
 
-/// A clock offset from wall time by a test-specified amount (item 6). Waits sleep in short increments, so they wake soon after a clock change.
 final class TestClock: Sendable {
     private let offset = Mutex<TimeInterval>(0)
 
@@ -220,8 +204,6 @@ final class TestClock: Sendable {
     }
 }
 
-/// Calls `bridge.forward(_:toLoopbackPort:)` for each connection accepted on tailnet port 443 (or another port). Uses the current server's port
-/// (switching to a new listener after renewal routes new connections there).
 final class BridgeAcceptor: Sendable {
     private let route = Mutex<UInt16>(0)
     private let errors = Mutex<[LoopbackBridgeError]>([])
@@ -257,19 +239,16 @@ final class BridgeAcceptor: Sendable {
     }
 }
 
-/// DER for one PEM certificate.
 func certificateDER(fromPEM pem: String) throws -> [UInt8] {
     let body = pem.components(separatedBy: "\n").filter { !$0.hasPrefix("-----") }.joined()
     guard let data = Data(base64Encoded: body) else { throw GateFailure("Could not decode rootPEM") }
     return Array(data)
 }
 
-/// Checks whether the chain verifies with `anchor` as a TLS server certificate for `domain` (SSL server policy, current time).
 func chainVerifies(_ chain: [[UInt8]], domain: String, anchor: [UInt8]) throws -> Bool {
     try chainVerifies(chain, domain: domain, anchors: [anchor])
 }
 
-/// Checks whether the chain verifies with only `anchors` as a TLS server certificate for `domain`.
 func chainVerifies(_ chain: [[UInt8]], domain: String, anchors: [[UInt8]]) throws -> Bool {
     let certificates = try chain.map { try requireValue(SecCertificateCreateWithData(nil, Data($0) as CFData), "Could not decode the certificate") }
     var trust: SecTrust?
@@ -278,7 +257,6 @@ func chainVerifies(_ chain: [[UInt8]], domain: String, anchors: [[UInt8]]) throw
     return trustEvaluates(trust, domain: domain, anchors: anchors)
 }
 
-/// Verifies `trust` at the current time with the SSL server policy for `domain` and only `anchors`. Does not fetch missing intermediates over the network.
 func trustEvaluates(_ trust: SecTrust, domain: String, anchors: [[UInt8]]) -> Bool {
     let roots = anchors.compactMap { SecCertificateCreateWithData(nil, Data($0) as CFData) }
     guard roots.count == anchors.count, !roots.isEmpty,
@@ -289,16 +267,13 @@ func trustEvaluates(_ trust: SecTrust, domain: String, anchors: [[UInt8]]) -> Bo
     return SecTrustEvaluateWithError(trust, nil)
 }
 
-/// What a direct TLS connection to the loopback port outside the bridge observed (item 9).
 struct DirectTLSProbe: Sendable {
     var handshake = false
-    /// The number of certificates the server sent (`sec_protocol_metadata_access_peer_certificate_chain`).
     var peerCertificates = 0
     var negotiatedALPN: String?
     var receivedBytes = 0
     var end = ""
 
-    /// Accepts every certificate without evaluating trust. The probe only checks whether the server disconnects a connection missing from the table.
     static func run(port: UInt16, domain: String) async -> DirectTLSProbe {
         let result = Mutex(DirectTLSProbe())
         let tls = NWProtocolTLS.Options()
@@ -325,7 +300,6 @@ struct DirectTLSProbe: Sendable {
                 }
             }
             connection.start(queue: queue)
-            // If the server does not close a rejected connection, this connection stays in setup. Waiting without a deadline would stall the gate.
             queue.asyncAfter(deadline: .now() + 10) { once.withLock { $0.take() }?.resume(returning: "Did not finish within 10 seconds") }
         }
         if let ready {
@@ -353,7 +327,6 @@ struct DirectTLSProbe: Sendable {
     }
 }
 
-/// Runs one gate by starting the tool, enabling pebble, and connecting two Go peers and a Swift node (`.inProcess`). Cleans up on success, failure, or cancellation.
 func withHostGate(nonceReject: Int = 0, authzReuse: Int = 0, _ body: (HostGate) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-m7-\(UUID().uuidString)")
     let tool = GoTailnet(temporaryDirectory: directory)
@@ -411,7 +384,6 @@ func withHostGate(nonceReject: Int = 0, authzReuse: Int = 0, _ body: (HostGate) 
     }
 }
 
-/// Runs the manager and waits for the first certificate. The test cancels and joins the returned Task.
 func runManager(_ manager: CertificateManager, waitingSeconds: Int = 120) async throws
     -> (task: Task<Void, any Error>, certificate: TailnetCertificate, seconds: Double) {
     let started = ContinuousClock.now
@@ -432,7 +404,6 @@ func stopManager(_ task: Task<Void, any Error>) async {
     _ = await task.result
 }
 
-/// Waits until the manager's `status` meets the condition.
 func waitForStatus(_ manager: CertificateManager, _ stage: String, seconds: Int = 60,
                    _ predicate: @escaping @Sendable (CertificateStatus) -> Bool) async throws -> CertificateStatus {
     var last: CertificateStatus?

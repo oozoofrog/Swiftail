@@ -4,12 +4,10 @@ import SwiftailControl
 import Testing
 @testable import Swiftail
 
-/// Tests name resolution in `connect(to:port:)` (contract `docs/contracts/SwiftailNetstack.md` behavior A2, unit test 13).
 @Suite("Node TCP name resolution", .timeLimit(.minutes(1)))
 struct NetstackHostResolutionTests {
     private static func netmap() throws -> Netmap {
         try NetstackTestSupport.netmap(peers: [
-            // Select IPv4 even when the IPv6 address is listed first.
             .init(id: 2, key: 0x22, name: "rd-phone-1a2b3c4d.tail0001.ts.net.", addresses: ["fd7a:115c:a1e0::2/128", "100.64.0.2/32"]),
             .init(id: 3, key: 0x33, name: "rd-pad-1a2b3c4d.tail0001.ts.net.", addresses: ["fd7a:115c:a1e0::3/128"]),
             .init(id: 4, key: 0x44, name: "", addresses: ["100.64.0.4/32"]),

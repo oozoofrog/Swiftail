@@ -3,14 +3,10 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Receiver SACK: SACK-Permitted negotiation and SACK blocks carried in ACKs (RFC 2018 2·4·7, contract behaviors T3·T4·T5, "SACK Blocks" under F5).
 @Suite("Receiver SACK")
 struct ConnectionSACKTests {
-    /// Size of one data segment from the peer (as in the RFC 2018 7 example).
     private static let segmentSize = 500
 
-    /// A connection established by passive open. Chooses whether to include SACK-Permitted in the peer's SYN. The peer's first data sequence number is 5000 (RFC 2018 7),
-    /// and its advertised window field is `window` (shift 3).
     private func passivePeer(permitsSACK: Bool, window: UInt16 = 8_192) throws -> ManualPeer {
         let start = ContinuousClock.now
         let syn = TCPSegment(
@@ -29,14 +25,12 @@ struct ConnectionSACKTests {
         return peer
     }
 
-    /// The peer sends the 500-byte segment at `index` (starting at 0). Its sequence number is `5000 + 500 × index` (RFC 2018 7).
     private func dataSegment(_ peer: ManualPeer, index: Int) -> TCPSegment {
         peer.segment(
             sequence: SequenceNumber(5_000).advanced(by: UInt32(index * Self.segmentSize)), flags: [.ack],
             payload: patternBytes(count: Self.segmentSize, seed: UInt8(index)))
     }
 
-    /// Feeds a segment and returns the last ACK in its output after turning it into an IP packet and parsing it again (also exercises the codec).
     private func acknowledgment(
         after segment: TCPSegment, into peer: inout ManualPeer
     ) throws -> TCPSegment {
@@ -47,8 +41,6 @@ struct ConnectionSACKTests {
     private func blocks(_ pairs: [(UInt32, UInt32)]) -> [TCPSegment.SACKBlock] {
         pairs.map { TCPSegment.SACKBlock(leftEdge: SequenceNumber($0.0), rightEdge: SequenceNumber($0.1)) }
     }
-
-    // MARK: - Negotiation
 
     @Test("Active open: SYN always carries SACK-Permitted, including retransmissions. Sends blocks only if SYN-ACK carries it", arguments: [true, false])
     func activeNegotiation(peerPermits: Bool) throws {
@@ -72,7 +64,6 @@ struct ConnectionSACKTests {
         #expect(connection.state == .established)
         #expect(connection.peerPermitsSACK == peerPermits)
 
-        // Data beyond a gap: carries SACK only if the peer permitted it.
         let outOfOrder = TCPSegment(
             source: ConnectionHosts.server, destination: ConnectionHosts.client, sequenceNumber: SequenceNumber(5_500),
             acknowledgmentNumber: SequenceNumber(10_001), flags: [.ack], window: 8_192, payload: patternBytes(count: 500))
@@ -111,7 +102,6 @@ struct ConnectionSACKTests {
         for index in [1, 3, 5, 7, 2] {
             sent += peer.receive(try dataSegment(peer, index: index).roundTripped()).segments
         }
-        // Make it send data and check the piggybacked ACK as well.
         sent += peer.connection.write(patternBytes(count: 4_000)[...], at: peer.now).outputs.segments
         sent += peer.advance(by: .seconds(1)).segments
         #expect(!sent.isEmpty)
@@ -120,8 +110,6 @@ struct ConnectionSACKTests {
         #expect(try sent.allSatisfy { try $0.roundTripped().sackBlocks.isEmpty })
     }
 
-    // MARK: - Block order (RFC 2018 7)
-
     @Test("RFC 2018 7 Case 1: receiving only the first 4 segments produces ACK 7000 without SACK")
     func rfcCase1() throws {
         var peer = try passivePeer(permitsSACK: true)
@@ -129,7 +117,6 @@ struct ConnectionSACKTests {
         for index in 0..<4 {
             sent += peer.receive(try dataSegment(peer, index: index).roundTripped()).segments
         }
-        // The ACK for 2000 in-order bytes (less than 2×MSS) goes out at the delayed ACK deadline.
         sent += peer.advance(by: .milliseconds(40)).segments
         #expect(sent.allSatisfy { $0.sackBlocks.isEmpty })
         let ack = try #require(sent.last).roundTripped()
@@ -150,7 +137,6 @@ struct ConnectionSACKTests {
     @Test("RFC 2018 7 Case 3: segments 2·4·6·8 are lost, and the 4th and 2nd arrive late. The first block is the range of the segment that triggered this ACK")
     func rfcCase3() throws {
         var peer = try passivePeer(permitsSACK: true)
-        // 5000: in order, so no SACK (the ACK goes out at the delayed ACK deadline).
         _ = peer.receive(try dataSegment(peer, index: 0).roundTripped())
         #expect(peer.connection.receiveNext == SequenceNumber(5_500))
 
@@ -165,17 +151,14 @@ struct ConnectionSACKTests {
             #expect(ack.sackBlocks == blocks(row.expected), "Segment \(5_000 + 500 * row.index)")
         }
 
-        // The 4th segment (6500) arrives late: 6000–7500 merges into the first block, and old blocks that are subsets do not appear again.
         let fourth = try acknowledgment(after: dataSegment(peer, index: 3), into: &peer)
         #expect(fourth.acknowledgmentNumber == SequenceNumber(5_500))
         #expect(fourth.sackBlocks == blocks([(6_000, 7_500), (8_000, 8_500)]))
 
-        // The 2nd segment (5500) arrives: the ACK advances to 7500 (an exception to the first-block rule), with one block remaining.
         let second = try acknowledgment(after: dataSegment(peer, index: 1), into: &peer)
         #expect(second.acknowledgmentNumber == SequenceNumber(7_500))
         #expect(second.sackBlocks == blocks([(8_000, 8_500)]))
 
-        // SACK disappears when the last gap (7500) is filled.
         let filled = try acknowledgment(after: dataSegment(peer, index: 5), into: &peer)
         #expect(filled.acknowledgmentNumber == SequenceNumber(8_500))
         #expect(filled.sackBlocks.isEmpty)
@@ -189,8 +172,6 @@ struct ConnectionSACKTests {
         let again = try acknowledgment(after: dataSegment(peer, index: 2), into: &peer)
         #expect(again.sackBlocks == blocks([(6_000, 6_500), (7_000, 7_500)]))
     }
-
-    // MARK: - Limits and piggybacked ACKs
 
     @Test("Even with 6 ranges beyond a gap, uses the 4 most recent blocks (40 bytes of option space, RFC 2018 3)")
     func atMostFourBlocks() throws {
@@ -208,13 +189,11 @@ struct ConnectionSACKTests {
     @Test("A piggybacked ACK also carries SACK and reduces the data accordingly so the IP packet stays within 1280 bytes", arguments: [1, 4])
     func dataSegmentsCarrySACK(gaps: Int) throws {
         var peer = try passivePeer(permitsSACK: true, window: 65_535)
-        // The application writes a large payload. There is no gap, so segments fill the MSS.
         let written = peer.connection.write(patternBytes(count: 100_000)[...], at: peer.now)
         let first = written.outputs.segments.filter { !$0.payload.isEmpty }
         #expect(!first.isEmpty)
         #expect(first.allSatisfy { $0.payload.count == 1_240 && $0.sackBlocks.isEmpty })
 
-        // While data arrives beyond a gap, the peer acknowledges earlier segments and opens cwnd.
         var carried: [TCPSegment] = []
         for gap in 0..<gaps {
             let acknowledgment = peer.connection.sendUnacknowledged.advanced(by: 1_240)
@@ -236,25 +215,20 @@ struct ConnectionSACKTests {
         }
     }
 
-    /// Before the fix, the ACK handler retransmitted immediately, carrying the blocks from before the receive buffer took in the data arriving in the same segment
-    /// as the ACK.
     @Test("When data arrives with a partial ACK, the retransmission triggered by that ACK uses the new data's range as the first block")
     func retransmissionCarriesBlockOfTriggeringSegment() throws {
         var peer = try passivePeer(permitsSACK: true)
         _ = peer.connection.write(patternBytes(count: 8 * 1_240)[...], at: peer.now)
         let unacknowledged = peer.connection.sendUnacknowledged
 
-        // Create one range beyond a gap ([6000, 6500)) at the receiver. Do not acknowledge this side's data.
         let ahead = peer.segment(
             sequence: SequenceNumber(6_000), acknowledgment: unacknowledged, flags: [.ack],
             payload: patternBytes(count: Self.segmentSize))
         _ = peer.connection.receive(ahead, at: peer.now)
-        // Three duplicate ACKs enter fast recovery.
         for _ in 0..<3 {
             _ = peer.connection.receive(peer.segment(acknowledgment: unacknowledged, flags: [.ack]), at: peer.now)
         }
 
-        // A partial ACK acknowledging only the first segment carries data for the new range [7000, 7500).
         let partial = peer.segment(
             sequence: SequenceNumber(7_000), acknowledgment: unacknowledged.advanced(by: 1_240), flags: [.ack],
             payload: patternBytes(count: Self.segmentSize))
@@ -262,7 +236,6 @@ struct ConnectionSACKTests {
         let retransmission = try #require(outputs.segments.first { !$0.payload.isEmpty })
         #expect(retransmission.sequenceNumber == unacknowledged.advanced(by: 1_240))
         #expect(retransmission.sackBlocks == blocks([(7_000, 7_500), (6_000, 6_500)]))
-        // Reduce the payload to allow two blocks (20 bytes of options) without exceeding 1280 bytes.
         #expect(retransmission.payload.count == 1_240 - 20)
         #expect(try #require(retransmission.ipPacket()).count <= 1_280)
     }

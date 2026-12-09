@@ -5,7 +5,6 @@ import SwiftailEngine
 import Testing
 @testable import Swiftail
 
-/// `whoIs`: address → node identity (contract `docs/contracts/SwiftailHost.md` behaviors W1~W6, unit test 1).
 @Suite("whoIs: looking up node identity by address", .timeLimit(.minutes(1)))
 struct WhoIsTests {
     private typealias Support = WhoIsTestSupport
@@ -18,14 +17,11 @@ struct WhoIsTests {
         try TailnetNode(configuration: try NodeTestSupport.unusedConfiguration())
     }
 
-    /// Looks up the identity of address `text` on a node that has applied `netmap`.
     private static func whoIs(_ text: String, in netmap: Netmap) async throws -> PeerIdentity? {
         let node = try node()
         await node.apply(netmap)
         return await node.whoIs(try address(text))
     }
-
-    // MARK: Lookup
 
     @Test("The local addresses (IPv4 and IPv6) identify the local node")
     func selfAddress() async throws {
@@ -54,7 +50,6 @@ struct WhoIsTests {
         let netmap = try Support.netmap(peers: [Support.phone])
         #expect(try await Self.whoIs("::ffff:100.64.0.2", in: netmap)?.stableID == "nStablePhone")
         #expect(try await Self.whoIs("::ffff:100.64.0.1", in: netmap)?.stableID == "nStableSelf")
-        // Leaves non-IPv4-mapped ::ffff:0:a.b.c.d and other prefixes unchanged.
         #expect(try await Self.whoIs("::100.64.0.2", in: netmap) == nil)
     }
 
@@ -99,7 +94,6 @@ struct WhoIsTests {
 
     @Test("When several nodes have the same address, returns the identity of the peer to which the data plane assigned the address (the lower node ID)")
     func duplicateAddressFollowsDataPlane() async throws {
-        // Order the entries in the netmap differently from node ID order.
         var high = Support.phone
         high.id = 5
         high.stableID = "nStableHigh"
@@ -116,13 +110,11 @@ struct WhoIsTests {
         for text in ["100.64.0.2", "fd7a:115c:a1e0::2"] {
             let address = try Self.address(text)
             let prefix = try #require(IPPrefix(address: address, length: address.bytes.count * 8))
-            // Only one peer has the address as an AllowedIPs entry (can send packets from it).
             let owners = EnginePeer.peers(in: netmap, at: Date()).filter { $0.allowedIPs.contains(prefix) }
             #expect(owners.map(\.key.description) == [NodeTestSupport.nodeKey(low.key)])
             #expect(try await Self.whoIs(text, in: netmap)?.stableID == "nStableLow")
         }
 
-        // When the peer assigned the address expires and is removed, the next node gets it.
         low.expired = true
         let afterExpiry = try Support.netmap(peers: [high, low, last])
         #expect(try await Self.whoIs("100.64.0.2", in: afterExpiry)?.stableID == "nStableHigh")
@@ -137,14 +129,12 @@ struct WhoIsTests {
         impostor.addresses = ["100.64.0.1/32"]
         let netmap = try Support.netmap(peers: [impostor])
         let claimed = try #require(IPPrefix("100.64.0.1/32"))
-        // The ambiguity lasts only while this peer can send packets from that address.
         if EnginePeer.peers(in: netmap, at: Date()).contains(where: { $0.allowedIPs.contains(claimed) }) {
             #expect(try await Self.whoIs("100.64.0.1", in: netmap) == nil)
         } else {
             #expect(try await Self.whoIs("100.64.0.1", in: netmap)?.stableID == "nStableSelf")
         }
         #expect(try await Self.whoIs("100.64.0.1", in: netmap)?.stableID != "nStableImpostor")
-        // Non-overlapping local addresses still identify the local node.
         #expect(try await Self.whoIs("fd7a:115c:a1e0::1", in: netmap)?.stableID == "nStableSelf")
     }
 
@@ -158,8 +148,6 @@ struct WhoIsTests {
         #expect(try await Self.whoIs("100.64.0.77", in: netmap)?.stableID == "nStablePhone")
     }
 
-    // MARK: Rejection
-
     @Test("A node whose user profile is absent from the netmap yields nil (without falling through to another node)")
     func missingProfile() async throws {
         var stranger = Support.phone
@@ -167,7 +155,6 @@ struct WhoIsTests {
         let netmap = try Support.netmap(peers: [stranger])
         #expect(try await Self.whoIs("100.64.0.2", in: netmap) == nil)
         #expect(try await Self.whoIs("100.64.0.1", in: netmap)?.stableID == "nStableSelf")
-        // With no profiles, even the local node yields nil.
         #expect(try await Self.whoIs("100.64.0.1", in: try Support.netmap(profiles: [])) == nil)
     }
 
@@ -177,8 +164,6 @@ struct WhoIsTests {
         anonymous.stableID = ""
         #expect(try await Self.whoIs("100.64.0.2", in: try Support.netmap(peers: [anonymous])) == nil)
     }
-
-    // MARK: Names and users
 
     @Test("A node with an empty name has an empty name string and the hostname as computedName")
     func emptyName() async throws {
@@ -226,11 +211,8 @@ struct WhoIsTests {
         var peer = Support.phone
         peer.name = "mac"
         let netmap = try Support.netmap(selfNode: bare, peers: [peer])
-        // A name equal to the suffix has no label boundary, so the suffix stays.
         #expect(try await Self.whoIs("100.64.0.2", in: netmap)?.computedName == "mac")
     }
-
-    // MARK: Netmap changes (behavior W6)
 
     @Test("When the netmap changes, answers reflect changes to the address owner")
     func ownerChanges() async throws {
@@ -239,7 +221,6 @@ struct WhoIsTests {
         await node.apply(try Support.netmap(peers: [Support.phone]))
         #expect(await node.whoIs(phoneAddress)?.stableID == "nStablePhone")
 
-        // Another node took over the same address.
         var heir = Support.phone
         heir.id = 9
         heir.stableID = "nStableHeir"
@@ -250,7 +231,6 @@ struct WhoIsTests {
         #expect(identity.stableID == "nStableHeir")
         #expect(identity.computedName == "rd-heir")
 
-        // When only the name changes and the owner stays the same, the lookup sees the new name.
         heir.name = "rd-renamed.tail0001.ts.net."
         await node.apply(try Support.netmap(peers: [heir]))
         #expect(await node.whoIs(phoneAddress)?.computedName == "rd-renamed")
@@ -275,7 +255,6 @@ struct WhoIsTests {
         high.id = 5
         high.stableID = "nStableHigh"
         high.key = 0x55
-        // Since the node is not running, there is no timer to handle key expiration. The data-plane owner is still the one selected when the netmap was applied.
         let node = try Self.node()
         await node.apply(try Support.netmap(peers: [low, high]))
         let address = try Self.address("100.64.0.2")

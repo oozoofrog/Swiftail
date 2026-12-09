@@ -1,8 +1,3 @@
-// Tests `URLSessionAuthKeyTransport` against a small plaintext HTTP/1.1 loopback server (an in-test `NWListener`, contract K5) for on-wire
-// headers and bodies, redirects left unfollowed, the body limit, and cancellation. The tests never reach the real internet.
-// The server is a reduced copy of the one in `Tests/SwiftailCertificatesTests/ACME/URLSessionACMETransportTests.swift` because the test targets
-// cannot share it.
-
 import Foundation
 import Network
 import Synchronization
@@ -16,7 +11,6 @@ struct URLSessionAuthKeyTransportTests {
     func wireShape() async throws {
         let server = try await LoopbackHTTPServer { request in
             if request.line.hasPrefix("POST /api/v2/oauth/token ") {
-                // Reject the header method and accept only the body method.
                 guard request.header("authorization") == nil else {
                     return LoopbackHTTPServer.response(status: "401 Unauthorized", headers: [], body: Array(#"{"error":"invalid_client"}"#.utf8))
                 }
@@ -57,7 +51,6 @@ struct URLSessionAuthKeyTransportTests {
         target.withLock { $0 = server.url("/elsewhere") }
         let issuer = try AuthKeyIssuer(client: Example.client, baseURL: Example.url(server.url("")))
         await #expect(throws: AuthKeyIssueError.http(status: 307)) { try await issuer.issue(lifetime: .seconds(60)) }
-        // Only the two token requests, one using the header and one using the body, are sent. Neither goes to the redirect target (/elsewhere).
         #expect(server.requests.map(\.line) == ["POST /api/v2/oauth/token HTTP/1.1", "POST /api/v2/oauth/token HTTP/1.1"])
     }
 
@@ -96,7 +89,6 @@ struct URLSessionAuthKeyTransportTests {
     }
 }
 
-/// A minimal loopback HTTP/1.1 server. Reads one request per connection, sends the bytes from `respond`, and closes. A nil value sends no response.
 private final class LoopbackHTTPServer: Sendable {
     struct Request: Sendable {
         var line: String
@@ -152,7 +144,6 @@ private final class LoopbackHTTPServer: Sendable {
         return Array((head + "\r\n").utf8) + body
     }
 
-    /// A port that was opened briefly and then closed, with nothing listening afterward.
     static func unusedPort() async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
@@ -182,7 +173,6 @@ private final class LoopbackHTTPServer: Sendable {
         }
     }
 
-    /// Reads through the end of the headers (`\r\n\r\n`) and reads the body for `Content-Length` bytes.
     private static func read(_ connection: NWConnection, buffer: [UInt8], then handle: @escaping @Sendable (Request) -> Void) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
             var buffer = buffer

@@ -1,8 +1,3 @@
-// Contract test 5. After a cookie reply arrives, subsequent handshake messages carry mac2. It is no longer used after 120 seconds.
-//
-// To pin down the receiver's format independently, the test constructs the reply an under-load responder would send according to the specification
-// (using the same formula as `CreateReply` in wireguard-go `device/cookie.go`). `CookieReplyTests.swift` covers the device as sender.
-
 import Testing
 
 import SwiftailCrypto
@@ -10,7 +5,6 @@ import SwiftailCrypto
 
 @Suite("cookie")
 struct CookieTests {
-    /// Builds the cookie reply the responder (receiver) sends for a rejected message.
     private func cookieReply(rejecting message: [UInt8], cookie: [UInt8], receiver: PublicKey, nonce: [UInt8]) throws -> [UInt8] {
         let mac1 = Array(message[(message.count - 32)..<(message.count - 16)])
         let encrypted = try XChaCha20Poly1305.seal(cookie, key: MAC.cookieKey(for: receiver), nonce: nonce, authenticating: mac1)
@@ -25,7 +19,6 @@ struct CookieTests {
         var pair = Pair()
         let initiation = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0).datagrams[0]
         #expect(initiation[132..<148].allSatisfy { $0 == 0 })
-        // mac1 = MAC(HASH("mac1----" ‖ bob's public key), first 116 bytes).
         #expect(Array(initiation[116..<132]) == MAC.authenticate(Array(initiation[..<116]), key: MAC.mac1Key(for: pair.key(.bob))))
     }
 
@@ -38,13 +31,11 @@ struct CookieTests {
         let receivedAt = t0 + .milliseconds(10)
         #expect(try pair.alice.receive(reply, at: receivedAt).isEmpty)
 
-        // The rejected initiation is not resent immediately. mac2 is attached starting with the next retry.
         let retryAt = try #require(pair.alice.nextDeadline)
         let retry = pair.alice.advance(to: retryAt).datagrams[0]
         #expect(Array(retry[132..<148]) == MAC.authenticate(Array(retry[..<132]), key: cookie))
         #expect(!retry[132..<148].allSatisfy { $0 == 0 })
 
-        // After all retries fail, an initiation made more than 120 seconds after receiving the cookie has no mac2.
         while let deadline = pair.alice.nextDeadline, !pair.alice.advance(to: deadline).isEmpty {}
         let late = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: receivedAt + .seconds(121))
         #expect(late.messageTypes == [1])
@@ -84,7 +75,6 @@ struct CookieTests {
         var unknown = reply
         unknown[4] ^= 0xFF
         #expect(throws: WireGuardError.unknownPeer) { try pair.alice.receive(unknown, at: t0) }
-        // A cookie encrypted with a different key (alice's own key instead of bob's) also fails to open.
         let wrongKey = try cookieReply(rejecting: first, cookie: cookie, receiver: pair.key(.alice), nonce: nonce)
         #expect(throws: WireGuardError.authenticationFailed) { try pair.alice.receive(wrongKey, at: t0) }
 

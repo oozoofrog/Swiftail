@@ -3,12 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Transfers spanning more than a full sequence number cycle (contract test 6, 4GiB in F4). After establishment, no code should compare against ISS or IRS,
-/// and long-lived sequence numbers (SND.WL1·WL2, `recover`, advertised window edge) must not drift more than 2³¹ away and reverse their ordering.
-/// The peer sends only handcrafted ACKs and data without building IP packets, so the test runs quickly.
 @Suite("Long transfers")
 struct ConnectionLongTransferTests {
-    /// Slightly more than 2³² (4GiB + 1MiB).
     static let transferLength = (1 << 32) + (1 << 20)
 
     @Test("Sender: after sending more than 4GiB, sequence numbers and bytes are correct and cwnd has not decreased")
@@ -43,7 +39,6 @@ struct ConnectionLongTransferTests {
         #expect(peer.connection.state == .established)
         #expect(peer.connection.sendNext == SequenceNumber(0xFFFF_0001).advanced(by: UInt32(truncatingIfNeeded: sentCount)))
         #expect(peer.connection.congestionWindow > 256 * 1024)
-        // Acknowledged through the end.
         #expect(peer.connection.sendUnacknowledged == peer.connection.sendNext)
     }
 
@@ -54,7 +49,6 @@ struct ConnectionLongTransferTests {
         let pattern = patternBytes(count: segmentLength * 211)
         var sentCount = 0
         var readCount = 0
-        // The right edge seen by the peer: last ACK received + (window << 3). Initially 65,535 from the SYN-ACK (unscaled).
         var windowEnd = peer.peerNext.advanced(by: 65_535)
         func note(_ outputs: [TCPConnection.Output]) {
             for segment in outputs.segments {

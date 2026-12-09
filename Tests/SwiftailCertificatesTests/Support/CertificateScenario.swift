@@ -4,7 +4,6 @@ import Synchronization
 
 @testable import SwiftailCertificates
 
-/// Advances issuance deadlines and request times together without real waits.
 final class ScenarioClock: Sendable {
     static let epoch = Date(timeIntervalSince1970: 1_800_000_000)
     private let state = Mutex(ScenarioClock.epoch)
@@ -18,7 +17,6 @@ final class ScenarioClock: Sendable {
     }
 }
 
-/// Allows multiple TXT values. The two authorizations use different tokens.
 final class ScenarioDNS: Sendable {
     private let state = Mutex<[String: [String]]>([:])
 

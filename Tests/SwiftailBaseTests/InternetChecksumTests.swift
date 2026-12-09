@@ -2,10 +2,8 @@ import Testing
 
 import SwiftailBase
 
-/// Tests the Internet checksum (RFC 1071) against a specification example and a slow, independent calculation in the test.
 @Suite("Internet checksum")
 struct InternetChecksumTests {
-    /// Computes a reference checksum independently of the implementation by summing words, adding carries back, and taking the complement.
     private func referenceChecksum(_ bytes: [UInt8]) -> UInt16 {
         var sum = 0
         for index in stride(from: 0, to: bytes.count, by: 2) {
@@ -44,7 +42,6 @@ struct InternetChecksumTests {
     @Test("Folds repeated carries")
     func manyCarries() {
         #expect(InternetChecksum.checksum(of: [UInt8](repeating: 0xFF, count: 70_000)) == 0)
-        // Adding 3 words of 0xFFFF and 0x0001 gives 0x2FFFE, which folds to 0x10000 and then to 0x0001.
         #expect(InternetChecksum.checksum(of: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01]) == ~UInt16(0x0001))
     }
 
@@ -66,7 +63,6 @@ struct InternetChecksumTests {
                 checksum.add(bytes[split...])
                 #expect(checksum.value == referenceChecksum(bytes), "Length \(length), split at \(split)")
             }
-            // Three chunks, including an empty chunk in the middle.
             var checksum = InternetChecksum()
             checksum.add(bytes[..<(length / 3)])
             checksum.add([])
@@ -84,7 +80,6 @@ struct InternetChecksumTests {
         var checksum = InternetChecksum()
         checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: segment.count)
         checksum.add(segment)
-        // Manually concatenate source, destination, 0, protocol, and length (16 bits).
         let expected = source + destination + [0, 6, 0, 33] + segment
         #expect(checksum.value == referenceChecksum(expected))
     }
@@ -98,13 +93,66 @@ struct InternetChecksumTests {
         var checksum = InternetChecksum()
         checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: segment.count)
         checksum.add(segment)
-        // 70,000 = 0x0001_1170. The 32-bit length is followed by three 0 bytes and the next header.
         let expected = source + destination + [0x00, 0x01, 0x11, 0x70, 0, 0, 0, 6] + segment
         #expect(checksum.value == referenceChecksum(expected))
     }
+
+    @Test("Every length across the 8-byte unroll boundaries matches the reference", arguments: 0...33)
+    func unrolledBoundaries(length: Int) {
+        var random = SplitMix64(seed: UInt64(length) &+ 100)
+        let bytes = random.bytes(length)
+        #expect(InternetChecksum.checksum(of: bytes) == referenceChecksum(bytes))
+        let ones = [UInt8](repeating: 0xFF, count: length)
+        #expect(InternetChecksum.checksum(of: ones) == referenceChecksum(ones))
+        for split in 0...length {
+            var checksum = InternetChecksum()
+            checksum.add(bytes[..<split])
+            checksum.add(bytes[split...])
+            #expect(checksum.value == referenceChecksum(bytes), "Split at \(split)")
+        }
+    }
+
+    @Test("The IPv4 pseudo-header matches the concatenated bytes for every segment length", arguments: 0...33)
+    func ipv4PseudoHeaderLengths(length: Int) {
+        let source: [UInt8] = [100, 64, 0, 1], destination: [UInt8] = [100, 64, 0, 2]
+        var random = SplitMix64(seed: UInt64(length) &+ 200)
+        let segment = random.bytes(length)
+        var checksum = InternetChecksum()
+        checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 17, length: length)
+        checksum.add(segment)
+        let expected = source + destination + [0, 17] + UInt16(length).bigEndianBytes + segment
+        #expect(checksum.value == referenceChecksum(expected))
+    }
+
+    @Test("The IPv6 pseudo-header matches the concatenated bytes for every segment length", arguments: 0...33)
+    func ipv6PseudoHeaderLengths(length: Int) {
+        let source = [UInt8](hex: "fd7a115ca1e0ab120000000000000001")!
+        let destination = [UInt8](hex: "fd7a115ca1e0ab120000000000000002")!
+        var random = SplitMix64(seed: UInt64(length) &+ 300)
+        let segment = random.bytes(length)
+        var checksum = InternetChecksum()
+        checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: length)
+        checksum.add(segment)
+        let expected = source + destination + UInt32(length).bigEndianBytes + [0, 0, 0, 6] + segment
+        #expect(checksum.value == referenceChecksum(expected))
+    }
+
+    @Test("The pseudo-header folds correctly when it starts on an odd byte offset", arguments: [4, 16])
+    func pseudoHeaderAfterOddPrefix(addressLength: Int) {
+        var random = SplitMix64(seed: UInt64(addressLength))
+        let source = random.bytes(addressLength), destination = random.bytes(addressLength)
+        let segment = random.bytes(13)
+        var checksum = InternetChecksum()
+        checksum.add([0xAB])
+        checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: segment.count)
+        checksum.add(segment)
+        let trailer: [UInt8] = addressLength == 4
+            ? [0, 6] + UInt16(segment.count).bigEndianBytes
+            : UInt32(segment.count).bigEndianBytes + [0, 0, 0, 6]
+        #expect(checksum.value == referenceChecksum([0xAB] + source + destination + trailer + segment))
+    }
 }
 
-/// Generates reproducible pseudorandom values (SplitMix64).
 struct SplitMix64: RandomNumberGenerator {
     private var state: UInt64
 

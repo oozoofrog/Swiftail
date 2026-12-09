@@ -1,8 +1,6 @@
 import Swiftail
 import SwiftailPairing
 
-// Turns library errors into guidance on what the user can do next.
-
 extension PairingError {
     var guidance: String {
         switch self {

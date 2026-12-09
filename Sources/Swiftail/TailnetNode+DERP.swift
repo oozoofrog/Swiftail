@@ -1,120 +1,53 @@
-import Synchronization
 import SwiftailBase
 import SwiftailDERP
+import SwiftailIO
 import SwiftailMagicsock
 
-/// The lifecycle of a DERP region connection. There is one connection per region. Actor methods open and close connections without suspending.
-///
-/// - **Opening** (`openDERPLink`). Opens when the home region is selected (`isPreferred: true`) or when `Magicsock`
-///   wants to send to a region without a connection (`isPreferred: false`). Creates a client and mailbox, adds them to
-///   the table, and hands them to `maintainDERP()`. The mailbox accepts datagrams before the client runs, so it retains
-///   even the first one. Binds the connection to the current default interface. `DERPClient` skips binding for loopback
-///   servers.
-/// - **Running** (`maintainDERP`). Starts a child group (`serve`) for each connection received. Canceling `run()` stops all groups.
-/// - **Closing** (`closeDERPLink`). Removes the entry from the table and closes the mailbox. When the mailbox ends, the
-///   connection's group winds down on its own. Closes if a region leaves the DERPMap, its server definition changes, or
-///   the node key or default interface changes. A new home region does not close the old one (magicsock contract E6).
-///
-/// Contract `docs/contracts/SwiftailEngine.md`, “Changes in M4” N3 and N7, and `docs/contracts/SwiftailTunnel.md` behaviors N 3 and M.
-// shortcut: Does not clean up non-home connections after 60 seconds of disuse (DERP notes §4.9 item 5). The number open
-// is bounded by the DERPMap region count. Revisit at M5 memory measurements. Does not resend NotePreferred for already
-// open connections when the home region changes (server statistics).
 extension TailnetNode {
-    /// One DERP region connection, with its client and a mailbox for outgoing datagrams.
     struct DERPLink: Sendable {
         let region: Int64
-        /// The server list at connection creation. Closes the connection if the DERPMap definition differs.
         let servers: [DERPServer]
         let client: DERPClient
         let outbox: DERPOutbox
     }
 
-    /// A WireGuard or disco message emitted by the engine for DERP.
     struct DERPDatagram: Sendable {
         var bytes: [UInt8]
         var peer: NodePublicKey
     }
 
-    /// Datagrams still waiting to go to a region connection. The connection's sending child takes them one at a time.
-    ///
-    /// Keeps only the newest 256 datagrams and up to 1MiB total. Drops the oldest first on overflow (contract behavior
-    /// M). `AsyncStream`'s `bufferingNewest` limits only count, so keep the buffer here (same design as the
-    /// `DatagramSocket` receive queue). There is one consumer.
     final class DERPOutbox: Sendable {
-        private struct State {
-            var datagrams: [DERPDatagram] = []
-            /// The total bytes in `datagrams`.
-            var bytes = 0
-            /// The consumer waiting for a datagram.
-            var waiter: CheckedContinuation<DERPDatagram?, Never>?
-            var isClosed = false
-        }
+        private let queue = BoundedAsyncQueue<DERPDatagram>(
+            countLimit: TailnetNode.outboundDatagramLimit,
+            byteLimit: TailnetNode.outboundByteLimit,
+            byteCount: \.bytes.count,
+            evictZeroByteItemsOnByteLimit: true,
+            allowsMultipleWaiters: false
+        )
 
-        private let state = Mutex(State())
+        func push(_ datagram: DERPDatagram) { queue.push(datagram) }
+        func push(contentsOf datagrams: [DERPDatagram]) { queue.push(contentsOf: datagrams) }
+        private let closedSignal = AsyncStream.makeStream(of: Void.self)
 
-        /// Enqueues a datagram or hands it directly to a waiting consumer. Drops it after close.
-        func push(_ datagram: DERPDatagram) {
-            let waiter: CheckedContinuation<DERPDatagram?, Never>? = state.withLock { state in
-                guard !state.isClosed else { return nil }
-                // The queue is empty if a consumer is waiting.
-                if let waiter = state.waiter.take() { return waiter }
-                if state.datagrams.count >= TailnetNode.outboundDatagramLimit {
-                    state.bytes -= state.datagrams.removeFirst().bytes.count
-                }
-                // Drop the oldest first until the new datagram fits. Stop when the queue is empty even if the datagram exceeds the limit.
-                while state.bytes + datagram.bytes.count > TailnetNode.outboundByteLimit, !state.datagrams.isEmpty {
-                    state.bytes -= state.datagrams.removeFirst().bytes.count
-                }
-                state.datagrams.append(datagram)
-                state.bytes += datagram.bytes.count
-                return nil
-            }
-            waiter?.resume(returning: datagram)
-        }
-
-        /// Closes the mailbox. Drops remaining datagrams and gives nil to a waiting consumer.
         func close() {
-            let waiter = state.withLock { state in
-                state.isClosed = true
-                state.datagrams = []
-                state.bytes = 0
-                return state.waiter.take()
-            }
-            waiter?.resume(returning: nil)
+            queue.finish(discardingBuffered: true)
+            closedSignal.continuation.finish()
         }
 
-        /// Returns the next datagram, waiting for it if needed. Returns nil if closed or the waiting Task is canceled.
-        func next() async -> DERPDatagram? {
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { (continuation: CheckedContinuation<DERPDatagram?, Never>) in
-                    let ready: DERPDatagram?? = state.withLock { state in
-                        if !state.datagrams.isEmpty {
-                            let datagram = state.datagrams.removeFirst()
-                            state.bytes -= datagram.bytes.count
-                            return .some(datagram)
-                        }
-                        // If already canceled, the cancellation handler ran first, so do not wait. Also skip waiting for a second consumer.
-                        if state.isClosed || Task.isCancelled || state.waiter != nil { return .some(nil) }
-                        state.waiter = continuation
-                        return .none
-                    }
-                    if let ready { continuation.resume(returning: ready) }
-                }
-            } onCancel: {
-                state.withLock { $0.waiter.take() }?.resume(returning: nil)
-            }
+        func waitUntilClosed() async {
+            for await _ in closedSignal.stream {}
         }
 
-        /// The buffered datagram count and total bytes. Used in tests.
-        var backlog: (count: Int, bytes: Int) {
-            state.withLock { ($0.datagrams.count, $0.bytes) }
+        func next() async -> DERPDatagram? { await queue.next() }
+
+        func nextBatch() async -> [(peer: NodePublicKey, packet: [UInt8])]? {
+            guard let first = await queue.next() else { return nil }
+            return ([first] + queue.take(upTo: DERPClient.queuedPacketLimit - 1)).map { ($0.peer, $0.bytes) }
         }
+
+        var backlog: (count: Int, bytes: Int) { queue.backlog }
     }
 
-    // MARK: Opening and Closing
-
-    /// Opens the connection for `region`. Returns the existing connection if already open. Returns nil if there is no
-    /// node key or no usable server for the region in the DERPMap.
     @discardableResult
     func openDERPLink(to region: Int64) -> DERPLink? {
         if let link = derpLinks[region] { return link }
@@ -127,65 +60,64 @@ extension TailnetNode {
             outbox: DERPOutbox()
         )
         derpLinks[region] = link
-        openedDERPLinkContinuation.yield(link)
+        openedDERPLinks.yield(link)
         return link
     }
 
-    /// Closes the connection for `region`. Closing the mailbox ends the connection's group. Drops pending datagrams.
     func closeDERPLink(to region: Int64) {
         connectedDERPRegions.remove(region)
         derpLinks.removeValue(forKey: region)?.outbox.close()
     }
 
     func closeAllDERPLinks() {
-        for region in derpLinks.keys {
-            closeDERPLink(to: region)
-        }
+        for region in derpLinks.keys { closeDERPLink(to: region) }
     }
 
-    /// A datagram `Magicsock` requested to send to `region`. Opens a connection if none exists, for any region in the
-    /// DERPMap. Drops the datagram if it cannot open one.
     func sendDERP(_ bytes: [UInt8], to peer: NodePublicKey, region: Int64) {
-        openDERPLink(to: region)?.outbox.push(DERPDatagram(bytes: bytes, peer: peer))
+        outgoingDERP[region, default: []].append(DERPDatagram(bytes: bytes, peer: peer))
     }
 
-    // MARK: Running Connections
+    func flushDERP() {
+        guard !outgoingDERP.isEmpty else { return }
+        for (region, datagrams) in outgoingDERP { openDERPLink(to: region)?.outbox.push(contentsOf: datagrams) }
+        outgoingDERP.removeAll(keepingCapacity: true)
+    }
 
-    /// Starts each opened connection's group as a child. Runs until canceled.
     func maintainDERP() async {
         await withDiscardingTaskGroup { group in
-            for await link in openedDERPLinks {
+            for await link in openedDERPLinks.stream {
                 group.addTask { await self.serve(link) }
             }
         }
     }
 
-    /// Runs the lifecycle of one connection. A closed mailbox (`closeDERPLink`) or cancellation stops the client and
-    /// its companion work together.
     private func serve(_ link: DERPLink) async {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await link.client.run() }
             group.addTask {
-                for await event in link.client.events {
-                    await self.handle(event, from: link)
-                }
+                for await event in link.client.events { await self.handle(event, from: link) }
             }
             group.addTask {
-                while let datagram = await link.outbox.next() {
-                    await link.client.send(datagram.bytes, to: datagram.peer)
-                }
+                while let batch = await link.outbox.nextBatch() { await link.client.send(batch) }
             }
+            group.addTask { await link.outbox.waitUntilClosed() }
             await group.next()
             group.cancelAll()
         }
     }
 
-    private func handle(_ event: DERPClient.Event, from link: DERPLink) {
-        // Connection events emitted while an already closed connection winds down do not affect current state.
+    private func handle(_ first: DERPClient.Event, from link: DERPLink) {
+        let now = ContinuousClock.now
+        beginProcessing()
+        handle(first, from: link, at: now)
+        for event in link.client.takeQueuedEvents() { handle(event, from: link, at: now) }
+        endProcessing(at: now)
+    }
+
+    private func handle(_ event: DERPClient.Event, from link: DERPLink, at now: ContinuousClock.Instant) {
         let isCurrent = derpLinks[link.region]?.client === link.client
         switch event {
         case let .packet(bytes, from: peer):
-            let now = ContinuousClock.now
             process(magicsock?.receiveDERP(bytes, from: peer, region: link.region, at: now) ?? [], at: now)
         case .connected:
             guard isCurrent else { return }
@@ -194,18 +126,14 @@ extension TailnetNode {
             if link.region == homeRegion { announce(stateMachine.connected()) }
         case .disconnected:
             guard isCurrent else { return }
-            // A disconnect after `.running` leaves the state unchanged (behavior B). The client backs off and reconnects.
             Self.log.info("DERP region \(link.region, privacy: .public): disconnected, reconnecting")
             connectedDERPRegions.remove(link.region)
         case let .attemptFailed(failure, consecutiveFailures):
-            // The 5-second backoff cap means failures continue indefinitely without a network. Within a streak,
-            // log failures 1, 10, 20, and so on.
             guard isCurrent, consecutiveFailures == 1 || consecutiveFailures.isMultiple(of: 10) else { return }
             Self.log.info(
                 "DERP region \(link.region, privacy: .public): connection failed (\(String(describing: failure), privacy: .public)), \(consecutiveFailures, privacy: .public) consecutive failures"
             )
         case .peerGone:
-            // shortcut: Does not use reverse DERP regions, so there is nothing to remove (magicsock contract D3).
             break
         }
     }

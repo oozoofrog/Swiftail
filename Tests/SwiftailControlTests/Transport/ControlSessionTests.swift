@@ -1,5 +1,3 @@
-// Contract unit test 2: Empty records, splitting at the 4,077-byte boundary, fragmented records, closed after a tampered record, and limits.
-
 import Testing
 
 @testable import SwiftailControl

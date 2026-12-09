@@ -1,13 +1,9 @@
-// Tests the cookie reply sender, including load detection, mac2 checks, cookie replies, secret rotation, and per-source rate limiting.
-// Supply times directly for deterministic runs. Trigger load by crossing the input threshold or setting `underLoadUntil`.
-
 import Foundation
 import Testing
 
 import SwiftailCrypto
 @testable import SwiftailWireGuard
 
-/// Returns bob under load and alice's first initiation to send to bob.
 private func loadedPair() throws -> (pair: Pair, initiation: [UInt8]) {
     var pair = Pair()
     pair.bob.handshakeLoad.underLoadUntil = t0 + .seconds(600)
@@ -15,7 +11,6 @@ private func loadedPair() throws -> (pair: Pair, initiation: [UInt8]) {
     return (pair, initiation)
 }
 
-/// Builds an initiation with mac1 recomputed for `receiver`. The body can contain arbitrary bytes.
 private func withValidMAC1(_ body: [UInt8], for receiver: PublicKey) -> [UInt8] {
     let head = Array(body[..<116])
     return head + MAC.authenticate(head, key: MAC.mac1Key(for: receiver)) + [UInt8](repeating: 0, count: 16)
@@ -38,7 +33,6 @@ struct HandshakeLoadTests {
         for i in 0..<127 {
             #expect(!record(t0 + .milliseconds(i)))
         }
-        // This is exactly 1 second after the first message. From here on, the window contains only 127 messages.
         #expect(!record(t0 + .seconds(1)))
         #expect(!record(t0 + .seconds(1) + .milliseconds(1)))
     }
@@ -52,7 +46,6 @@ struct HandshakeLoadTests {
         }
         let detected = t0 + .milliseconds(7 * 127)
         #expect(load.underLoadUntil == detected + .seconds(1))
-        // The load state persists for the remaining duration even if the window does not reach 128 again.
         #expect(record(detected + .seconds(1) - .nanoseconds(1)))
         #expect(!record(detected + .seconds(1)))
     }
@@ -74,7 +67,6 @@ struct HandshakeLoadTests {
         var pair = Pair()
         let initiation = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0).datagrams[0]
         #expect(try pair.bob.receive(initiation, at: t0).messageTypes == [2])
-        // A retransmitted initiation fails the timestamp check but counts because its mac1 is valid.
         for _ in 2..<128 {
             #expect(throws: WireGuardError.replayed) { try pair.bob.receive(initiation, at: t0) }
         }
@@ -98,12 +90,10 @@ struct CookieReplySendingTests {
         }
         #expect(reply.count == 64)
         #expect(Array(reply[0..<4]) == [3, 0, 0, 0])
-        // The receiver is the sender of the rejected initiation.
         #expect(Array(reply[4..<8]) == Array(initiation[4..<8]))
         let peer = try #require(pair.bob.peers[pair.key(.alice)])
         #expect(peer.lastInitiationConsumed == nil && peer.lastAcceptedTimestamp == nil && peer.keypairs.current == nil && peer.keypairs.next == nil)
 
-        // The sender (the Swift consumer code) opens it.
         #expect(try pair.alice.receive(reply, at: t0).isEmpty)
     }
 
@@ -111,7 +101,6 @@ struct CookieReplySendingTests {
     func noHandshakeComputation() throws {
         var (pair, initiation) = try loadedPair()
         var random = SplitMix64(seed: 0xC00C1E)
-        // With a random body and no load, the DH step yields authenticationFailed.
         let garbage = withValidMAC1([1, 0, 0, 0] + random.bytes(144), for: pair.key(.bob))
         var idle = Pair()
         #expect(throws: WireGuardError.authenticationFailed) { try idle.bob.receive(withValidMAC1(garbage, for: idle.key(.bob)), at: t0) }
@@ -130,7 +119,6 @@ struct CookieReplySendingTests {
     func roundTrip() throws {
         var (pair, initiation) = try loadedPair()
         let packet = pair.packet(from: .alice)
-        // deliver returns the cookie reply to the sender. The first attempt ends with only a cookie.
         #expect(try pair.deliver([.datagram(initiation, to: pair.key(.bob))], from: .alice, at: t0)[.bob] == [])
         let retryAt = try #require(pair.alice.nextDeadline)
         let retry = pair.alice.advance(to: retryAt)
@@ -156,7 +144,6 @@ struct CookieReplySendingTests {
     func staleSecret() throws {
         var (pair, initiation) = try loadedPair()
         guard case let .cookieReply(first)? = try pair.bob.receive(initiation, at: t0).first else { throw WireGuardError.malformed }
-        // alice received the cookie 10 ms later, so it still uses the cookie after 120 seconds and 5 ms. bob's secret is more than 120 seconds old at that point.
         _ = try pair.alice.receive(first, at: t0 + .milliseconds(10))
         while let deadline = pair.alice.nextDeadline, !pair.alice.advance(to: deadline).isEmpty {}
         let late = t0 + .seconds(120) + .milliseconds(5)
@@ -166,7 +153,6 @@ struct CookieReplySendingTests {
             Issue.record("Accepted a cookie from an old secret")
             return
         }
-        // A cookie made with the new secret completes the handshake.
         _ = try pair.alice.receive(second, at: late)
         let retryAt = try #require(pair.alice.nextDeadline)
         #expect(try pair.deliver(pair.alice.advance(to: retryAt), from: .alice, at: retryAt)[.bob]?.count == 1)
@@ -180,7 +166,6 @@ struct CookieReplySendingTests {
         var random = SplitMix64(seed: 7)
         let body = [UInt8](repeating: 7, count: 116)
 
-        /// Returns the MAC that the generator appends to the body and the reply made with that mac1.
         func reply(at now: ContinuousClock.Instant) throws -> MessageMACs {
             let mac1 = generator.macs(for: body, at: now).mac1
             let reply = try #require(checker.makeReply(to: 0, mac1: mac1, from: .test, at: now, using: &random))
@@ -194,9 +179,7 @@ struct CookieReplySendingTests {
         let first = try reply(at: t0)
         #expect(checker.isValidMAC2(first, over: body, from: .test, at: t0 + .seconds(120)))
         #expect(!checker.isValidMAC2(first, over: body, from: .test, at: t0 + .seconds(120) + .nanoseconds(1)))
-        // The reply made at exactly 120 seconds uses the same secret and therefore has the same cookie.
         #expect(try reply(at: t0 + .seconds(120)).mac2 == first.mac2)
-        // The later reply uses a new secret, so the old cookie is now invalid.
         let rotated = t0 + .seconds(120) + .nanoseconds(1)
         let second = try reply(at: rotated)
         #expect(second.mac2 != first.mac2)
@@ -212,7 +195,6 @@ struct CookieReplySendingTests {
         let retryAt = try #require(pair.alice.nextDeadline)
         let retried = pair.alice.advance(to: retryAt).datagrams[0]
         #expect(try pair.bob.receive(retried, at: retryAt).messageTypes == [2])
-        // Messages 2–5 are within quota and reach the handshake check (replayed because they have the same timestamp). The 6th is blocked before the check.
         for i in 1..<5 {
             #expect(throws: WireGuardError.replayed) { try pair.bob.receive(retried, at: retryAt + .nanoseconds(i)) }
         }

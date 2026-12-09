@@ -1,8 +1,3 @@
-// Tests added by the independent review of `ControlClient.logOut()`. Contract `docs/contracts/SwiftailHost.md`, "Logout," behavior O.
-// Covers cases outside `LogoutTests`: deadline when the server stalls before the response (`/key` or upgrade), cancellation in flight, a corrupt identity file,
-// byte-for-byte preservation of the identity file, auth key redaction in rejection messages, large responses, and calling `run()` again with a logged-out key
-// in the flow likely to occur on the production server (expiration → login required to register a new key).
-
 import CryptoKit
 import Foundation
 import Network
@@ -12,12 +7,10 @@ import Testing
 import SwiftailBase
 @testable import SwiftailControl
 
-/// A server that receives requests without answering. If `answersKey` is set, it answers `GET /key` and stalls at the next step (upgrade).
 private final class StallingServer: Sendable {
     private struct State {
         var connections: [NWConnection] = []
         var opened = 0
-        /// The number of connections that the peer closed or that dropped.
         var closed = 0
     }
 
@@ -124,8 +117,6 @@ struct LogoutReviewTests {
         }
     }
 
-    // MARK: Deadline (behavior O5)
-
     @Test("Even if the server stalls at /key or upgrade, the deadline ends the operation with connection and leaves no open connection", arguments: [false, true])
     func deadlineBeforeRegister(answersKey: Bool) async throws {
         let server = try StallingServer(answersKey: answersKey)
@@ -176,8 +167,6 @@ struct LogoutReviewTests {
         #expect(try Data(contentsOf: store.fileURL) == before)
     }
 
-    // MARK: Local file (behavior O6)
-
     @Test("Successful logout preserves the identity file byte for byte and creates no other file in the directory")
     func identityFileUntouched() async throws {
         let server = try SetDNSFakeControlServer()
@@ -206,7 +195,6 @@ struct LogoutReviewTests {
         let (store, directory) = Self.temporaryStore()
         defer { try? FileManager.default.removeItem(at: directory) }
         try store.save(Self.registeredIdentity())
-        // Remove only NLKey from the stored file.
         var object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])
         #expect(object.removeValue(forKey: "NLKey") != nil)
         let old = try JSONSerialization.data(withJSONObject: object)
@@ -241,8 +229,6 @@ struct LogoutReviewTests {
         #expect(server.requests.isEmpty)
         #expect(try Data(contentsOf: store.fileURL) == garbage)
     }
-
-    // MARK: Errors (behaviors O4 and O7)
 
     @Test("A /key response other than 200 yields http(status:)")
     func keyStatus() async throws {
@@ -283,7 +269,6 @@ struct LogoutReviewTests {
         #expect(!text.contains(Self.authKey))
         #expect(!text.contains("--TL"))
         #expect(!text.contains(try #require(identity.nodePublicKey).description))
-        // The request contains no auth key either, even if the key is wrapped.
         let body = String(decoding: try #require(server.requests.first).body, as: UTF8.self)
         #expect(!body.contains("tskey-") && !body.contains("--TL"))
     }
@@ -305,10 +290,6 @@ struct LogoutReviewTests {
         #expect(server.requests.count == 1)
     }
 
-    // MARK: Calling run() again with a logged-out key (expected production server behavior from the contract's "Tests and gates")
-
-    /// Likely production server flow: `NodeKeyExpired` for registration with the stored (logged-out) key, `AuthURL` (login required) for registration with a new key,
-    /// and success on Followup after login. Unlike the testcontrol copy, this server does not carry the expiry time over to the new key.
     @Test("Runs run() again with a logged-out key: expiration → registration with a new key (OldNodeKey = old key) → loginRequired → Followup → new key stored", arguments: [nil, authKey])
     func runAfterLogout(authKey: String?) async throws {
         let server = try SetDNSFakeControlServer()

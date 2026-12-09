@@ -1,5 +1,3 @@
-// The driver function `issueCertificate` runs the state machine to completion with a transport, clock, and TXT publication, and stops on cancellation.
-
 import Foundation
 import Synchronization
 import Testing
@@ -59,7 +57,6 @@ struct ACMEIssuanceTests {
                 transport: transport,
                 now: { Date() },
                 sleep: { (_: Date) async throws(CancellationError) in
-                    // Wait for a long time in real time. Cancellation wakes the wait.
                     try await sleepUntil(Date().addingTimeInterval(3600))
                 },
                 publishTXT: { _, _ in nil }
@@ -76,7 +73,6 @@ struct ACMEIssuanceTests {
     }
 }
 
-/// A transport that returns exchanges in order for received requests. `ACMEScript` checks the request shape separately.
 private final class QueueTransport: ACMETransport {
     private let state: Mutex<(queue: [Exchange], sent: Int, nonce: Int)>
 

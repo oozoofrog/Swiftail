@@ -1,0 +1,32 @@
+only_rules:
+  - custom_rules
+
+included:
+  - Sources
+  - Tests
+  - Examples/PairingDemo/Sources
+  - Package.swift
+
+excluded:
+  - .build
+  - .swiftpm
+  - Examples/PairingDemo/Build
+
+custom_rules:
+  no_comments:
+    name: "No Comments"
+    regex: '(?://(?!\s*swift-tools-version:\s*\d)|/\*)'
+    match_kinds:
+      - comment
+      - comment.mark
+      - comment.url
+      - doccomment
+      - doccomment.field
+    message: "Comments are forbidden."
+    severity: error
+  no_uikit_webkit_in_tests:
+    name: "No UIKit or WebKit in Unit Tests"
+    included: 'Tests/.*\.swift$'
+    regex: '\b(?:import\s+(?:(?:typealias|struct|class|enum|protocol|let|var|func)\s+)?(?:UIKit|WebKit)\b|canImport\(\s*(?:UIKit|WebKit)\s*\)|(?:UIKit|WebKit)\.|WK[A-Z]\w*\b|UI(?:Application|View|ViewController|Window|WindowScene|Scene|Image|NavigationController|TabBarController|Control|Responder|Button|Label|TextField|TextView|ScrollView|TableView|CollectionView|AlertController|ActivityIndicatorView|HostingController|Device|Screen|Pasteboard|Color|Font|Graphics|BezierPath|Event|Touch|GestureRecognizer|Storyboard|Nib)\b)'
+    message: "UIKit and WebKit tests are forbidden in unit tests."
+    severity: error

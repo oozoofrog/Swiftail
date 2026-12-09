@@ -6,7 +6,6 @@ import Testing
 
 @Suite("Identity storage")
 struct NodeIdentityStoreTests {
-    /// Creates a fresh directory for each test and removes it afterward.
     private func withDirectory(_ body: (URL) throws -> Void) throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-identity-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -42,7 +41,6 @@ struct NodeIdentityStoreTests {
         }
     }
 
-    /// Writes a file in the old format (before tailnet lock), without an NL key.
     private func writeOldFormat(_ identity: NodeIdentity, to store: NodeIdentityStore, directory: URL) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var object = ["MachineKey": "privkey:" + hex(identity.machineKey.rawRepresentation)]
@@ -58,7 +56,6 @@ struct NodeIdentityStoreTests {
             if withNodeKey { old.nodeKey = Curve25519.KeyAgreement.PrivateKey() }
             try writeOldFormat(old, to: store, directory: directory)
 
-            // `load()` does not save.
             let unsaved = try #require(try store.load())
             #expect(unsaved.machinePublicKey == old.machinePublicKey)
             #expect(try fileObject(store)["NLKey"] == nil)
@@ -118,7 +115,6 @@ struct NodeIdentityStoreTests {
             let object = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: String])
             #expect(object["MachineKey"] == "privkey:" + identity.machineKey.rawRepresentation.map { String(format: "%02x", $0) }.joined())
             #expect((object["NodeKey"] != nil) == withNodeKey)
-            // nlpriv: + seed ‖ public key.
             let seed = hex(identity.lockKey.rawRepresentation), lockPublic = hex(identity.lockKey.publicKey.rawRepresentation)
             #expect(object["NLKey"] == "nlpriv:" + seed + lockPublic)
         }
@@ -132,7 +128,6 @@ struct NodeIdentityStoreTests {
         #"{"MachineKey":"mkey:\#(String(repeating: "ab", count: 32))"}"#,
         #"{"MachineKey":"privkey:\#(String(repeating: "zz", count: 32))"}"#,
         #"{"MachineKey":"privkey:\#(String(repeating: "ab", count: 32))","NodeKey":"privkey:12"}"#,
-        // Invalid NL keys: empty value, prefix, seed alone, length, non-base-16 text, and last 32 bytes that differ from the seed's public key (behavior R1).
         Self.withLockKey(""),
         Self.withLockKey("privkey:" + String(repeating: "ab", count: 64)),
         Self.withLockKey("nlpub:" + Self.validLockKeyHex),
@@ -160,7 +155,6 @@ struct NodeIdentityStoreTests {
         }
     }
 
-    /// Checks whether `load()` ends with a storage error.
     private func expectStorageError(_ store: NodeIdentityStore, sourceLocation: SourceLocation = #_sourceLocation) {
         do throws(ControlError) {
             _ = try store.load()
@@ -176,7 +170,6 @@ struct NodeIdentityStoreTests {
     @Test("Does not follow a symlink at the identity file path")
     func refusesSymbolicLink() throws {
         try withDirectory { directory in
-            // A valid identity file is located elsewhere, and `identity.json` in the state directory is a link to it.
             let elsewhere = NodeIdentityStore(directory: directory.appending(path: "elsewhere"))
             try elsewhere.save(NodeIdentity())
             let store = NodeIdentityStore(directory: directory.appending(path: "state"))
@@ -192,7 +185,6 @@ struct NodeIdentityStoreTests {
             let store = NodeIdentityStore(directory: directory)
             try store.save(NodeIdentity())
             let contents = try Data(contentsOf: store.fileURL)
-            // Padding the end with spaces still yields valid JSON. Reads up to the limit and refuses one byte more.
             try (contents + Data(repeating: 0x20, count: 65_536 - contents.count)).write(to: store.fileURL)
             #expect(try store.load() != nil)
             try (contents + Data(repeating: 0x20, count: 65_537 - contents.count)).write(to: store.fileURL)
@@ -209,7 +201,6 @@ struct NodeIdentityStoreTests {
         }
     }
 
-    /// NL private key from the Go reference values (`nlpriv-decode` in `tka-fixtures.json`, a public test-only value).
     static let validLockKeyHex = "d132274d5c925219b42ed925e1b1c8aed8b70c35cd1ba669de00a9f56c9dd5caeea291d210cd96c16600e331c931c130d142e0b0fd9ddcfa1fcfb756e6a00438"
 
     static func withLockKey(_ text: String) -> String {
@@ -224,7 +215,6 @@ struct NodeIdentityStoreTests {
             try Data(Self.withLockKey("nlpriv:" + Self.validLockKeyHex.uppercased()).utf8).write(to: store.fileURL)
             let loaded = try store.loadOrCreate()
             #expect(loaded.lockPublicKey.rawValue.hex == String(Self.validLockKeyHex.suffix(64)))
-            // Does not rewrite a file that already contained an NL key.
             #expect(try fileObject(store)["NLKey"] == "nlpriv:" + Self.validLockKeyHex.uppercased())
         }
     }

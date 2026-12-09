@@ -1,10 +1,7 @@
-// Shared test helpers for converting base-16 values, building frames for the server to send, and parsing the connection's output back into frames.
-
 import Testing
 
 @testable import SwiftailHTTP2
 
-/// Converts a base-16 string into bytes, ignoring whitespace so RFC dumps can be pasted verbatim.
 func hex(_ string: String) -> [UInt8] {
     let digits = string.filter { !$0.isWhitespace }
     var bytes: [UInt8] = []
@@ -17,7 +14,6 @@ func hex(_ string: String) -> [UInt8] {
     return bytes
 }
 
-/// The bytes of a single frame. Used by tests acting as the server (peer).
 func frameBytes(_ type: UInt8, flags: UInt8 = 0, stream: UInt32 = 0, payload: [UInt8] = []) -> [UInt8] {
     let length = payload.count
     return [UInt8(length >> 16 & 0xff), UInt8(length >> 8 & 0xff), UInt8(length & 0xff), type, flags] + stream.bigEndianBytes + payload
@@ -39,7 +35,6 @@ func goAwayBytes(lastStream: UInt32, code: UInt32) -> [UInt8] {
     frameBytes(7, payload: lastStream.bigEndianBytes + code.bigEndianBytes)
 }
 
-/// The server's response HEADERS frame. This module's encoder creates the header block.
 func responseHeadBytes(stream: UInt32, status: String = "200", headers: [HeaderField] = [], endStream: Bool = false) -> [UInt8] {
     let block = HPACKEncoder.encode([HeaderField(":status", status)] + headers)
     return frameBytes(1, flags: 0x4 | (endStream ? 0x1 : 0), stream: stream, payload: block)
@@ -49,7 +44,12 @@ func dataBytes(stream: UInt32, _ payload: [UInt8], endStream: Bool = false) -> [
     frameBytes(0, flags: endStream ? 0x1 : 0, stream: stream, payload: payload)
 }
 
-/// Parses a byte sequence back into frames. Use it to check the connection's output.
+private extension UInt32 {
+    var bigEndianBytes: [UInt8] {
+        [UInt8(self >> 24), UInt8((self >> 16) & 0xff), UInt8((self >> 8) & 0xff), UInt8(self & 0xff)]
+    }
+}
+
 func parseFrames(_ bytes: [UInt8], maximumPayloadLength: Int = FrameBuffer.defaultMaximumPayloadLength) throws -> [Frame] {
     var buffer = FrameBuffer(maximumPayloadLength: maximumPayloadLength)
     buffer.append(bytes)
@@ -59,15 +59,12 @@ func parseFrames(_ bytes: [UInt8], maximumPayloadLength: Int = FrameBuffer.defau
 }
 
 extension HTTP2ClientConnection {
-    /// Parses the bytes queued for sending back into frames, skipping the initial preface.
     mutating func takeOutboundFrames() throws -> [Frame] {
         var bytes = takeOutboundBytes()
         if bytes.starts(with: HTTP2ClientConnection.preface) { bytes.removeFirst(HTTP2ClientConnection.preface.count) }
-        // The peer's MAX_FRAME_SIZE (at most 2^24-1) determines the outbound frame size.
         return try parseFrames(bytes, maximumPayloadLength: 1 << 24)
     }
 
-    /// A connection that has received the server's SETTINGS and completed the exchange. Leaves its outbound buffer empty.
     static func established(serverSettings: [(UInt16, UInt32)] = []) throws -> HTTP2ClientConnection {
         var connection = HTTP2ClientConnection()
         _ = connection.takeOutboundBytes()
@@ -79,7 +76,6 @@ extension HTTP2ClientConnection {
 
 let getRequest = HTTP2ClientConnection.Request(method: "GET", path: "/key?v=148", authority: "tail0001")
 
-/// A fixed-seed pseudorandom number generator (SplitMix64). Failures can be reproduced exactly.
 struct SplitMix64 {
     var state: UInt64
 

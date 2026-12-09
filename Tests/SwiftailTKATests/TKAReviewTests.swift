@@ -6,11 +6,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Regression tests for three findings from the TL-11a review (the `SwiftailTKA` security review), plus comparison with the Go outcomes the review added to `tkafixtures`
-/// (`reviewChains` and `reviewSignatures`).
-///
-/// The review reproduced the inputs for findings 1–3, addressed by items 1–3 under Fixes from independent review: Pure logic (TL-11a) in contract §5. Each test's
-/// comments identify who controls the input (control server, trusted key holder, or peer) and how the Go result was obtained.
 @Suite("TL-11a review: SwiftailTKA")
 struct TKAReviewTests {
     typealias G = GoComparison
@@ -24,10 +19,6 @@ struct TKAReviewTests {
         #endif
     }
 
-    // MARK: Go comparison (rows added by the review)
-
-    /// 22 chains including variants of the same AUM that differ only in the signature list, different groups and orders for the same tree, re-adding a removed key, Votes and Meta boundaries,
-    /// checkpoints on losing branches, and bootstrapping with a parent hash of a length other than 32 bytes. Each step matches Go's outcome, head, and state.
     @Test("reviewChains: Outcomes, head, and state for chains added by the review", .timeLimit(.minutes(10)))
     func reviewChains() throws {
         let fixture = try GoFixture.load()
@@ -38,8 +29,6 @@ struct TKAReviewTests {
         }
     }
 
-    /// 15 cases including wrong-length signatures, 33-byte rotation keys, rotation to the same node key, outer KeyID, credentials from removed keys, rotation wrapping
-    /// a rotation over a credential, and truncated or non-shortest NKS. Outcomes, history, and SigHash match Go.
     @Test("reviewSignatures: Outcomes and history for NKS cases added by the review")
     func reviewSignatures() throws {
         let fixture = try GoFixture.load()
@@ -64,25 +53,6 @@ struct TKAReviewTests {
         }
     }
 
-    // MARK: Finding 1 — State admitting an UpdateKey with only empty Meta failed to reopen (fixed by item 2)
-
-    /// Input controlled by a trusted key holder. Sign the SigHash of UpdateKey{KeyID} and append `07a0` (empty Meta) when sending.
-    ///
-    /// The received value has `meta == []`, so it passes static validation (UpdateKey requires Votes or Meta), and Go and Swift both accept it
-    /// (`review/votes-and-meta-bounds/update-meta-empty-wire-only` in `reviewChains`). Canonical bytes omit empty Meta, so
-    /// an AUM read back from storage (`TailnetLockStore` writes `serialized()` and reads with `AUM(decoding:)`) has neither Votes nor Meta
-    /// and fails static validation. Before the fix, decision L14's reverification caused `Authority(opening:)` to throw on each node restart, leaving it
-    /// stuck in `.unverified` (no peers). Reopening now checks only parents and signatures (item 2).
-    ///
-    /// Go outcome: `tka.Open` opens the same chain because it skips reverification of storage. Output from a temporary Go program (`probe/main.go` in
-    /// `eyebuild dir tl11a-review`: Bootstrap in FS chonk → Inform the `07a0` UpdateKey → `Open` with a new `ChonkDir`):
-    /// `wire Meta nil=false, StaticValidate=<nil>` / `inform ok` / `open ok` (same head) /
-    /// `stored Meta nil=true, StaticValidate=UpdateKey AUMs must contain an update to votes or key metadata`.
-    ///
-    /// The reopened state differs only in that key's `Meta`. Empty `Meta` in the received AUM clears the key's `Meta` (`update.Meta != nil`
-    /// in Go `state.go:206`). The AUM read back from canonical bytes lacks `Meta` and keeps the old value. Go behaves the same: its FS store writes CBOR AUMs
-    /// (`tka/tailchonk.go:658-673`, `Meta` uses omitempty) and `Open` reapplies them (verified against the original source, unverified by running Go).
-    /// `Meta` does not affect the outcome.
     @Test("Finding 1 (item 2): State admitting an UpdateKey with only empty Meta (07a0) reopens after storage")
     func emptyMetaUpdateKeySurvivesReopen() throws {
         let fixture = try GoFixture.load()
@@ -100,7 +70,6 @@ struct TKAReviewTests {
         #expect(!previousMeta.isEmpty && authority.state.key(withID: keyID)?.meta == [])
         #expect(wire.messageKind == AUM.Kind.updateKey && wire.meta == [] && wire.votes == nil)
 
-        // Write and reread canonical bytes as the store does.
         let stored = try authority.aums.map { aum throws(TKAError) in try AUM(decoding: aum.serialized()) }
         #expect(stored.last?.hash == wire.hash, "The hashes match because empty Meta is excluded from the hash")
         #expect(throws: TKAError.invalidAUM, "The reread AUM fails static validation") { try stored.last?.validate() }
@@ -116,24 +85,6 @@ struct TKAReviewTests {
         }
     }
 
-    // MARK: Finding 2 — The control server filled storage with AUMs differing only in signature lists and froze lock state (fixed by item 1)
-
-    /// Input controlled by the control server, which has no signing key.
-    ///
-    /// The AUM hash includes the signature list, and the list only needs to pass verification (it can repeat, omit, or reorder signatures). One AUM with trusted key signatures
-    /// can therefore yield arbitrarily many valid sibling AUMs with distinct hashes. Go and Swift both accept them
-    /// (`review/duplicate-signature-variant-*` and `review/signature-order-variant` in `reviewChains`). Go has no limit on retained AUM count
-    /// (`InformIdempotent` in `tka/tka.go:584-665`). Swiftail rejected whole groups at 4,096 retained AUMs or 16MiB. If the
-    /// server filled the limit with variants, **every** subsequent AUM, including key removal and recovery checkpoints, failed with `limitExceeded`, and the node
-    /// continued trusting removed keys until its state files were deleted. Limits now apply only to the active chain, and excess variants outside that chain are discarded
-    /// (item 1).
-    ///
-    /// Reproduction: 64 keys, one NoOp signed by all 64, and 4,094 ordered pairs of those signatures created by the server (8,252 verifications). AUMs on real tailnets
-    /// have one signature, so the variants only grow in signature count (`[s]×k`, filling the 16MiB byte limit up to k ≈ 570).
-    ///
-    /// Go outcome: a temporary Go program with the same structure (`probe2/main.go` in `eyebuild dir tl11a-review`, ChonkMem) outputs
-    /// `variants inform: <nil>` / `remove-key inform: <nil>` / `removed key still trusted: false keys: 63`. The subsequent checkpoint was
-    /// not run in Go. `InformIdempotent` has no count check and accepts it through the same path as RemoveKey (verified against the original source).
     @Test("Finding 2 (item 1): Follows a trusted key's RemoveKey and checkpoint even after signature list variants fill the limit", .timeLimit(.minutes(10)))
     func controlServerCannotFreezeAuthority() throws {
         let signers = (0..<64).map { _ in T.Signer() }
@@ -141,7 +92,6 @@ struct TKAReviewTests {
         let original = T.noOp(after: authority.head, by: signers)
         try authority.inform([original])
 
-        // The server only has original's 64 signatures. It uses those signatures to make lists of two.
         let room = Authority.maximumAUMCount - authority.aums.count
         var variants: [AUM] = []
         for first in original.signatures {
@@ -157,7 +107,6 @@ struct TKAReviewTests {
 
         #expect(authority.head == original.hash, "The variants with two signatures lose to the original with 64")
 
-        // A trusted key removes signers[1] at the head and includes a checkpoint. Go accepts it and removes the key.
         let removal = T.removeKey(signers[1].publicKey, after: authority.head, by: [signers[0]])
         let error = T.informError(&authority, [removal])
         #expect(error == nil, "RemoveKey rejected after \(room) server-created variants: \(String(describing: error))")
@@ -168,7 +117,6 @@ struct TKAReviewTests {
         try authority.inform([checkpoint])
         #expect(authority.head == checkpoint.hash && authority.state.keys.count == 63)
 
-        // The active chain (root, original, RemoveKey, and checkpoint) remains, and two later variants were discarded.
         #expect(authority.aums.count == Authority.maximumAUMCount)
         #expect(T.activeChain(of: authority).map(\.hash) == [checkpoint.hash, removal.hash, original.hash, authority.bootstrap])
         let kept = Set(authority.aums.map(\.hash))
@@ -177,15 +125,6 @@ struct TKAReviewTests {
         #expect(reopened.head == authority.head && reopened.state == authority.state)
     }
 
-    // MARK: Finding 3 — The server's ancestor list inflated MissingAUMs computation (fixed by item 3)
-
-    /// Input controlled by the control server. The sync/offer response's `Ancestors` has no count limit (8MiB body ≈ 152,000 entries), and `missingAUMs` reads the list
-    /// from the start. For each ancestor present locally it runs `state(at:)` (walks backward to a checkpoint and reapplies updates) and fast-forwards. Inserting repeated AUMs
-    /// from a losing branch (which the server can always produce as signature list variants) causes work proportional to each ancestor's depth and never finds an intersection. Go uses the same
-    /// loop (`tka/sync.go:188-209`, Go's body limit is 512MiB). `ControlClient` calls it on the actor. Before the fix,
-    /// one 8MiB response took 71 seconds in the worst case in release. Now it deduplicates ancestors and checks up to 1,001 (item 3).
-    ///
-    /// The test passes and times a list with as many repetitions as fit in an 8MiB response (about 152,000). It fails if release takes more than 1 second.
     @Test("Finding 3 (item 3): MissingAUMs cost for an ancestor list repeating a losing-branch AUM", .timeLimit(.minutes(10)))
     func missingAUMsAncestorAmplification() throws {
         let signer = T.Signer()
@@ -194,7 +133,6 @@ struct TKAReviewTests {
         let chain = T.noOpChain(after: authority.head, count: depth, by: signer)
         try authority.inform(chain)
         let last = try #require(chain.last)
-        // Losing branch: the variant with the higher hash that repeats the last NoOp's signature.
         let losing = try #require(
             (2...64).lazy.map { count in
                 var variant = last
@@ -206,7 +144,7 @@ struct TKAReviewTests {
         #expect(authority.head == last.hash)
 
         let unknown = try #require(AUMHash(Array(repeating: 0x5a, count: 32)))
-        let worstCount = 8 * 1_024 * 1_024 / 55  // One `"<52 characters>",` takes 55 bytes
+        let worstCount = 8 * 1_024 * 1_024 / 55
         let offer = SyncOffer(head: unknown, ancestors: Array(repeating: losing.hash, count: worstCount))
         let elapsed = ContinuousClock().measure {
             #expect(throws: TKAError.noIntersection) { try authority.missingAUMs(for: offer) }
@@ -217,8 +155,6 @@ struct TKAReviewTests {
         }
     }
 
-    /// Remaining worst case for finding 3: place 1,001 distinct losing-branch AUMs (signature list variants) each 1,998 AUMs below a checkpoint and use their hashes
-    /// as the ancestor list. Deduplication still checks all 1,001. The result is the TL-11a measurement line on standard output (release).
     @Test("Measurement: MissingAUMs for 1,001 distinct losing-branch ancestors", .enabled(if: isOptimized), .timeLimit(.minutes(10)))
     func distinctLosingAncestors() throws {
         let a = T.Signer()
@@ -230,7 +166,6 @@ struct TKAReviewTests {
         try authority.inform(chain)
         let last = try #require(chain.last)
         var tip = T.noOp(after: last.hash, by: [a, b])
-        // Variants that replace the signature list with a binary string of a and b. Each starts with b, so they differ from one another and from the original (`[a, b]`).
         let variants = (2..<1_200).map { number in
             var variant = tip
             variant.signatures = String(number, radix: 2).map { $0 == "1" ? tip.signatures[1] : tip.signatures[0] }
@@ -248,9 +183,6 @@ struct TKAReviewTests {
         print("TL-11a measurement, ancestor amplification: depth 1,999, \(losing.count) distinct losing-branch ancestors: \(elapsed)")
     }
 
-    // MARK: Fuzzer
-
-    /// Deterministic pseudorandom numbers (SplitMix64). Fix the seed so the fuzzer repeats its inputs.
     struct SplitMix64: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -262,16 +194,13 @@ struct TKAReviewTests {
         }
     }
 
-    /// Number of mutations per AUM or NKS. Increase it with `TL11A_FUZZ_ROUNDS` (the review ran 20,000 in debug and 200,000 in release).
     static let fuzzRounds = ProcessInfo.processInfo.environment["TL11A_FUZZ_ROUNDS"].flatMap(Int.init) ?? 3_000
 
-    /// Bytes with meaning as CBOR headers: long lengths, indefinite lengths, break, simple values, tags, and text.
     static let interestingBytes: [UInt8] = [
         0x00, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1f, 0x20, 0x3b, 0x40, 0x58, 0x5a, 0x5b, 0x5f, 0x60, 0x7b, 0x7f, 0x80, 0x98,
         0x9b, 0x9f, 0xa0, 0xb8, 0xbb, 0xbf, 0xc0, 0xd8, 0xe0, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfb, 0xff,
     ]
 
-    /// Applies 1–4 mutations: flip a bit, change a byte, truncate, insert, repeat a slice, join with another input, or append.
     static func mutate(_ input: [UInt8], pool: [[UInt8]], using rng: inout SplitMix64) -> [UInt8] {
         var bytes = input
         for _ in 0..<Int.random(in: 1...4, using: &rng) {
@@ -302,10 +231,6 @@ struct TKAReviewTests {
         return bytes
     }
 
-    /// Feeds mutated valid and invalid Go fixtures to every `package` entry point. A trap kills the test process and counts as a finding.
-    ///
-    /// Also checks invariants: an AUM that passes static validation still passes after decoding canonical bytes and keeps its hash (generalization of finding 1),
-    /// and a decoded NKS has the same value after decoding its canonical bytes.
     @Test("Fuzzer: Flipped, truncated, and concatenated inputs at package entry points", .timeLimit(.minutes(10)))
     func fuzzEntryPoints() throws {
         let fixture = try GoFixture.load()
@@ -338,7 +263,6 @@ struct TKAReviewTests {
                 counts["aum valid", default: 0] += 1
                 let again = try? AUM(decoding: aum.serialized())
                 if again?.hash != aum.hash || (try? again?.validate()) == nil {
-                    // Count the form from finding 1 (UpdateKey with only empty Meta) separately. Any other form is a new finding.
                     if aum.messageKind == AUM.Kind.updateKey, aum.meta == [], aum.votes == nil {
                         counts["aum form from finding 1", default: 0] += 1
                     } else {
@@ -425,9 +349,6 @@ struct TKAReviewTests {
         print("TL-11a fuzzer: " + counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))
     }
 
-    // MARK: Secrets
-
-    /// The private key and auth key prefix of a wrapped auth key never appear in `description`, `String(reflecting:)`, `dump`, or `Mirror` (behavior K2).
     @Test("Secrets: WrappedAuthKey reveals neither key in any representation")
     func wrappedAuthKeyHidesSecrets() throws {
         let fixture = try GoFixture.load()
@@ -444,10 +365,6 @@ struct TKAReviewTests {
         #expect(Mirror(reflecting: wrapped).children.isEmpty)
     }
 
-    // MARK: Release measurements
-
-    /// Timing for near-worst-case inputs. Runs only in release builds because pure Swift Ed25519 is 60–100 times slower in debug.
-    /// Results appear in TL-11a measurement lines on standard output. No pass/fail judgment is made.
     @Test("Measurement: Worst-case input timing in a release build", .enabled(if: isOptimized), .timeLimit(.minutes(20)))
     func releaseMeasurements() throws {
         let clock = ContinuousClock()
@@ -455,24 +372,19 @@ struct TKAReviewTests {
         let root = T.checkpoint(T.checkpointState([signer.trusted()]), by: [signer])
         let base = try Authority(bootstrappingWith: root)
 
-        // 1. A linear chain in one group of 4,095, at the limit.
         let chain = T.noOpChain(after: base.head, count: Authority.maximumAUMCount - 1, by: signer)
         var linear = base
         print("TL-11a measurement, admit one group of 4,095 NoOps: \(clock.measure { try? linear.inform(chain) }), head \(linear.aums.count)")
 
-        // 2. Reopen that store (L14: reverify signatures as well).
         let stored = linear.aums
         print("TL-11a measurement, reopen 4,096 AUMs: \(clock.measure { _ = try? Authority(opening: stored, bootstrap: base.bootstrap) })")
 
-        // 3. One AUM that repeats a trusted key signature 4,096 times (about 420KiB, a control server can construct it).
         var heavy = T.noOp(after: base.head, by: [signer])
         heavy.signatures = Array(repeating: heavy.signatures[0], count: 4_096)
         var heavyAuthority = base
         let heavyBytes = heavy.serialized().count
         print("TL-11a measurement, admit an AUM with 4,096 signatures (\(heavyBytes) bytes): \(clock.measure { try? heavyAuthority.inform([heavy]) })")
 
-        // 4. One group of 4,095 AddKeys (trusted key holder): `inform` retains the entire state for every AUM (O(n²) key array copying).
-        // The final AddKey is the signing key for 5, last in the trusted key list.
         let lastKey = Curve25519.Signing.PrivateKey()
         var parent = base.head
         var addKeys: [AUM] = []
@@ -489,7 +401,6 @@ struct TKAReviewTests {
         let after = Self.maximumResidentBytes()
         print("TL-11a measurement, one group of 4,095 AddKeys: \(addKeyTime), \(keyed.state.keys.count) keys, peak RSS \(before / 1_048_576)MiB → \(after / 1_048_576)MiB")
 
-        // 5. Filter 1,000 peers with a state of 4,096 keys (direct signatures, signing key last).
         let peers = try (0..<1_000).map { _ in
             let node = try #require(NodePublicKey(rawValue: Array(Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation)))
             var signature = NodeKeySignature(kind: NodeKeySignature.Kind.direct, publicKey: node.binaryForm, keyID: Array(lastKey.publicKey.rawRepresentation))
@@ -500,7 +411,6 @@ struct TKAReviewTests {
         print("TL-11a measurement, filter 1,000 peers (\(crowdedState.keys.count) keys): \(clock.measure { _ = crowdedState.admitted(peers) })")
     }
 
-    /// Measure finding 3 at depth 49 (release), the depth in chains the Go client builds (checkpoint every 50 AUMs, `tka/builder.go:123`).
     @Test("Measurement: Ancestor amplification at depth 49", .enabled(if: isOptimized))
     func ancestorAmplificationAtCheckpointInterval() throws {
         let signer = T.Signer()
@@ -519,7 +429,6 @@ struct TKAReviewTests {
         print("TL-11a measurement, ancestor amplification: depth 49, \(count) ancestors (8MiB): \(elapsed)")
     }
 
-    /// Peak resident memory for this process (macOS `ru_maxrss` is in bytes).
     static func maximumResidentBytes() -> Int {
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)

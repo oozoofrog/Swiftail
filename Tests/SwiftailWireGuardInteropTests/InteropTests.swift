@@ -44,7 +44,6 @@ struct WireGuardInteropTests {
                   first.bytes != second.bytes, ContinuousClock.now - start >= .seconds(5) else {
                 throw InteropFailure("Observed response loss and 5-second retry did not match expectations")
             }
-            // Every retry must use a new sender, ephemeral, and encrypted timestamp.
             for range in [4..<8, 8..<40, 88..<116] {
                 guard first.bytes[range] != second.bytes[range] else {
                     throw InteropFailure("Retry reused an initiation field: \(range)")

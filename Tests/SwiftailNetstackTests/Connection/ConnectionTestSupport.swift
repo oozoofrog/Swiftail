@@ -1,12 +1,8 @@
-// Shared connection test helpers. Provides `ConnectionPair` to connect two connections in memory and helpers for feeding handcrafted segments to one
-// connection. The full harness for injecting loss and reordering (`LinkSimulator`) belongs to M6-6. This file contains only what it needs.
-
 import SwiftailBase
 import Testing
 
 @testable import SwiftailNetstack
 
-/// Fake addresses for tests. They are not real tailnet addresses.
 enum ConnectionHosts {
     static let client = IPEndpoint(address: WireHosts.v4a, port: 40_000)
     static let server = IPEndpoint(address: WireHosts.v4b, port: 443)
@@ -29,22 +25,16 @@ extension Array where Element == TCPConnection.Output {
 }
 
 extension TCPSegment {
-    /// Turns the segment into an IP packet and parses it again. Also exercises the codec (checksum and options).
     func roundTripped() throws -> TCPSegment {
         guard let packet = ipPacket() else { throw HarnessError(description: "Could not create an IP packet: \(self)") }
         return try TCPSegment(parsingIPPacket: packet)
     }
 }
 
-/// Test byte sequence. Generated deterministically from a seed.
 func patternBytes(count: Int, seed: UInt8 = 7) -> [UInt8] {
     (0..<count).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ Int(seed) &+ ($0 >> 8)) }
 }
 
-/// Joins two connections (active-open `client` and passive-open `server`) over a lossless link. The test provides the time.
-///
-/// Segments are delivered after being encoded as IP packets and parsed back. After feeding accumulated segments to one side in a batch, calls `advance(to:)`
-/// to get the delayed ACK (as the node does when batching). Use `drop` to drop specific segments.
 struct ConnectionPair {
     enum Side { case client, server }
 
@@ -53,17 +43,13 @@ struct ConnectionPair {
     var server: TCPConnection
     var clientEvents: [TCPConnection.Event] = []
     var serverEvents: [TCPConnection.Event] = []
-    /// All segments emitted by each side (including dropped segments), with their times.
     var clientSent: [(at: ContinuousClock.Instant, segment: TCPSegment)] = []
     var serverSent: [(at: ContinuousClock.Instant, segment: TCPSegment)] = []
     var toServer: [TCPSegment] = []
     var toClient: [TCPSegment] = []
-    /// When true, drops that segment.
     var drop: (Side, TCPSegment) -> Bool = { _, _ in false }
-    /// When false, calls `advance` for each segment without batching ACKs (so duplicate ACKs arrive one at a time).
     var batched = true
 
-    /// A pair that has completed the three-way handshake.
     static func established(
         clientISS: UInt32 = 1_000, serverISS: UInt32 = 900_000,
         client local: IPEndpoint = ConnectionHosts.client, server remote: IPEndpoint = ConnectionHosts.server,
@@ -78,7 +64,6 @@ struct ConnectionPair {
         return pair
     }
 
-    /// A pair that has sent SYN and whose server has emitted SYN-ACK. Delivers one hop per half of `roundTrip`.
     static func opened(
         clientISS: UInt32 = 1_000, serverISS: UInt32 = 900_000,
         client local: IPEndpoint = ConnectionHosts.client, server remote: IPEndpoint = ConnectionHosts.server,
@@ -118,7 +103,6 @@ struct ConnectionPair {
         }
     }
 
-    /// Delivers all accumulated segments. The receiver emits an ACK with `advance(to: now)` after receiving a batch.
     mutating func deliver() throws {
         var rounds = 0
         while !toServer.isEmpty || !toClient.isEmpty {
@@ -141,7 +125,6 @@ struct ConnectionPair {
         }
     }
 
-    /// Runs timers and exchanges segments up to `limit`. On return, `now` equals `limit`.
     mutating func run(until limit: ContinuousClock.Instant) throws {
         try deliver()
         while let next = [client.nextDeadline, server.nextDeadline].compactMap({ $0 }).min(), next <= limit {
@@ -197,8 +180,6 @@ struct ConnectionPair {
         }
     }
 
-    /// Both sides send `data` simultaneously and read each other's bytes to completion. Returns the received bytes (`client`'s received bytes, then `server`'s).
-    /// When a timer must run (delayed ACK or retransmission), advances time by `step`.
     mutating func exchange(
         clientSends: [UInt8], serverSends: [UInt8], step: Duration = .milliseconds(5),
         timeLimit: Duration = .seconds(600)
@@ -230,16 +211,12 @@ struct ConnectionPair {
     }
 }
 
-/// A test peer that feeds handcrafted segments to one connection. The connection is on the `server` side (passive open), and this value holds the peer's (client's) sequence number.
 struct ManualPeer {
     var connection: TCPConnection
     var now: ContinuousClock.Instant
-    /// The next sequence number the peer will use (the peer's SND.NXT).
     var peerNext: SequenceNumber
-    /// The peer's window field.
     var peerWindow: UInt16 = 65_535
 
-    /// A connection established by passive open. The peer SYN's MSS and Window Scale are configurable.
     static func established(
         peerISS: UInt32 = 5_000, iss: UInt32 = 70_000, maximumSegmentSize: UInt16? = 1_240,
         windowScale: UInt8? = nil, synWindow: UInt16 = 65_535, ackWindow: UInt16 = 65_535
@@ -259,7 +236,6 @@ struct ManualPeer {
         return peer
     }
 
-    /// A segment sent by the peer. Uses `sequence` (default `peerNext`) and `acknowledgment` (default the connection's SND.NXT).
     func segment(
         sequence: SequenceNumber? = nil, acknowledgment: SequenceNumber? = nil, flags: TCPSegment.Flags,
         payload: [UInt8] = [], window: UInt16? = nil
@@ -271,12 +247,10 @@ struct ManualPeer {
             window: window ?? peerWindow, payload: payload)
     }
 
-    /// Feeds a segment and calls `advance` at the same time (to get the delayed ACK).
     mutating func receive(_ segment: TCPSegment) -> [TCPConnection.Output] {
         connection.receive(segment, at: now) + connection.advance(to: now)
     }
 
-    /// Sends a segment starting at `peerNext` and advances `peerNext` by that amount.
     @discardableResult
     mutating func send(
         flags: TCPSegment.Flags, payload: [UInt8] = [], acknowledgment: SequenceNumber? = nil, window: UInt16? = nil

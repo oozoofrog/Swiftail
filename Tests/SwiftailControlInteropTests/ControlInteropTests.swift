@@ -25,7 +25,6 @@ struct SwiftailControlInteropTests {
     func registrationWithAuth() async throws {
         try await withTailnet { tool, ready, directory in
             let authKey = "tskey-auth-" + UUID().uuidString
-            // requireAuth switches on interactive authentication. Setting authKey alone still enforces the RequireAuthKey check.
             _ = try await tool.command(.init(cmd: "setAuth", authKey: authKey), expecting: "auth")
             try await withClient(ready: ready, directory: directory, authKey: authKey) { client in
                 let key = try await client.registered()
@@ -86,7 +85,6 @@ struct SwiftailControlInteropTests {
                 #expect(server.stunPort == derp.stunPort)
                 #expect(server.insecureForTests)
                 let rule = try #require(map.packetFilter.first)
-                // Go testcontrol appends an ingress capability rule after the allow-all rule.
                 #expect(map.packetFilter.count == 2)
                 #expect(rule.srcIPs == ["*"])
                 let destination = try #require(rule.dstPorts.first)
@@ -101,7 +99,6 @@ struct SwiftailControlInteropTests {
                 #expect(grant.dsts.map(\.description) == ["0.0.0.0/0", "::/0"])
                 #expect(grant.caps == ["https://tailscale.com/cap/ingress"])
 
-                // The default testcontrol DNSConfig is nil. Inject an explicit nonempty configuration to verify delivery.
                 #expect(map.dnsConfig == nil)
                 let dns = MapInjection.DNS(Resolvers: [.init(Addr: "192.0.2.53")],
                     Domains: [try #require(ready.magicDNSSuffix)], Proxied: true)
@@ -159,7 +156,6 @@ struct SwiftailControlInteropTests {
                 try await tool.inject(.init(OnlineChange: [String(peer.id): true]), into: key.description)
                 _ = try await client.netmap("OnlineChange=true") { $0.peers.first?.online == true }
 
-                // removePeer cannot remove the server registration, so verify departure using PeersRemoved.
                 try await tool.inject(.init(PeersRemoved: [peer.id]), into: key.description)
                 let removed = try await client.netmap("Removal of the last peer through PeersRemoved") { $0.peers.isEmpty }
                 #expect(removed.selfNode == initial.selfNode)
@@ -254,7 +250,6 @@ struct SwiftailControlInteropTests {
                 #expect(swift.name?.hasPrefix("rd-mac-1a2b3c4d.") == true)
                 let deadline = ContinuousClock.now + .seconds(20)
                 var observedCounts: [Int] = []
-                // LocalClient state updates asynchronously. Query again after waiting for each command's JSON event.
                 while ContinuousClock.now < deadline {
                     let status = try await tool.command(.init(cmd: "peerStatus", name: "go-observer"), expecting: "peerStatus")
                     let peers = try #require(status.peers)

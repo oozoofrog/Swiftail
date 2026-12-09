@@ -4,14 +4,12 @@ import Foundation
 import Testing
 @testable import SwiftailPairing
 
-/// Tests the offer QR code (contract behavior O5, §7 test 1's longest-link QR code and test 6).
 @Suite("Offer QR code")
 struct QRCodeTests {
     private static func base() throws -> URL {
         try #require(URL(string: "https://example.com/pair"))
     }
 
-    /// The image pixels (true when dark) and side length.
     private static func pixels(_ image: CGImage) throws -> (side: Int, isDark: (Int, Int) -> Bool) {
         #expect(image.width == image.height)
         #expect(image.bitsPerPixel == 8 && image.bytesPerRow == image.width, "Each pixel is one grayscale byte")
@@ -19,7 +17,6 @@ struct QRCodeTests {
         return (image.width, { x, y in data[data.startIndex + y * image.width + x] < 128 })
     }
 
-    /// Reads the QR text using the system detector. Scales single-pixel modules without interpolation before passing the image to the detector.
     private static func decode(_ image: CGImage) throws -> [String] {
         let scaled = CIImage(cgImage: image).samplingNearest().transformed(by: CGAffineTransform(scaleX: 6, y: 6))
         let detector = try #require(
@@ -46,7 +43,6 @@ struct QRCodeTests {
                 #expect(!isDark(margin, offset) && !isDark(side - 1 - margin, offset))
             }
         }
-        // Just inside the margin are the finder patterns, with a 7-module dark band in three corners and none in the fourth.
         for index in 4..<11 {
             #expect(isDark(index, 4) && isDark(4, index), "Top left")
             #expect(isDark(side - 1 - index, 4) && isDark(side - 5, index), "Top right")

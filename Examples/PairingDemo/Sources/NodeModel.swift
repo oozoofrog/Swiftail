@@ -2,16 +2,10 @@ import Foundation
 import Observation
 import Swiftail
 
-/// Manages the lifecycle and on-screen state of a single in-process tailnet node.
-///
-/// `start(authKey:)` creates the node. `stop()` or a failure in `run()` discards it. Restarting creates a new `TailnetNode`
-/// (`run()` can be called only once per node).
 @MainActor @Observable
 final class NodeModel {
-    /// The running node, or nil before startup and after shutdown.
     private(set) var node: TailnetNode?
     private(set) var status: NodeStatus?
-    /// Guidance for the error thrown by `run()`. Cleared on restart.
     private(set) var failure: String?
 
     private let controlURL: URL
@@ -23,9 +17,6 @@ final class NodeModel {
         self.log = log
     }
 
-    /// Whether this device has registered before. If so, the app starts the node without authentication at launch.
-    ///
-    /// Returns true if the identity file cannot be read. The node starts so a failure from `run()` (`.control(.storage)`) can provide guidance.
     var hasSavedIdentity: Bool {
         do throws(NodeError) {
             return try TailnetNode.hasSavedIdentity(in: Storage.nodeState)
@@ -34,10 +25,6 @@ final class NodeModel {
         }
     }
 
-    /// Creates and runs the node. Does nothing if the node is already running.
-    ///
-    /// - Parameter authKey: The auth key for the first registration. Passed to the node configuration once and never stored. If nil, connects with the saved identity,
-    ///     or the node provides a sign-in URL via `.needsLogin(url)` if no identity exists.
     func start(authKey: String?) {
         guard node == nil else { return }
         failure = nil
@@ -59,7 +46,6 @@ final class NodeModel {
         await running?.value
     }
 
-    /// Waits for the node to reach `.running` and know its own name. Returns nil if the node stops or the calling Task is canceled.
     func waitUntilRunning() async -> TailnetNode? {
         while let node, !Task.isCancelled {
             if status?.state == .running, status?.fqdn != nil { return node }
@@ -68,10 +54,7 @@ final class NodeModel {
         return nil
     }
 
-    /// Runs until `run()` completes and keeps the on-screen state current. Logs state transitions and lock changes, and reloads
-    /// `status` for the UI on each `statusChanged` event.
     private func run(_ node: TailnetNode) async {
-        // The initial state does not arrive as an event.
         await refresh(from: node)
         if let status {
             log.record(.node, "state", status.state.label)
@@ -114,7 +97,6 @@ final class NodeModel {
         log.record(.node, "failed", error.logName)
     }
 
-    /// The hostname the control server uses to name the node. Keeps the real device name off the tailnet.
     private static var hostname: String {
         #if os(macOS)
         "pairing-demo-mac"
@@ -125,7 +107,6 @@ final class NodeModel {
 }
 
 extension NodeState {
-    /// The label for the UI and log. Omits the sign-in URL.
     var label: String {
         switch self {
         case .starting: "Starting"
@@ -137,7 +118,6 @@ extension NodeState {
 }
 
 extension TailnetLockStatus {
-    /// The label for the UI and log.
     var label: String {
         switch mode {
         case .disabled: "Disabled"
@@ -148,7 +128,6 @@ extension TailnetLockStatus {
 }
 
 extension NodeError {
-    /// Guidance on what the user can do next.
     var guidance: String {
         switch self {
         case .control(.authKeyRejected):
@@ -172,7 +151,6 @@ extension NodeError {
         }
     }
 
-    /// The category to log. Omits diagnostic strings from the server.
     var logName: String {
         switch self {
         case .control(.authKeyRejected): "authKeyRejected"

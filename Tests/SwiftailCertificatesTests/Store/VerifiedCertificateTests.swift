@@ -1,5 +1,3 @@
-// Contract §7 unit test 9 (received chain verification): behaviors X3, S3 ⑤, and S6, and the C8 trust anchors.
-
 import CryptoKit
 import Foundation
 import Security
@@ -7,13 +5,10 @@ import Testing
 
 @testable import SwiftailCertificates
 
-/// Test time and certificate authority. The time is fixed and passed to `SecTrustSetVerifyDate` as the verification date.
 struct TestPKI {
     static let day: TimeInterval = 24 * 3600
-    /// 2026-11-15T00:00:00Z.
     static let now = Date(timeIntervalSince1970: 1_794_700_800)
     static let domainName = "rd-mac-1a2b3c4d.tail0001.ts.net"
-    /// 90 days from 2026-11-01T00:00:00Z. The 2/3 point is 2026-12-31T00:00:00Z.
     static let leafStart = Date(timeIntervalSince1970: 1_793_491_200)
     static let leafEnd = leafStart.addingTimeInterval(90 * day)
 
@@ -73,8 +68,6 @@ struct VerifiedCertificateTests {
         #expect(verified.chain == Array(received.prefix(2)))
     }
 
-    /// Before the fix, all certificates with identical subjects and issuers were removed. The self-issued intermediate used for key rotation (same name as the root
-    /// and a different key) was removed, so the peer could not build the chain.
     @Test("Keeps the self-issued intermediate in chain and removes only the trust anchor selected by evaluation")
     func selfIssuedIntermediateIsKept() throws {
         let selfIssued = pki.root.intermediate(
@@ -84,7 +77,6 @@ struct VerifiedCertificateTests {
         let received = [leaf, selfIssued.certificate, pki.root.certificate]
         let verified = try pki.verify(pemChain(received))
         #expect(verified.chain == [leaf, selfIssued.certificate])
-        // A chain sent without a root is kept in full.
         #expect(try pki.verify(pemChain([leaf, selfIssued.certificate])).chain == [leaf, selfIssued.certificate])
     }
 
@@ -153,7 +145,6 @@ struct VerifiedCertificateTests {
         #expect(throws: CertificateVerificationError.untrusted(status: Int(errSecCertificateExpired))) {
             try pki.verify(chain, at: TestPKI.leafEnd + 1)
         }
-        // Security also returns `errSecCertificateExpired` for a leaf that is not yet valid, as observed on macOS 27.
         #expect(throws: CertificateVerificationError.untrusted(status: Int(errSecCertificateExpired))) {
             try pki.verify(chain, at: TestPKI.leafStart - 1)
         }

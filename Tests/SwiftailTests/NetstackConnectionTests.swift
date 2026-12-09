@@ -3,14 +3,9 @@ import SwiftailBase
 import Testing
 @testable import Swiftail
 
-/// Tests connection reads and writes, waiting and cancellation, node shutdown, and devices (contract `docs/contracts/SwiftailNetstack.md` behaviors N·A, unit tests 14·16).
-///
-/// All connections are from one node to its own address. The listener and caller share a stack, and the engine loops back the packets.
 @Suite("Node TCP connections", .timeLimit(.minutes(1)))
 struct NetstackConnectionTests {
     private typealias Support = NetstackTestSupport
-
-    // MARK: Devices (test 16)
 
     @Test("listen and connect on the memory device yield invalidConfiguration")
     func otherDevicesReject() async throws {
@@ -56,8 +51,6 @@ struct NetstackConnectionTests {
         }
     }
 
-    // MARK: Waiting (test 14)
-
     @Test("A read with no data waits until data arrives. It yields nil once the buffer empties after the peer's FIN")
     func readWaitsForData() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node in
@@ -101,7 +94,6 @@ struct NetstackConnectionTests {
     func cancelledWriteResetsConnection() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
-            // Exceed the receive and send buffers (256KiB each) so write blocks against a peer that does not read.
             let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
             try await Support.waitUntil("write is waiting") { await node.isWriting(pair.client) }
             writer.cancel()
@@ -164,7 +156,6 @@ struct NetstackConnectionTests {
             await node.prepareForTesting(try Support.netmap(peers: [Support.phone]))
 
             let pair = try await Support.connectedPair(node)
-            // The direction opposite the writer (client → server) has no data, so the client's read waits until the end.
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
             let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
             let other = try await node.listen(port: 9_001)
@@ -172,7 +163,6 @@ struct NetstackConnectionTests {
                 var connections = other.makeAsyncIterator()
                 return await connections.next()
             }
-            // The SYN for a connection to the peer does not go out, so the connection does not establish.
             let connector = Task { () async throws -> TailnetConnection in
                 try await node.connect(to: "rd-phone-1a2b3c4d", port: 80)
             }

@@ -1,5 +1,3 @@
-// Contract behavior 2. Convert a netmap to data plane peers. Item 7 in §7 of the notes (netmap-engine.md).
-
 import Foundation
 import Testing
 
@@ -12,7 +10,6 @@ struct EnginePeerTests {
     static let selfNode = makeNodeJSON(id: 1, key: makeNodeKey(byte: 1), addresses: ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"])
     static let reachable = #","DiscoKey":"\#(discoKeyText)","HomeDERP":1"#
 
-    /// The peer computed from a netmap with one peer (ID 2, addresses 100.64.0.2 and fd7a:115c:a1e0::2).
     private func peers(_ extra: String = reachable, addresses: [String] = ["100.64.0.2/32", "fd7a:115c:a1e0::2/128"], at now: Date = wallClockStart) throws -> [EnginePeer] {
         let peer = makeNodeJSON(id: 2, key: makeNodeKey(byte: 2), addresses: addresses, extra: extra)
         return EnginePeer.peers(in: try makeNetmap(selfNode: Self.selfNode, peers: [peer]), at: now)
@@ -74,8 +71,6 @@ struct EnginePeerTests {
 
     @Test("Keep only single-address prefixes for tailnet addresses or addresses listed in addresses")
     func selfPrefixRule() throws {
-        // 100.64.0.9/32 is a tailnet address even when absent from addresses. 100.115.92.5/32 is in the ChromeOS range instead.
-        // 10.1.2.3/32 is outside the tailnet range but appears in addresses. 100.64.0.0/24 is in the tailnet range but spans multiple addresses.
         let allowed = #","AllowedIPs":["100.64.0.9/32","100.115.92.5/32","10.1.2.3/32","100.64.0.0/24","fd7a:115c:a1e0::9/128","fd7a:115c:a1e1::9/128","100.64.0.9/32"]"#
         let peers = try peers(Self.reachable + allowed, addresses: ["100.64.0.2/32", "10.1.2.3/32"])
         #expect(peers.first?.allowedIPs == ["100.64.0.9/32", "10.1.2.3/32", "fd7a:115c:a1e0::9/128"].compactMap(IPPrefix.init))
@@ -93,7 +88,6 @@ struct EnginePeerTests {
         let addresses = ["100.64.0.2/32", "::ffff:100.64.0.9/128"]
         let peers = try peers(addresses: addresses)
         #expect(peers.first?.allowedIPs == ["100.64.0.2/32"].compactMap(IPPrefix.init))
-        // Exclude peers with only those addresses.
         #expect(try self.peers(addresses: ["::ffff:100.64.0.9/128"]).isEmpty)
     }
 
@@ -116,7 +110,6 @@ struct EnginePeerTests {
     @Test("If two nodes advertise the same prefix, only the one with the lower node ID keeps it (a source address is bound to one peer)")
     func prefixHasOneOwner() throws {
         let bob = makeNodeJSON(id: 2, key: makeNodeKey(byte: 2), addresses: ["100.64.0.2/32"], extra: Self.reachable)
-        // carol advertises bob's address in AllowedIPs in addition to its own.
         let carol = makeNodeJSON(
             id: 3, key: makeNodeKey(byte: 3), addresses: ["100.64.0.3/32"],
             extra: Self.reachable + #","AllowedIPs":["100.64.0.3/32","100.64.0.2/32"]"#)

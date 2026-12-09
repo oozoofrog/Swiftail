@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Sequence number wraparound arithmetic (RFC 9293 3.4). Underlies contract `docs/contracts/SwiftailNetstack.md` test 6 (transfers over 4GiB).
 @Suite("TCP sequence numbers")
 struct SequenceNumberTests {
     @Test("Addition wraps at 2³²")
@@ -34,7 +33,6 @@ struct SequenceNumberTests {
     func halfSpaceBoundary() {
         let origin = SequenceNumber(1000)
         #expect(origin.precedes(origin.advanced(by: 0x7FFF_FFFF)))
-        // The order of two numbers 2³¹ apart is undefined. Windows are below 2³⁰, so this distance does not occur.
         #expect(origin.advanced(by: 0x8000_0000).distance(from: origin) == Int32.min)
     }
 }

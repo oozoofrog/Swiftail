@@ -1,5 +1,3 @@
-// Origin of testcontrol address and ID rules: tailscale.com v1.104.6, tstest/integration/testcontrol/testcontrol.go.
-// Copyright (c) Tailscale Inc & contributors; SPDX-License-Identifier: BSD-3-Clause.
 import Foundation
 import SwiftailBase
 import Swiftail
@@ -12,7 +10,6 @@ struct GateFailure: Error, Sendable, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// Races an event against a deadline. A timeout ends the test, so the canceled subscription is not reused.
 func nextEvent<T: Sendable>(
     _ stream: AsyncStream<T>, waitingFor description: String, timeout: Duration = .seconds(20)
 ) async throws -> T {
@@ -31,7 +28,6 @@ func nextEvent<T: Sendable>(
     }
 }
 
-/// Keeps private keys, auth keys, and user paths out of the report even if they appear in external tool diagnostics.
 func redacted(_ text: String) -> String {
     var result = text
     for pattern in [#"(?:privkey|nodekey|discokey|mkey):[0-9a-fA-F]+"#, #"tskey-[A-Za-z0-9_-]+"#,
@@ -41,7 +37,6 @@ func redacted(_ text: String) -> String {
     return result
 }
 
-/// Node contains only the fields needed to verify an injection through public state (`status.addresses`).
 struct MapInjection: Encodable, Sendable {
     struct Node: Encodable, Sendable {
         let ID: Int64
@@ -88,8 +83,6 @@ struct GatePeer: Sendable {
         try #require(addresses.first { $0.isIPv4 == ipv4 })
     }
 
-    /// The registration code in testcontrol.go assigns 100.64.(n>>8).n to ID n (v1.104.6).
-    /// The existing nodes command does not return IDs, so this rule goes here only and is specific to this test server.
     var mapNode: MapInjection.Node {
         get throws {
             let ip = try address()
@@ -110,7 +103,6 @@ struct Gate: Sendable {
     let runningAt: ContinuousClock.Instant
     var controlURL: URL? = nil
 
-    /// Uses the existing M3 tests as an M4 regression gate by starting their bodies after the direct path is established.
     func prepareDirectPath() async throws {
         let nodes = try #require(await tool.command(.init(cmd: "nodes"), expecting: "nodes").nodes)
         let fqdn = try #require(nodes.first { $0.nodeKey == peer.key }?.name)
@@ -120,7 +112,6 @@ struct Gate: Sendable {
             let status = try await tool.command(.init(cmd: "peerStatus", name: "go-peer-a"), expecting: "peerStatus")
             if case .direct = await node.path(toPeerNamed: fqdn),
                status.peers?.first(where: { $0.nodeKey == local.key })?.curAddr?.isEmpty == false {
-                // The path queried by stable ID must match the path queried by name.
                 let stableID = try #require(await node.whoIs(try peer.address())?.stableID)
                 #expect(await node.path(toPeerWithStableID: stableID) == node.path(toPeerNamed: fqdn))
                 #expect(await node.path(toPeerWithStableID: stableID + "-missing-peer") == nil)
@@ -132,8 +123,6 @@ struct Gate: Sendable {
         throw GateFailure("Item 9: 15-second timeout for direct paths before starting the M3 body")
     }
 
-    /// Includes a local address marker in the same response to verify that the ACL and peer deltas have been applied.
-    /// Preserves the original test addresses, and data packets do not use the marker address.
     func inject(_ response: MapInjection, marker: UInt8) async throws {
         var response = response
         let original = try local.mapNode
@@ -173,7 +162,6 @@ struct Gate: Sendable {
         #expect(reply.payload == payload)
     }
 
-    /// Waits with one subscription. The retransmission timer does not cancel observation, allowing for initial DERP loss.
     func packet(_ stage: String, retransmitting bytes: [UInt8]? = nil,
                 rejecting forbidden: @escaping @Sendable (ReceivedPacket) -> Bool = { _ in false },
                 matching predicate: @escaping @Sendable (ReceivedPacket) -> Bool) async throws -> ReceivedPacket {
@@ -207,10 +195,6 @@ struct Gate: Sendable {
     }
 }
 
-/// Waits for the first running state and returns the node's addresses. If `marker` is supplied, waits for it to appear among those addresses.
-///
-/// Starting with M5, addresses are read from `status` instead of carried by the event (`NodeEvent.stateChanged`). Injecting a map into an already running node
-/// does not change state, so poll `status.addresses` at short intervals for the marker.
 func running(_ node: TailnetNode, containing marker: IPAddress? = nil) async throws -> [IPAddress] {
     let deadline = ContinuousClock.now + .seconds(25)
     if let marker {
@@ -232,9 +216,6 @@ func running(_ node: TailnetNode, containing marker: IPAddress? = nil) async thr
     }
 }
 
-/// Isolates each test's tool, nodes, and state, then cleans them up on success, failure, or cancellation.
-///
-/// - Parameter derpCertificate: If provided, sends it as the `mode` for `setDERPCertificate` (`pinned`, `wrongPin`) before the first control request.
 func withGate(witness: Bool = false, direct: Bool = true, device: TunnelDevice = .memory(), derpCertificate: String? = nil,
               _ body: (Gate) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-m3-\(UUID().uuidString)")
@@ -263,7 +244,6 @@ func withGate(witness: Bool = false, direct: Bool = true, device: TunnelDevice =
         let runningAt = ContinuousClock.now
         let nodes = try #require(await tool.command(.init(cmd: "nodes"), expecting: "nodes").nodes)
         let local = try #require(nodes.first { Set($0.addresses) == Set(addresses.map(\.description)) })
-        // Read only the public key from the public list. Do not access identity files or private keys.
         let localPeer = GatePeer(key: local.nodeKey, addresses: addresses)
         let gate = Gate(tool: tool, node: node, local: localPeer, peer: peer, witness: other,
                         runningAt: runningAt, controlURL: ready.controlURL)

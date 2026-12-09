@@ -1,5 +1,3 @@
-// Contract §7 unit test 10 (renewal decision): behaviors R1, R3–R5, X5, and H6. All times are passed as arguments.
-
 import Foundation
 import Testing
 
@@ -10,12 +8,10 @@ struct RenewalScheduleTests {
     private static let minute: TimeInterval = 60
     private static let hour: TimeInterval = 3600
     private static let day: TimeInterval = 24 * 3600
-    /// 2026-11-01T00:00:00Z.
     private static let start = Date(timeIntervalSince1970: 1_793_491_200)
 
     let domain: CertificateDomain
     let otherDomain: CertificateDomain
-    /// A 90-day lifetime. The 2/3 point is day 60.
     let lifetime: CertificateLifetime
 
     init() throws {
@@ -27,8 +23,6 @@ struct RenewalScheduleTests {
     private func decision(_ schedule: RenewalSchedule, at now: Date, holding: CertificateLifetime? = nil) -> RenewalDecision {
         schedule.decision(for: domain, holding: holding, at: now)
     }
-
-    // MARK: - Renewal time (behavior R1)
 
     @Test("The 2/3 point of the lifetime")
     func renewalDate() {
@@ -54,8 +48,6 @@ struct RenewalScheduleTests {
         #expect(decision(RenewalSchedule(), at: Self.start + Self.day, holding: held) == .issueNow)
     }
 
-    // MARK: - Failures the user must fix (first two rows of behavior R4)
-
     @Test("Failures the user must fix and a node not running cause no timed retries. Only a change or retryNow wakes the scheduler",
           arguments: [RenewalFailure.needsUserAction, .nodeNotRunning])
     func waitsForChange(failure: RenewalFailure) {
@@ -73,8 +65,6 @@ struct RenewalScheduleTests {
         #expect(accepted)
         #expect(decision(retried, at: Self.start + Self.minute) == .issueNow)
     }
-
-    // MARK: - Intervals and caps (behavior R4 table)
 
     private func intervals(_ failure: RenewalFailure, count: Int) -> [TimeInterval] {
         var schedule = RenewalSchedule()
@@ -121,16 +111,14 @@ struct RenewalScheduleTests {
         #expect(schedule.consecutiveFailures == 1)
     }
 
-    // MARK: - Retry-After (behavior X5)
-
     @Test("Rate limiting uses the server time. Uses 15 minutes if that time is missing or less than 15 minutes away, and caps the wait at 7 days")
     func rateLimited() {
         let cases: [(retryAfter: Date?, expected: Date)] = [
             (nil, Self.start + 15 * Self.minute),
             (Self.start + 5 * Self.minute, Self.start + 15 * Self.minute),
             (Self.start + 3 * Self.hour, Self.start + 3 * Self.hour),
-            (Self.start - Self.hour, Self.start + 15 * Self.minute),           // A time in the past causes no wait
-            (Self.start + 30 * Self.day, Self.start + 7 * Self.day),          // Only the upper end is capped
+            (Self.start - Self.hour, Self.start + 15 * Self.minute),
+            (Self.start + 30 * Self.day, Self.start + 7 * Self.day),
         ]
         for (retryAfter, expected) in cases {
             var schedule = RenewalSchedule()
@@ -196,8 +184,6 @@ struct RenewalScheduleTests {
         schedule.conditionsChanged()
         #expect(decision(schedule, at: Self.start) == .wait(until: Self.start + 30))
     }
-
-    // MARK: - Success (behavior R5)
 
     @Test("Success clears the failure record and makes the next failure start at the initial interval")
     func successResets() {

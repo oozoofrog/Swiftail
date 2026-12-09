@@ -3,11 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Sequence checks, the three RFC 5961 checks, challenge ACK rate limiting, and arbitrary segments.
-/// Contract behaviors T2, X1~X4, and tests 4·5.
 @Suite("Incoming segment checks")
 struct ConnectionInputCheckTests {
-    /// A pure ACK sent by the connection: `<SEQ=SND.NXT><ACK=RCV.NXT><CTL=ACK>`.
     private func isAcknowledgment(_ segment: TCPSegment?, of peer: ManualPeer) -> Bool {
         guard let segment else { return false }
         return segment.flags == [.ack] && segment.payload.isEmpty
@@ -19,11 +16,8 @@ struct ConnectionInputCheckTests {
     func acceptabilityTable() throws {
         var peer = try ManualPeer.established()
         let next = peer.peerNext
-        // Length 0, window > 0: accept if RCV.NXT =< SEG.SEQ < RCV.NXT + RCV.WND (no response).
         #expect(peer.receive(peer.segment(sequence: next.advanced(by: 10), flags: [.ack])).isEmpty)
-        // Before the window, reject and send an ACK.
         #expect(isAcknowledgment(peer.receive(peer.segment(sequence: next.advanced(by: .max), flags: [.ack])).segments.first, of: peer))
-        // Length > 0, window > 0: accept if the last byte is inside the window (trim the leading portion).
         let straddling = peer.segment(
             sequence: next.advanced(by: UInt32.max - 4), flags: [.ack], payload: patternBytes(count: 10))
         _ = peer.receive(straddling)
@@ -31,16 +25,13 @@ struct ConnectionInputCheckTests {
         #expect(peer.connection.read(upTo: .max, at: peer.now).bytes == Array(patternBytes(count: 10)[5...]))
         peer.peerNext = next.advanced(by: 5)
 
-        // Zero window: fill the 256KiB receive buffer (the peer's SYN has Window Scale, so shift 3 advertises the entire buffer).
         var zero = try ManualPeer.established(windowScale: 7)
         for _ in 0..<(256 * 1024 / 1_024) {
             zero.send(flags: [.ack], payload: patternBytes(count: 1_024))
         }
         #expect(zero.connection.readableByteCount == 256 * 1024)
-        // Length 0, window 0: accept only SEG.SEQ = RCV.NXT.
         #expect(zero.receive(zero.segment(flags: [.ack])).isEmpty)
         #expect(zero.receive(zero.segment(sequence: zero.peerNext.advanced(by: 1), flags: [.ack])).segments.count == 1)
-        // Length > 0, window 0: reject. If it starts at RCV.NXT, discard the data, inspect the ACK, and reply.
         let probe = zero.receive(zero.segment(flags: [.ack], payload: [9]))
         #expect(probe.segments.first?.window == 0)
         #expect(probe.segments.first?.acknowledgmentNumber == zero.peerNext)
@@ -50,7 +41,6 @@ struct ConnectionInputCheckTests {
     @Test("Trims bytes beyond the advertised right edge")
     func trimsBeyondAdvertisedWindow() throws {
         var peer = try ManualPeer.established()
-        // The peer's SYN has no Window Scale, so the advertised window is 65,535.
         let large = patternBytes(count: 70_000)
         peer.send(flags: [.ack], payload: large)
         #expect(peer.connection.readableByteCount == 65_535)
@@ -90,7 +80,6 @@ struct ConnectionInputCheckTests {
         let outputs = peer.receive(ahead)
         #expect(outputs.segments.count == 1)
         #expect(peer.connection.readableByteCount == 0)
-        // MAX.SND.WND is 65,535 (the SYN window).
         let tooOld = peer.segment(
             acknowledgment: sendNext.advanced(by: UInt32.max - 65_535), flags: [.ack], payload: patternBytes(count: 10))
         #expect(peer.receive(tooOld).segments.count == 1)
@@ -112,7 +101,6 @@ struct ConnectionInputCheckTests {
         }
         #expect(acknowledgments == 10)
         #expect(peer.receive(peer.segment(sequence: next.advanced(by: 9_999_999), flags: [.ack])).segments.isEmpty)
-        // Always reply to an out-of-window segment carrying data.
         let withData = peer.segment(sequence: next.advanced(by: 9_999_999), flags: [.ack], payload: [1])
         #expect(peer.receive(withData).segments.count == 1)
         _ = peer.advance(by: .seconds(5))
@@ -173,7 +161,6 @@ struct ConnectionInputCheckTests {
     }
 }
 
-/// Deterministic random numbers from a seed (SplitMix64).
 struct SplitMix: RandomNumberGenerator {
     var state: UInt64
 

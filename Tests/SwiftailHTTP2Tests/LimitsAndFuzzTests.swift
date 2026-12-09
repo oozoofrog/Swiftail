@@ -1,5 +1,3 @@
-// Contract test 5: Limits and arbitrary input. Input over the limit is a connection error, and random bytes do not cause a crash.
-
 import Testing
 
 @testable import SwiftailHTTP2
@@ -9,7 +7,6 @@ struct LimitTests {
     @Test("A frame length over 16,384 yields FRAME_SIZE_ERROR from the header alone")
     func frameTooLarge() throws {
         var connection = try HTTP2ClientConnection.established()
-        // Do not send the payload. The advertised length alone triggers rejection, so the connection neither waits for nor buffers it.
         let header = Array(frameBytes(0, stream: 1).prefix(9))
         let oversized = [0x00, 0x40, 0x01] + header.dropFirst(3)
         #expect(throws: HTTP2Error.connectionFailed(code: 6)) { try connection.receive(Array(oversized)) }
@@ -28,7 +25,6 @@ struct LimitTests {
     func headerBlockTooLarge() throws {
         var connection = try HTTP2ClientConnection.established()
         _ = try connection.startRequest(getRequest, body: nil)
-        // 4 fragments of 16,384 bytes = 65,536, within the limit. One more byte exceeds it.
         let chunk = [UInt8](repeating: 0, count: 16_384)
         _ = try connection.receive(frameBytes(1, stream: 1, payload: chunk) + frameBytes(9, stream: 1, payload: chunk)
             + frameBytes(9, stream: 1, payload: chunk) + frameBytes(9, stream: 1, payload: chunk))
@@ -39,7 +35,6 @@ struct LimitTests {
     func decompressionBomb() throws {
         var connection = try HTTP2ClientConnection.established()
         _ = try connection.startRequest(getRequest, body: nil)
-        // Insert a 4,000-byte value into the dynamic table and reference it 20 times with a 1-byte index to get 80KB.
         var block: [UInt8] = [0x40, 0x01, 0x61]
         HPACKEncoding.appendInteger(4_000, prefixBits: 7, flags: 0, to: &block)
         block += [UInt8](repeating: 0x62, count: 4_000)
@@ -50,10 +45,10 @@ struct LimitTests {
     @Test("HPACK errors yield COMPRESSION_ERROR")
     func hpackErrors() throws {
         let blocks: [[UInt8]] = [
-            [0x80],                // Index 0
-            [0xff, 0xff, 0xff],    // Truncated integer
-            [0x3f, 0xe2, 0x1f],    // Table size update above the advertised limit (4,096)
-            [0x82, 0x20],          // Table size update after a field
+            [0x80],
+            [0xff, 0xff, 0xff],
+            [0x3f, 0xe2, 0x1f],
+            [0x82, 0x20],
         ]
         for block in blocks {
             var connection = try HTTP2ClientConnection.established()
@@ -62,7 +57,6 @@ struct LimitTests {
         }
     }
 
-    // Byte limit for queued control frames requested by the peer (`maximumPendingControlBytes`). A PING ACK is 17 bytes.
     @Test("PING ACKs can accumulate up to the limit. One more yields ENHANCE_YOUR_CALM")
     func pingFloodLimit() throws {
         let ping = frameBytes(6, payload: [1, 2, 3, 4, 5, 6, 7, 8])
@@ -76,7 +70,6 @@ struct LimitTests {
         #expect(throws: HTTP2Error.connectionFailed(code: 11)) {
             try overflowing.receive(Array(repeating: ping, count: allowed + 1).flatMap { $0 })
         }
-        // GOAWAY follows the queued replies that exceeded the limit.
         #expect(try overflowing.takeOutboundFrames().last == .goAway(lastStreamID: .connection, code: 11))
         #expect(throws: HTTP2Error.connectionClosed) { try overflowing.receive([]) }
     }
@@ -122,8 +115,6 @@ struct LimitTests {
             _ = connection.takeOutboundBytes()
             return connection
         }
-        // 3,000 1-byte DATA frames (30,000 bytes) make a valid response. Queuing a reply for each frame would reach 78,000 bytes,
-        // hitting the pending control frame limit (64KiB) and making success depend on how TCP chunks are split.
         let frames = (0..<3_000).map { _ in dataBytes(stream: 1, [0x61]) }
 
         var coalesced = try connectionWithHead()
@@ -134,7 +125,6 @@ struct LimitTests {
         ])
         #expect(coalesced.takeOutboundBytes().isEmpty)
 
-        // Only counts accumulate, even across many small receives without draining.
         var fragmented = try connectionWithHead()
         for frame in frames { _ = try fragmented.receive(frame) }
         #expect(try fragmented.takeOutboundFrames() == [
@@ -148,10 +138,8 @@ struct LimitTests {
         let first = try connection.startRequest(getRequest, body: nil)
         connection.cancel(first)
         let second = try connection.startRequest(getRequest, body: nil)
-        // The response on canceled stream 1 inserts one entry into the dynamic table.
-        let inserted: [UInt8] = [0x40, 0x01, 0x78, 0x01, 0x79]  // Index x: y
+        let inserted: [UInt8] = [0x40, 0x01, 0x78, 0x01, 0x79]
         _ = try connection.receive(frameBytes(1, flags: 0x4, stream: 1, payload: [0x88] + inserted))
-        // The response on stream 3 references that entry (index 62).
         let events = try connection.receive(frameBytes(1, flags: 0x4, stream: 3, payload: [0x88, 0xbe]))
         #expect(events == [.responseHead(second, status: 200, headers: [HeaderField("x", "y")])])
     }

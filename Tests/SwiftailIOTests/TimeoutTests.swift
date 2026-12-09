@@ -20,13 +20,8 @@ struct TimeoutTests {
         }
     }
 
-    /// Before the fix, the timeout child used `Task.sleep`, so even if the operation finished first and canceled it, the Task and timer stayed around until the original deadline
-    /// (roughly 700 bytes per call). A 60-second deadline ensures none are freed during this test, so all retained allocations accumulate.
     @Test("Repeated deadlines on operations that finish quickly leave no canceled timers in memory")
     func cancelledTimersDoNotAccumulate() async throws {
-        // `phys_footprint` is process-wide, so it includes allocations from other tests running in the same process (under load,
-        // more than 16MiB from those tests made this test flaky). Retention is proportional to the call count and other allocations are temporary, so measure several intervals
-        // and check **the increase per call in the quietest interval**. Before the fix, any interval retained roughly 700 bytes per call.
         var quietest = Int.max
         var fewestCalls = Int.max
         for _ in 0..<4 {
@@ -45,9 +40,6 @@ struct TimeoutTests {
         #expect(quietest < 200, "Even in the quietest interval, phys_footprint grew by \(quietest) bytes per call")
     }
 
-    /// Returns this process's `phys_footprint` in bytes, or nil if it cannot be read.
-    ///
-    /// `task_info` fills a C structure through a pointer, so keep the pointer scoped to this function.
     static func footprint() -> Int? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

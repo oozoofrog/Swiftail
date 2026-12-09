@@ -2,7 +2,6 @@ import SwiftailBase
 import SwiftailNetstack
 import Testing
 
-/// A test peer that constructs RFC headers directly without using a peer implementation. Expected sequence numbers are calculated from ISS.
 struct ScriptedTCPPeer {
     var connection: TCPConnection
     let origin: ContinuousClock.Instant

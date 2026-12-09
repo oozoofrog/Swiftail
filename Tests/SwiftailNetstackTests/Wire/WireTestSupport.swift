@@ -1,11 +1,7 @@
-// Shared codec test helpers. Testing the serializer (`TCPSegment.ipPacket`) and parser against one another requires building expected bytes independently of the implementation,
-// so IP headers, TCP headers, and checksums are built independently inside the test here.
-
 import SwiftailBase
 
 @testable import SwiftailNetstack
 
-/// Fake addresses used for tests. They are not real tailnet addresses.
 enum WireHosts {
     static let v4a = address("100.64.0.1")
     static let v4b = address("100.64.0.2")
@@ -22,9 +18,7 @@ enum WireHosts {
     }
 }
 
-/// A packet built directly from bytes without using the implementation's serializer or parser.
 enum RawPacket {
-    /// An Internet checksum independent of the implementation: sum the words, add the carry back, then complement the result.
     static func checksum(_ bytes: [UInt8]) -> UInt16 {
         var sum = 0
         for index in stride(from: 0, to: bytes.count, by: 2) {
@@ -43,7 +37,6 @@ enum RawPacket {
         [UInt8(value >> 24), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)]
     }
 
-    /// A TCP segment (checksum field 0). Pads options with 0 (EOL) to a multiple of 4 bytes. If `dataOffset` is given, uses it for the header field.
     static func segment(
         sourcePort: UInt16 = 40_000, destinationPort: UInt16 = 443,
         sequence: UInt32 = 1, acknowledgment: UInt32 = 0,
@@ -57,7 +50,6 @@ enum RawPacket {
             + [UInt8(words << 4), flags] + be16(Int(window)) + [0, 0] + be16(Int(urgent)) + options + payload
     }
 
-    /// Calculates the TCP checksum from the addresses and writes it to bytes 16~17 of `segment`.
     static func withTCPChecksum(_ segment: [UInt8], source: IPAddress, destination: IPAddress) -> [UInt8] {
         guard segment.count >= 18 else { return segment }
         var segment = segment
@@ -75,7 +67,6 @@ enum RawPacket {
         return segment
     }
 
-    /// An IPv4 packet. `ipOptions` is a multiple of 4 bytes. Sets the TCP and IPv4 header checksums (skips both if `fixChecksums` is false).
     static func ipv4(
         source: IPAddress = WireHosts.v4a, destination: IPAddress = WireHosts.v4b,
         segment: [UInt8], ipOptions: [UInt8] = [], protocolNumber: UInt8 = 6,
@@ -94,7 +85,6 @@ enum RawPacket {
         return header + segment
     }
 
-    /// An IPv6 packet (no extension headers). Skips the TCP checksum if `nextHeader` is not 6.
     static func ipv6(
         source: IPAddress = WireHosts.v6a, destination: IPAddress = WireHosts.v6b,
         segment: [UInt8], nextHeader: UInt8 = 6, hopLimit: UInt8 = 64, fixChecksums: Bool = true
@@ -104,7 +94,6 @@ enum RawPacket {
         return [0x60, 0, 0, 0] + be16(segment.count) + [nextHeader, hopLimit] + source.bytes + destination.bytes + segment
     }
 
-    /// Recalculates the TCP checksum from an IP packet's addresses and updates it (for tests that modify option or header lengths). Leaves packets alone if they are too short or their addresses cannot be read.
     static func refixingTCPChecksum(_ packet: [UInt8]) -> [UInt8] {
         guard let first = packet.first else { return packet }
         let isIPv4 = first >> 4 == 4
@@ -122,7 +111,6 @@ enum RawPacket {
     }
 }
 
-/// Reproducible pseudorandom numbers (SplitMix64).
 struct WireFuzzRandom: RandomNumberGenerator {
     private var state: UInt64
 

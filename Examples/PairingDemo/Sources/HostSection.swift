@@ -60,7 +60,6 @@ struct HostSection: View {
         }
     }
 
-    /// The OAuth client for creating auth keys. Stores the secret only in the keychain.
     @ViewBuilder private var oauthClient: some View {
         if let id = host.oauthClientID {
             LabeledContent("OAuth Client", value: id)
@@ -81,7 +80,6 @@ struct HostSection: View {
 
     @ViewBuilder private func openOffer(_ offer: HostModel.OpenOffer) -> some View {
         if let qrCode = offer.qrCode {
-            // Each module is one pixel in the image. Scale without interpolation to keep it readable.
             Image(qrCode, scale: 1, label: Text("Pairing QR Code"))
                 .interpolation(.none)
                 .resizable()

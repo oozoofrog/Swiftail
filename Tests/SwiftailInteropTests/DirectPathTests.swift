@@ -26,7 +26,6 @@ struct DirectPathTests {
                 try await wait("Item 3: both sides relayed", from: blocked, for: .milliseconds(9500)) {
                     try await context.isRelayed(gate)
                 }
-                // Allow loss only during the trust period and verify every echo sent exactly once after +9.5 seconds.
                 let reliable = blocked + .milliseconds(9500)
                 try await until(reliable + .seconds(4))
                 try await observations.requireEchoes(since: reliable)
@@ -79,7 +78,6 @@ struct DirectPathTests {
                 try await observations.requireEchoes(since: gate.runningAt)
                 let idle = await observations.pause()
                 await gate.tool.checkpoint("Item 6: stop sending echoes")
-                // Continue observing Swift queries and events while waiting for the idle boundary.
                 var inactiveAt: ContinuousClock.Instant?
                 var nilAt: ContinuousClock.Instant?
                 var nilEventAt: ContinuousClock.Instant?
@@ -133,7 +131,6 @@ struct DirectPathTests {
                                                        deadline: .now + .seconds(10))
             #expect(context.goEndpoint.port != original.goEndpoint.port)
             let started = ContinuousClock.now
-            // The tool processes commands in order, so serialize sending and status queries in one Task as well.
             var nextSend = started
             try await wait("Item 5: both sides direct after Go sends first", from: started, for: .seconds(15)) {
                 if ContinuousClock.now >= nextSend {
@@ -153,7 +150,6 @@ struct DirectPathTests {
     }
 }
 
-/// Checks that the endpoint is one Swift actually advertised, even if Go chose a LAN address.
 private struct DirectContext: Sendable {
     let name: String
     let fqdn: String
@@ -189,7 +185,6 @@ private struct DirectContext: Sendable {
         let status = try await status(gate)
         guard let text = status.curAddr, let endpoint = IPEndpoint(text), swiftEndpoints.contains(endpoint) else { return false }
         guard case .direct(let address) = await gate.node.path(toPeerNamed: fqdn) else { return false }
-        // Only items 2 and 5 of the contract specify a loopback address. Recovery and persistence check whether the path is direct.
         return !requiringLoopback || address == goEndpoint
     }
 
@@ -198,7 +193,6 @@ private struct DirectContext: Sendable {
         return await gate.node.path(toPeerNamed: fqdn) == .relayed(derpRegion: 1) && status.curAddr == ""
     }
 
-    /// Records which side of the contract's condition failed without exposing actual interface addresses.
     func pathSummary(_ gate: Gate) async throws -> String {
         let status = try await status(gate)
         let swift: String
@@ -213,7 +207,6 @@ private struct DirectContext: Sendable {
     }
 }
 
-/// Collects packets and path events with one subscription to avoid resubscribing to a canceled AsyncStream.
 private actor DirectObservations {
     private var paths: [(ContinuousClock.Instant, String, PeerPath?)] = []
     private var sent: [Int: ContinuousClock.Instant] = [:]
@@ -227,7 +220,6 @@ private actor DirectObservations {
     }
 
     func record(_ bytes: [UInt8], gate: Gate) throws {
-        // TSMP has no transport header. Check it before the UDP- and TCP-only ReceivedPacket parser.
         if bytes.count >= 20 && (bytes[0] >> 4 == 4 ? bytes[9] : bytes[6]) == 99 {
             throw GateFailure("Item 8: TSMP appeared in inboundPackets")
         }
@@ -252,7 +244,6 @@ private actor DirectObservations {
         await gate.node.send(bytes)
     }
 
-    /// Sends one echo over the still-trusted path even if the periodic send task does not wake on time.
     func blockAndSend(_ gate: Gate, context: DirectContext) async throws -> (sequence: Int, at: ContinuousClock.Instant) {
         let (sequence, packet) = try makeEcho(gate)
         sent[sequence] = .now
@@ -270,7 +261,6 @@ private actor DirectObservations {
                                      packet: [UInt8]) -> ContinuousClock.Instant? {
         guard case .direct(let endpoint) = node.path(toPeerNamed: context.fqdn),
               endpoint.port == context.goEndpoint.port else { return nil }
-        // Keep node timers or other sends from intervening between observing the path, blocking it, and sending.
         node.setBlockedUDPPorts([endpoint.port])
         let blocked = ContinuousClock.now
         node.send(packet)
@@ -341,7 +331,6 @@ private func observe(_ gate: Gate, _ body: @escaping @Sendable (DirectObservatio
             }
         }
         group.addTask { try await body(observations) }
-        // Propagate observation Task failures immediately so TSMP leakage is caught.
         _ = try await group.next()
     }
 }

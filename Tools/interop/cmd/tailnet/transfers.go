@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"net"
 	"net/netip"
@@ -16,6 +17,23 @@ import (
 )
 
 const maxTransferBytes uint64 = 1 << 32
+
+// patternBytes is the period of the repeating payload in the sha256 verify mode. Writes use 32KiB chunks, so a chunk never crosses the period.
+const patternBytes = 64 << 10
+
+// transferMode selects the payload. The zero value is the LCG64 stream. verify "sha256" sends the first patternBytes of the stream repeatedly
+// and hashes every byte. In that mode the listener sends FIN only after it reads EOF, so the dialer's EOF proves the listener received everything.
+type transferMode struct {
+	verify   string
+	listener bool
+}
+
+func parseVerify(value string) (string, error) {
+	if value != "" && value != "sha256" {
+		return "", errors.New("verify must be sha256")
+	}
+	return value, nil
+}
 
 // stream is an LCG64 stream from a public test seed. Reads starting in the middle of a word produce the same byte sequence.
 type stream struct {
@@ -47,14 +65,17 @@ type transferStatus struct {
 	Received       uint64 `json:"received"`
 	ReceivedSHA256 string `json:"receivedSHA256"`
 	ElapsedMs      int64  `json:"elapsedMs"`
+	TransferUs     int64  `json:"transferUs"`
 	Error          string `json:"error"`
 	State          string `json:"state"`
 }
 
 type transfer struct {
-	mu     sync.Mutex
-	status transferStatus
-	start  time.Time
+	mu       sync.Mutex
+	status   transferStatus
+	start    time.Time
+	release  chan struct{}
+	released bool
 }
 
 func (n *network) newTransfer(name, remote, state string) *transfer {
@@ -69,11 +90,24 @@ func (t *transfer) snapshot() transferStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.status
-	if s.State == "dialing" || s.State == "running" {
+	if s.State == "dialing" || s.State == "held" || s.State == "running" {
 		s.ElapsedMs = time.Since(t.start).Milliseconds()
 	}
 	return s
 }
+
+// releaseHold lets a peerDial started with hold begin its exchange.
+func (t *transfer) releaseHold() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.release == nil || t.released {
+		return errors.New("transfer is not held")
+	}
+	t.released = true
+	close(t.release)
+	return nil
+}
+
 func (t *transfer) finish(err error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -156,6 +190,21 @@ func (n *network) executeTransfer(c command) (map[string]any, error) {
 		}
 		return map[string]any{"event": "transfers", "transfers": statuses}, nil
 	}
+	if c.Cmd == "peerRelease" {
+		n.mu.Lock()
+		var t *transfer
+		if c.TransferID >= 1 && c.TransferID <= uint64(len(n.transfers)) {
+			t = n.transfers[c.TransferID-1]
+		}
+		n.mu.Unlock()
+		if t == nil {
+			return nil, errors.New("transfer not found")
+		}
+		if err := t.releaseHold(); err != nil {
+			return nil, err
+		}
+		return map[string]any{"event": "peerRelease", "transferID": c.TransferID}, nil
+	}
 	p := n.peers[c.Name]
 	if p == nil {
 		return nil, errors.New("peer not found")
@@ -164,6 +213,10 @@ func (n *network) executeTransfer(c command) (map[string]any, error) {
 		return nil, errors.New("port must be 1…65535")
 	}
 	timeout, err := transferTimeout(c)
+	if err != nil {
+		return nil, err
+	}
+	verify, err := parseVerify(c.Verify)
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +259,7 @@ func (n *network) executeTransfer(c command) (map[string]any, error) {
 						if count > maxTransferBytes {
 							err = errors.New("length in transfer header exceeds 4GiB")
 						} else {
-							err = t.exchange(conn, count, seed)
+							err = t.exchange(conn, count, seed, transferMode{verify: verify, listener: true})
 						}
 					}
 					t.finish(err)
@@ -237,9 +290,19 @@ func (n *network) executeTransfer(c command) (map[string]any, error) {
 		if c.Seed == nil {
 			return nil, errors.New("seed requires a UInt64")
 		}
+		receive := *c.Send
+		if c.Receive != nil {
+			if *c.Receive > maxTransferBytes {
+				return nil, errors.New("receive must be 0…4294967296")
+			}
+			receive = *c.Receive
+		}
 		remote := net.JoinHostPort(addr.String(), strconv.Itoa(c.Port))
 		count, seed := *c.Send, *c.Seed
 		t := n.newTransfer(c.Name, remote, "dialing")
+		if c.Hold {
+			t.release = make(chan struct{})
+		}
 		p.transfers.wg.Add(1)
 		go func() {
 			defer p.transfers.wg.Done()
@@ -255,13 +318,23 @@ func (n *network) executeTransfer(c command) (map[string]any, error) {
 				deadline, _ := ctx.Deadline()
 				err = conn.SetDeadline(deadline)
 				var preface [16]byte
-				binary.BigEndian.PutUint64(preface[:8], count)
+				binary.BigEndian.PutUint64(preface[:8], receive)
 				binary.BigEndian.PutUint64(preface[8:], seed)
 				if err == nil {
 					err = writeAll(conn, preface[:])
 				}
+				if err == nil && t.release != nil {
+					t.mu.Lock()
+					t.status.State = "held"
+					t.mu.Unlock()
+					select {
+					case <-t.release:
+					case <-ctx.Done():
+						err = ctx.Err()
+					}
+				}
 				if err == nil {
-					err = t.exchange(conn, count, seed)
+					err = t.exchange(conn, count, seed, transferMode{verify: verify})
 				}
 			}
 			t.finish(err)
@@ -285,7 +358,7 @@ func writeAll(w io.Writer, p []byte) error {
 	return nil
 }
 
-func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
+func (t *transfer) exchange(conn net.Conn, count, seed uint64, mode transferMode) error {
 	half, ok := conn.(interface{ CloseWrite() error })
 	if !ok {
 		return errors.New("connection does not support CloseWrite")
@@ -296,6 +369,13 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 		t.status.Remote = remote.String()
 	}
 	t.mu.Unlock()
+	began := time.Now()
+	var pattern []byte
+	if mode.verify != "" {
+		pattern = make([]byte, patternBytes)
+		newStream(seed).Read(pattern)
+	}
+	readDone := make(chan struct{})
 	written := make(chan error, 1)
 	go func() {
 		h := sha256.New()
@@ -305,13 +385,19 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 		var err error
 		for sent < count {
 			size := min(uint64(len(buffer)), count-sent)
-			source.Read(buffer[:size])
+			chunk := buffer[:size]
+			if pattern != nil {
+				offset := sent % patternBytes
+				chunk = pattern[offset : offset+size]
+			} else {
+				source.Read(chunk)
+			}
 			var n int
-			n, err = conn.Write(buffer[:size])
-			h.Write(buffer[:n])
+			n, err = conn.Write(chunk)
+			h.Write(chunk[:n])
 			sent += uint64(n)
 			t.mu.Lock()
-			t.status.Sent, t.status.SentSHA256 = sent, hex.EncodeToString(h.Sum(nil))
+			t.status.Sent = sent
 			t.mu.Unlock()
 			if err != nil {
 				break
@@ -320,6 +406,10 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 				err = io.ErrShortWrite
 				break
 			}
+		}
+		t.setDigest(&t.status.SentSHA256, h)
+		if err == nil && mode.verify != "" && mode.listener {
+			<-readDone
 		}
 		if err == nil {
 			err = half.CloseWrite()
@@ -338,7 +428,7 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 		h.Write(buffer[:n])
 		received += uint64(n)
 		t.mu.Lock()
-		t.status.Received, t.status.ReceivedSHA256 = received, hex.EncodeToString(h.Sum(nil))
+		t.status.Received = received
 		t.mu.Unlock()
 		if err != nil {
 			if err != io.EOF {
@@ -348,6 +438,8 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 			break
 		}
 	}
+	t.setDigest(&t.status.ReceivedSHA256, h)
+	close(readDone)
 	writeErr := <-written
 	if writeErr != nil {
 		return fmt.Errorf("write failed: %w", writeErr)
@@ -355,5 +447,16 @@ func (t *transfer) exchange(conn net.Conn, count, seed uint64) error {
 	if readErr != nil {
 		return fmt.Errorf("read failed: %w", readErr)
 	}
+	t.mu.Lock()
+	t.status.TransferUs = time.Since(began).Microseconds()
+	t.mu.Unlock()
 	return nil
+}
+
+// setDigest publishes a direction's hash once, after its loop ends.
+func (t *transfer) setDigest(field *string, h hash.Hash) {
+	digest := hex.EncodeToString(h.Sum(nil))
+	t.mu.Lock()
+	*field = digest
+	t.mu.Unlock()
 }

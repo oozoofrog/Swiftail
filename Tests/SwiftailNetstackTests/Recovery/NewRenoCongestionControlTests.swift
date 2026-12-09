@@ -2,30 +2,24 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// NewReno congestion control (RFC 5681, 6582, 6928). Contract `docs/contracts/SwiftailNetstack.md` behaviors R5~R8 and test 8.
-/// Expected values are calculated by hand from the RFC formulas. Sequence numbers belong to a single stream starting at `SND.UNA` = 1001.
 @Suite("NewReno congestion control")
 struct NewRenoCongestionControlTests {
     private typealias Control = NewRenoCongestionControl
 
     private let iss = SequenceNumber(1000)
     private let mss = 1220
-    /// `SND.UNA` after SYN is acknowledged.
     private var una: SequenceNumber { iss.advanced(by: 1) }
 
     private func control(mss: Int? = nil, iss: SequenceNumber? = nil) -> Control {
         Control(maximumSegmentSize: mss ?? self.mss, initialSequenceNumber: iss ?? self.iss)
     }
 
-    /// `SND.NXT` after sending the first window of 20 segments.
     private var windowEnd: SequenceNumber { sendNext(from: una, segments: 20) }
 
-    /// `SND.NXT` with `segments` unacknowledged segments in flight (one segment at a time from `SND.UNA`).
     private func sendNext(from una: SequenceNumber, segments: Int, mss: Int = 1220) -> SequenceNumber {
         una.advanced(by: UInt32(segments * mss))
     }
 
-    /// State after sending the first window of 20 and entering fast recovery on the third duplicate ACK. `recover` is `una + 20·mss`.
     private func enteringFastRecovery() -> Control {
         var control = control()
         let sendNext = windowEnd
@@ -36,16 +30,14 @@ struct NewRenoCongestionControlTests {
         return control
     }
 
-    // MARK: Initial window (RFC 6928 2, equation 1)
-
     @Test("The initial window is min(10·MSS, max(2·MSS, 14600))", arguments: [
-        (1220, 12_200),     // IPv6 tunnel MSS: 10 segments
-        (1240, 12_400),     // IPv4 tunnel MSS: 10 segments
-        (536, 5_360),       // IPv4 default when the MSS option is absent
-        (1460, 14_600),     // 10·MSS equals 14600
-        (1500, 14_600),     // 14600 is the cap
-        (7_300, 14_600),    // 2·MSS = 14600
-        (10_000, 20_000),   // 2 segments when 2·MSS exceeds 14600
+        (1220, 12_200),
+        (1240, 12_400),
+        (536, 5_360),
+        (1460, 14_600),
+        (1500, 14_600),
+        (7_300, 14_600),
+        (10_000, 20_000),
     ])
     func initialWindow(maximumSegmentSize: Int, expected: Int) {
         let control = control(mss: maximumSegmentSize)
@@ -53,18 +45,16 @@ struct NewRenoCongestionControlTests {
         #expect(Control.initialWindow(maximumSegmentSize: maximumSegmentSize) == expected)
         #expect(!control.isInFastRecovery)
         #expect(control.duplicateACKCount == 0)
-        #expect(control.slowStartThreshold >= 1 << 30)   // Effectively unlimited at first
+        #expect(control.slowStartThreshold >= 1 << 30)
     }
-
-    // MARK: Sendable bytes (behavior R5)
 
     @Test("Sendable bytes are min(cwnd, SND.WND) − bytes in flight, floored at 0")
     func sendableBytes() {
-        let control = control()   // cwnd 12200
+        let control = control()
         #expect(control.sendableBytes(peerWindow: 100_000, flightSize: 3_000) == 9_200)
         #expect(control.sendableBytes(peerWindow: 5_000, flightSize: 3_000) == 2_000)
         #expect(control.sendableBytes(peerWindow: 100_000, flightSize: 12_200) == 0)
-        #expect(control.sendableBytes(peerWindow: 100_000, flightSize: 50_000) == 0)   // The window or cwnd shrank
+        #expect(control.sendableBytes(peerWindow: 100_000, flightSize: 50_000) == 0)
         #expect(control.sendableBytes(peerWindow: 0, flightSize: 0) == 0)
         #expect(control.sendableBytes(peerWindow: -1, flightSize: 0) == 0)
         #expect(control.sendableBytes(peerWindow: 100, flightSize: -5) == 100)
@@ -72,8 +62,6 @@ struct NewRenoCongestionControlTests {
         #expect(control.sendableBytes(peerWindow: Int.max, flightSize: Int.min) == 12_200)
         #expect(control.sendableBytes(peerWindow: Int.min, flightSize: Int.min) == 0)
     }
-
-    // MARK: Slow start and congestion avoidance (equations 2·3)
 
     @Test("Slow start: cwnd += min(N, SMSS) for N newly acknowledged bytes (equation 2)")
     func slowStart() {
@@ -83,12 +71,10 @@ struct NewRenoCongestionControlTests {
         #expect(control.congestionWindow == 13_420)
         _ = control.acknowledgeNewData(bytes: 100, ackNumber: una.advanced(by: 1_320), sendNext: sendNext)
         #expect(control.congestionWindow == 13_520)
-        // An ACK covering multiple segments still increases cwnd by at most SMSS (guards against ACK Division)
         _ = control.acknowledgeNewData(bytes: 5_000, ackNumber: una.advanced(by: 6_320), sendNext: sendNext)
         #expect(control.congestionWindow == 14_740)
     }
 
-    /// State with cwnd = 1220 and ssthresh = 50000. Create it with one expiration (FlightSize 100000 → equation 4).
     private func afterFirstTimeout() -> Control {
         var control = control()
         control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 100_000))
@@ -102,13 +88,11 @@ struct NewRenoCongestionControlTests {
         var control = afterFirstTimeout()
         var ack = una
         let sendNext = una.advanced(by: 1_000_000)
-        // 1220 → 2440 → … 40 acknowledgments give 1220·41 = 50020 > 50000
         for _ in 0..<40 {
             ack = ack.advanced(by: 1_220)
             _ = control.acknowledgeNewData(bytes: 1_220, ackNumber: ack, sendNext: sendNext)
         }
         #expect(control.congestionWindow == 50_020)
-        // 1220·1220/50020 = 29.76 → 29
         ack = ack.advanced(by: 1_220)
         _ = control.acknowledgeNewData(bytes: 1_220, ackNumber: ack, sendNext: sendNext)
         #expect(control.congestionWindow == 50_049)
@@ -116,30 +100,30 @@ struct NewRenoCongestionControlTests {
 
     @Test("Uses congestion avoidance when cwnd == ssthresh")
     func equalWindowUsesCongestionAvoidance() {
-        var control = control(mss: 10)   // cwnd 100
-        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 40))   // ssthresh = max(20, 20), cwnd = 10
+        var control = control(mss: 10)
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 40))
         #expect(control.slowStartThreshold == 20)
-        _ = control.acknowledgeNewData(bytes: 10, ackNumber: una.advanced(by: 10), sendNext: una.advanced(by: 40))   // slow start: 10 → 20
+        _ = control.acknowledgeNewData(bytes: 10, ackNumber: una.advanced(by: 10), sendNext: una.advanced(by: 40))
         #expect(control.congestionWindow == 20)
-        _ = control.acknowledgeNewData(bytes: 10, ackNumber: una.advanced(by: 20), sendNext: una.advanced(by: 40))   // 100/20 = 5
+        _ = control.acknowledgeNewData(bytes: 10, ackNumber: una.advanced(by: 20), sendNext: una.advanced(by: 40))
         #expect(control.congestionWindow == 25)
     }
 
     @Test("Adds 1 byte if the integer division in equation 3 yields 0")
     func congestionAvoidanceGrowsByOneByte() {
         var control = control(mss: 10)
-        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 40))   // ssthresh 20, cwnd 10
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 40))
         var ack = una
         let sendNext = una.advanced(by: 10_000)
         func ackOnce() {
             ack = ack.advanced(by: 10)
             _ = control.acknowledgeNewData(bytes: 10, ackNumber: ack, sendNext: sendNext)
         }
-        while control.congestionWindow <= 100 { ackOnce() }   // SMSS² = 100
+        while control.congestionWindow <= 100 { ackOnce() }
         let before = control.congestionWindow
         #expect(before > 100)
         ackOnce()
-        #expect(control.congestionWindow == before + 1)   // 100/101 = 0 → 1
+        #expect(control.congestionWindow == before + 1)
     }
 
     @Test("Zero or fewer newly acknowledged bytes change nothing")
@@ -150,8 +134,6 @@ struct NewRenoCongestionControlTests {
         #expect(control.acknowledgeNewData(bytes: -1, ackNumber: una, sendNext: una) == .none)
         #expect(control == original)
     }
-
-    // MARK: RTO expiration (RFC 5681 3.1 equation 4, 6582 3.2 4)
 
     @Test("First expiration: ssthresh = max(FlightSize/2, 2·SMSS), cwnd = 1 segment")
     func firstTimeout() {
@@ -174,7 +156,6 @@ struct NewRenoCongestionControlTests {
         var control = control()
         control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 100_000))
         #expect(control.slowStartThreshold == 50_000)
-        // Even if fewer bytes are in flight (2440 by equation 4), repeated expiration preserves the value
         control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 1_000))
         control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: una.advanced(by: 1_000))
         #expect(control.slowStartThreshold == 50_000)
@@ -201,7 +182,7 @@ struct NewRenoCongestionControlTests {
         #expect(!control.isInFastRecovery)
         #expect(control.duplicateACKCount == 0)
         #expect(control.congestionWindow == 1_220)
-        #expect(control.slowStartThreshold == 12_200)   // Equation 4: 24400/2
+        #expect(control.slowStartThreshold == 12_200)
         #expect(control.recover == sendNext)
     }
 
@@ -211,7 +192,6 @@ struct NewRenoCongestionControlTests {
         let sendNext = sendNext(from: una, segments: 20)
         control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: sendNext)
         let ssthresh = control.slowStartThreshold
-        // Unnecessary retransmission makes the peer repeatedly acknowledge the same number. The acknowledgment is below recover (= SND.NXT at expiration).
         let ack = una.advanced(by: 5 * 1_220)
         for _ in 0..<6 {
             #expect(control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .none)
@@ -220,8 +200,6 @@ struct NewRenoCongestionControlTests {
         #expect(control.slowStartThreshold == ssthresh)
         #expect(control.congestionWindow == 1_220)
     }
-
-    // MARK: Three duplicate ACKs (RFC 5681 3.2, 6582 3.2 2)
 
     @Test("Counts the first and second duplicate ACKs and makes no other changes")
     func firstTwoDuplicateACKs() {
@@ -240,7 +218,7 @@ struct NewRenoCongestionControlTests {
     func thirdDuplicateACK() {
         let control = enteringFastRecovery()
         let sendNext = windowEnd
-        #expect(control.slowStartThreshold == 12_200)   // max(24400/2, 2440)
+        #expect(control.slowStartThreshold == 12_200)
         #expect(control.congestionWindow == 12_200 + 3 * 1_220)
         #expect(control.isInFastRecovery)
         #expect(control.recover == sendNext)
@@ -272,7 +250,6 @@ struct NewRenoCongestionControlTests {
     func thirdDuplicateACKNotCoveringRecover() {
         var control = enteringFastRecovery()
         let sendNext = windowEnd
-        // Finish recovery with a full ACK (ACK = recover). Three duplicate ACKs for the same number cannot pass recover.
         _ = control.acknowledgeNewData(bytes: 24_400, ackNumber: sendNext, sendNext: sendNext.advanced(by: 2_440))
         #expect(!control.isInFastRecovery)
         let ssthresh = control.slowStartThreshold
@@ -292,7 +269,6 @@ struct NewRenoCongestionControlTests {
         let sendNext = windowEnd
         let newNext = sendNext.advanced(by: 20 * 1_220)
         _ = control.acknowledgeNewData(bytes: 24_400, ackNumber: sendNext, sendNext: newNext)
-        // One more segment is acknowledged, passing recover
         let ack = sendNext.advanced(by: 1_220)
         _ = control.acknowledgeNewData(bytes: 1_220, ackNumber: ack, sendNext: newNext)
         _ = control.receiveDuplicateACK(ackNumber: ack, sendNext: newNext)
@@ -302,6 +278,111 @@ struct NewRenoCongestionControlTests {
         #expect(control.recover == newNext)
     }
 
+    private func scoreboard(_ ranges: [(Int, Int)], sendNext: SequenceNumber) -> SACKScoreboard {
+        var scoreboard = SACKScoreboard()
+        let blocks = ranges.map {
+            TCPSegment.SACKBlock(leftEdge: una.advanced(by: UInt32($0.0)), rightEdge: una.advanced(by: UInt32($0.1)))
+        }
+        _ = scoreboard.update(with: blocks, sendUnacknowledged: una, sendNext: sendNext, dataEnd: sendNext)
+        return scoreboard
+    }
+
+    @Test("SACK connection: IsLost(SND.UNA) enters fast retransmit on the first duplicate ACK with cwnd = ssthresh + 3·SMSS")
+    func sackLossEntersOnFirstDuplicateACK() {
+        var control = control()
+        let sendNext = windowEnd
+        let lost = scoreboard([(1_220, 3_661)], sendNext: sendNext)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: lost)
+            == .retransmitFirstUnacknowledgedSegment)
+        #expect(control.isInFastRecovery)
+        #expect(control.slowStartThreshold == 12_200)
+        #expect(control.congestionWindow == 12_200 + 3 * 1_220)
+        #expect(control.recover == sendNext)
+    }
+
+    @Test("SACK connection: without IsLost(SND.UNA), the first two duplicate ACKs do not enter, and the third does")
+    func sackThreeDuplicateACKs() {
+        var control = control()
+        let sendNext = windowEnd
+        let notLost = scoreboard([(1_220, 3_660)], sendNext: sendNext)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: notLost) == .none)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: notLost) == .none)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: SACKScoreboard())
+            == .retransmitFirstUnacknowledgedSegment)
+    }
+
+    @Test("SACK connection enters when SEG.ACK == recover (RFC 6675 5.1). NewReno requires SEG.ACK > recover", arguments: [true, false])
+    func sackEntryAtRecover(usesSACK: Bool) {
+        var control = control()
+        let sendNext = windowEnd
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: sendNext)
+        let newNext = sendNext.advanced(by: 10 * 1_220)
+        _ = control.acknowledgeNewData(bytes: 20 * 1_220, ackNumber: sendNext, sendNext: newNext)
+        #expect(control.recover == sendNext)
+        let board: SACKScoreboard? = usesSACK ? SACKScoreboard() : nil
+        _ = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        _ = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        let instruction = control.receiveDuplicateACK(ackNumber: sendNext, sendNext: newNext, sackScoreboard: board)
+        #expect(instruction == (usesSACK ? .retransmitFirstUnacknowledgedSegment : .none))
+        #expect(control.isInFastRecovery == usesSACK)
+    }
+
+    @Test("SACK connection: duplicate ACKs below recover after RTO do not enter even when IsLost holds")
+    func sackEntryBelowRecover() {
+        var control = control()
+        let sendNext = windowEnd
+        control.retransmissionTimerExpired(sendUnacknowledged: una, sendNext: sendNext)
+        let lost = scoreboard([(1_220, 6_100)], sendNext: sendNext)
+        for _ in 0..<5 {
+            #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext, sackScoreboard: lost) == .none)
+        }
+        #expect(!control.isInFastRecovery)
+    }
+
+    @Test("Limited Transmit is permitted only on the first and second duplicate ACKs outside recovery")
+    func permitsLimitedTransmit() {
+        var control = control()
+        let sendNext = windowEnd
+        #expect(!control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(!control.permitsLimitedTransmit)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        #expect(!control.permitsLimitedTransmit)
+    }
+
+    @Test("Data sent by Limited Transmit is excluded from FlightSize for ssthresh, and cwnd does not change when it is sent (RFC 5681 3.2 step 2)")
+    func limitedTransmitExcludedFromFlightSize() {
+        var control = control()
+        let sendNext = windowEnd
+        let window = control.congestionWindow
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        control.recordLimitedTransmit(bytes: 1_220)
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext.advanced(by: 1_220))
+        control.recordLimitedTransmit(bytes: 1_220)
+        #expect(control.congestionWindow == window)
+        let withLimitedTransmit = sendNext.advanced(by: 2_440)
+        #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: withLimitedTransmit)
+            == .retransmitFirstUnacknowledgedSegment)
+        #expect(control.slowStartThreshold == 12_200)
+        #expect(control.congestionWindow == 12_200 + 3 * 1_220)
+    }
+
+    @Test("A new ACK discards Limited Transmit bytes from the FlightSize correction")
+    func limitedTransmitBytesReset() {
+        var control = control()
+        let sendNext = windowEnd
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        control.recordLimitedTransmit(bytes: 1_220)
+        let ack = una.advanced(by: 1_220)
+        _ = control.acknowledgeNewData(bytes: 1_220, ackNumber: ack, sendNext: sendNext)
+        for _ in 0..<3 { _ = control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) }
+        #expect(control.slowStartThreshold == 19 * 1_220 / 2)
+    }
+
     @Test("Three duplicate ACKs enter fast retransmit even if the first segment of the initial window is lost (initial recover = ISS)")
     func firstWindowLoss() {
         var control = control()
@@ -309,7 +390,7 @@ struct NewRenoCongestionControlTests {
         _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
         _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
         #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment)
-        #expect(control.slowStartThreshold == 6_100)   // max(12200/2, 2440)
+        #expect(control.slowStartThreshold == 6_100)
     }
 
     @Test("With few bytes in flight, ssthresh is 2·SMSS")
@@ -335,19 +416,16 @@ struct NewRenoCongestionControlTests {
         #expect(!control.isInFastRecovery)
     }
 
-    // MARK: Full ACK and partial ACK (RFC 6582 3.2 3)
-
     @Test("Full ACK: deflates to cwnd = min(ssthresh, max(FlightSize, SMSS) + SMSS) and exits recovery")
     func fullACK() {
         var control = enteringFastRecovery()
         let sendNext = windowEnd
-        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)   // Inflate further
-        let newNext = sendNext.advanced(by: 2_440)                             // 2 segments of new data during recovery
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
+        let newNext = sendNext.advanced(by: 2_440)
         let instruction = control.acknowledgeNewData(bytes: 24_400, ackNumber: sendNext, sendNext: newNext)
         #expect(instruction == .none)
         #expect(!control.isInFastRecovery)
         #expect(control.duplicateACKCount == 0)
-        // FlightSize = 2440 → max(2440, 1220) + 1220 = 3660 < ssthresh 12200
         #expect(control.congestionWindow == 3_660)
         #expect(control.slowStartThreshold == 12_200)
     }
@@ -382,7 +460,7 @@ struct NewRenoCongestionControlTests {
     func partialACK() {
         var control = enteringFastRecovery()
         let sendNext = windowEnd
-        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)   // cwnd = 15860 + 1220 = 17080
+        _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext)
         #expect(control.congestionWindow == 17_080)
         let ack = una.advanced(by: 3 * 1_220)
         let instruction = control.acknowledgeNewData(bytes: 3 * 1_220, ackNumber: ack, sendNext: sendNext)
@@ -397,7 +475,7 @@ struct NewRenoCongestionControlTests {
     func partialACKBelowOneSegment() {
         var control = enteringFastRecovery()
         let sendNext = windowEnd
-        let before = control.congestionWindow   // 15860
+        let before = control.congestionWindow
         let instruction = control.acknowledgeNewData(bytes: 500, ackNumber: una.advanced(by: 500), sendNext: sendNext)
         #expect(instruction == .retransmitFirstUnacknowledgedSegment)
         #expect(control.congestionWindow == before - 500)
@@ -414,7 +492,7 @@ struct NewRenoCongestionControlTests {
         #expect(control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .none)
         #expect(control.congestionWindow == before + 1_220)
         #expect(control.isInFastRecovery)
-        #expect(control.slowStartThreshold == 12_200)   // Does not reduce it again
+        #expect(control.slowStartThreshold == 12_200)
     }
 
     @Test("Even after consecutive partial ACKs, recovery ends on the final full ACK")
@@ -441,19 +519,16 @@ struct NewRenoCongestionControlTests {
         #expect(control.congestionWindow >= 1_220)
     }
 
-    // MARK: Sequence number wraparound
-
     @Test("Fast recovery behaves the same across sequence wraparound even if ISS is near 2³²")
     func recoveryAcrossSequenceWrap() {
         let wrappingISS = SequenceNumber(0xFFFF_F000)
         var control = control(iss: wrappingISS)
         let una = wrappingISS.advanced(by: 1)
-        let sendNext = una.advanced(by: 20 * 1_220)   // 0xFFFF_F001 + 24400 wraps to 0x…5xxx
+        let sendNext = una.advanced(by: 20 * 1_220)
         #expect(sendNext.rawValue < una.rawValue)
         for _ in 0..<2 { _ = control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext) }
         #expect(control.receiveDuplicateACK(ackNumber: una, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment)
         #expect(control.recover == sendNext)
-        // Partial and full ACKs after sequence numbers cross 0
         let partial = una.advanced(by: 10 * 1_220)
         #expect(control.acknowledgeNewData(bytes: 10 * 1_220, ackNumber: partial, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment)
         #expect(control.isInFastRecovery)
@@ -464,14 +539,13 @@ struct NewRenoCongestionControlTests {
     @Test("Even after sending 3GiB without loss, a stale recover does not block fast retransmit")
     func staleRecoverAfterLongTransfer() {
         var control = control(iss: SequenceNumber(0))
-        // Three ACKs of 1GiB each: the acknowledgment moves more than 2³¹ away from ISS. If recover stays at ISS, the comparison reverses.
         var ack = SequenceNumber(1)
         let step: UInt32 = 1 << 30
         for _ in 0..<3 {
             ack = ack.advanced(by: step)
             _ = control.acknowledgeNewData(bytes: Int(step), ackNumber: ack, sendNext: ack.advanced(by: 10_000))
         }
-        #expect(ack.distance(from: SequenceNumber(0)) < 0)   // 0xC000_0001: by signed difference, it is "before" ISS
+        #expect(ack.distance(from: SequenceNumber(0)) < 0)
         let sendNext = ack.advanced(by: 12_200)
         for _ in 0..<2 { _ = control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) }
         #expect(control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment)
@@ -493,8 +567,6 @@ struct NewRenoCongestionControlTests {
         #expect(control.receiveDuplicateACK(ackNumber: ack, sendNext: sendNext) == .retransmitFirstUnacknowledgedSegment)
     }
 
-    // MARK: After idle (RFC 5681 4.1)
-
     @Test("Reduces cwnd to min(IW, cwnd) if idle longer than RTO")
     func restartAfterIdle() {
         var control = afterFirstTimeout()
@@ -507,7 +579,7 @@ struct NewRenoCongestionControlTests {
         #expect(control.congestionWindow > 12_200)
         control.restartAfterIdle(idleDuration: .milliseconds(301), retransmissionTimeout: .milliseconds(300))
         #expect(control.congestionWindow == 12_200)
-        #expect(control.slowStartThreshold == 50_000)   // Does not change ssthresh
+        #expect(control.slowStartThreshold == 50_000)
     }
 
     @Test("Leaves cwnd unchanged if idle for at most RTO")
@@ -525,12 +597,10 @@ struct NewRenoCongestionControlTests {
 
     @Test("If cwnd is already below the initial window, does not increase it after idle")
     func idleNeverGrowsWindow() {
-        var control = afterFirstTimeout()   // cwnd 1220
+        var control = afterFirstTimeout()
         control.restartAfterIdle(idleDuration: .seconds(60), retransmissionTimeout: .seconds(1))
         #expect(control.congestionWindow == 1_220)
     }
-
-    // MARK: Crash resistance
 
     @Test("Handles out-of-range MSS without crashing and clamps it to 1…65535")
     func maximumSegmentSizeIsClamped() {
@@ -546,7 +616,7 @@ struct NewRenoCongestionControlTests {
     func extremeInputs() {
         var control = control()
         let far = SequenceNumber(0x8000_0000)
-        _ = control.acknowledgeNewData(bytes: Int.max, ackNumber: far, sendNext: una)       // SND.NXT precedes the ACK
+        _ = control.acknowledgeNewData(bytes: Int.max, ackNumber: far, sendNext: una)
         _ = control.receiveDuplicateACK(ackNumber: far, sendNext: una)
         control.retransmissionTimerExpired(sendUnacknowledged: far, sendNext: una)
         control.restartAfterIdle(idleDuration: .seconds(Int64.max), retransmissionTimeout: .seconds(Int64.min))

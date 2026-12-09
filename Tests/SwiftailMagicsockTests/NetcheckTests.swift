@@ -4,17 +4,12 @@ import SwiftailBase
 
 @testable import SwiftailMagicsock
 
-/// Tests STUN rounds, local endpoint lists, and home region selection (contract E2–E6, DERP notes §4.10 5). Pass times directly with `Harness.at(_:)`.
-///
-/// Reference values are the constants and conditions in Go `net/netcheck/netcheck.go` (line references are in `Netcheck.swift` and `Netcheck+Home.swift`).
-/// In these tests, region `n` has STUN server `192.0.2.n:3478`, so the request destination identifies the region.
 @Suite("Netcheck")
 struct NetcheckTests {
     private typealias Action = Netcheck.Action
     private typealias Region = Magicsock.Region
     private typealias Endpoint = Magicsock.Endpoint
 
-    /// A deterministic generator (SplitMix64) for tests only.
     private struct SplitMix: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -37,14 +32,12 @@ struct NetcheckTests {
     private static func local(_ text: String) -> Endpoint { Endpoint(address: endpoint(text), source: .local) }
     private static func stun(_ text: String) -> Endpoint { Endpoint(address: endpoint(text), source: .stun) }
 
-    /// One request with its TxID and destination.
     private struct Request: Equatable {
         var txID: TransactionID
         var server: IPEndpoint
         var region: Int64 { Int64(server.address.bytes[3]) }
     }
 
-    /// The `Netcheck`, generator, and reference time for one test.
     private struct Harness {
         var netcheck = Netcheck(
             localPort: 41641,
@@ -72,8 +65,6 @@ struct NetcheckTests {
             netcheck.receive(request.txID, mapped: NetcheckTests.endpoint(mapped), at: at(ms))
         }
 
-        /// Starts a new round at `startMs`, answers each first request at the region's latency in ms, and finishes at the 3-second deadline if still running.
-        /// Returns actions other than outgoing requests.
         mutating func runRound(startMs: Int, latencies: [Int64: Int], mapped: String = "203.0.113.7:50000") -> [Action] {
             var actions = reSTUN(atMs: startMs)
             let requests = Self.requests(in: actions)
@@ -87,9 +78,6 @@ struct NetcheckTests {
             return Self.withoutRequests(actions)
         }
 
-        /// Sends all three requests per region (0, 100, and 200 ms), then supplies one reply for each (region, external address) pair in the given order.
-        /// Matches replies from the same region to that region's requests in send order. If any region has yet to reply, finishes at the 3-second deadline.
-        /// Returns actions other than outgoing requests.
         mutating func runRoundWithAddresses(startMs: Int, responses: [(region: Int64, mapped: String)]) -> [Action] {
             var actions = reSTUN(atMs: startMs)
             actions += advance(toMs: startMs + 100)
@@ -104,7 +92,6 @@ struct NetcheckTests {
             return Self.withoutRequests(actions)
         }
 
-        /// Returns actions other than outgoing requests. Use this to see only round results (endpoints, home, and refresh).
         static func withoutRequests(_ actions: [Action]) -> [Action] {
             actions.filter { if case .sendSTUN = $0 { false } else { true } }
         }
@@ -117,8 +104,6 @@ struct NetcheckTests {
         }
     }
 
-    // MARK: Round starts and requests
-
     @Test("Sends one request per region at 0, 100, and 200 ms to stunServers[try % count]")
     func requestSchedule() throws {
         var harness = Harness()
@@ -126,7 +111,6 @@ struct NetcheckTests {
         #expect(first.first == .homeRegionChanged(1))
         let initial = Harness.requests(in: first)
         #expect(initial.map(\.server) == [Self.endpoint("192.0.2.1:3478")])
-        // The request is 40 bytes as in notes §3.8 and contains a TxID.
         guard case let .sendSTUN(bytes, to: _) = first[1] else { Issue.record("Missing the first request"); return }
         #expect(bytes == STUNMessage.bindingRequest(initial[0].txID))
         #expect(bytes.count == 40)
@@ -186,8 +170,6 @@ struct NetcheckTests {
         #expect(harness.netcheck.round == nil)
     }
 
-    // MARK: Matching responses
-
     @Test("Accepts responses whose TxID matches a request in the active round and yields nil otherwise")
     func matchesResponsesToInFlightRequests() throws {
         var harness = Harness()
@@ -195,7 +177,6 @@ struct NetcheckTests {
         let stranger = try #require(TransactionID([UInt8](repeating: 0xee, count: 12)))
         #expect(harness.netcheck.receive(stranger, mapped: Self.endpoint("203.0.113.7:50000"), at: harness.at(10)) == nil)
         #expect(harness.receive(request, atMs: 10) != nil)
-        // A second response with the same TxID is rejected.
         #expect(harness.receive(request, atMs: 11) == nil)
     }
 
@@ -248,8 +229,6 @@ struct NetcheckTests {
         #expect(harness.netcheck.homeRegion == 0)
     }
 
-    // MARK: Deadline
-
     @Test("The round finishes 3 seconds after it starts")
     func roundEndsAfterThreeSeconds() throws {
         var harness = Harness()
@@ -298,8 +277,6 @@ struct NetcheckTests {
         #expect(actions.contains(.endpointsChanged([Self.local("10.0.0.5:41641"), Self.local("192.168.1.2:41641")])))
     }
 
-    // MARK: Endpoint list
-
     @Test("STUN addresses precede interface addresses in the endpoint list")
     func endpointOrder() throws {
         var harness = Harness()
@@ -327,14 +304,12 @@ struct NetcheckTests {
         _ = bare.advance(toMs: 3000)
         #expect(bare.netcheck.endpoints == [Self.local("127.0.0.1:7000")])
 
-        // A STUN address precludes loopback.
         var withSTUN = Harness()
         withSTUN.netcheck = Netcheck(localPort: 7000, localAddresses: [], loopbackAddresses: [Self.address("127.0.0.1")])
         let request = try #require(Harness.requests(in: withSTUN.setRegions([Self.region(1)])).first)
         _ = withSTUN.receive(request, mapped: "127.0.0.1:7000", atMs: 3)
         #expect(withSTUN.netcheck.endpoints == [Self.stun("127.0.0.1:7000")])
 
-        // An interface address precludes loopback.
         var regular = Harness()
         _ = regular.setRegions([Self.region(1)])
         _ = regular.advance(toMs: 3000)
@@ -345,7 +320,7 @@ struct NetcheckTests {
     func globalAddressRule() throws {
         var harness = Harness()
         var requests = Harness.requests(in: harness.setRegions([Self.region(1), Self.region(2), Self.region(3)]))
-        requests += Harness.requests(in: harness.advance(toMs: 100))  // Second request for each region
+        requests += Harness.requests(in: harness.advance(toMs: 100))
         #expect(requests.count == 6)
         let regionOne = requests.filter { $0.region == 1 }
         let regionTwo = try #require(requests.first { $0.region == 2 })
@@ -353,11 +328,11 @@ struct NetcheckTests {
         let a = "203.0.113.1:1000"
         let b = "203.0.113.2:2000"
         let c = "203.0.113.3:3000"
-        _ = harness.receive(regionOne[0], mapped: a, atMs: 110)  // First response. One observation.
+        _ = harness.receive(regionOne[0], mapped: a, atMs: 110)
         _ = harness.receive(regionOne[1], mapped: b, atMs: 111)
-        let second = harness.receive(regionTwo, mapped: b, atMs: 112)  // b has been observed twice.
+        let second = harness.receive(regionTwo, mapped: b, atMs: 112)
         #expect(second == [])
-        let actions = harness.receive(regionThree, mapped: c, atMs: 113)  // c has been observed once and is omitted from the published list.
+        let actions = harness.receive(regionThree, mapped: c, atMs: 113)
         let expected = [Self.stun(a), Self.stun(b), Self.local("10.0.0.5:41641"), Self.local("192.168.1.2:41641")]
         #expect(actions?.contains(.endpointsChanged(expected)) == true)
     }
@@ -371,7 +346,6 @@ struct NetcheckTests {
         let b = "203.0.113.2:2000"
         let first = harness.runRoundWithAddresses(startMs: 10_000, responses: [(1, a), (1, b), (2, b)])
         #expect(first.contains(.endpointsChanged([Self.stun(a), Self.stun(b), Self.local("10.0.0.5:41641"), Self.local("192.168.1.2:41641")])))
-        // In the second round, b replies first and a is observed twice, so the list is [b, a, …].
         let second = harness.runRoundWithAddresses(startMs: 40_000, responses: [(1, b), (1, a), (2, a)])
         #expect(second == [.endpointsRefreshed])
         #expect(harness.netcheck.endpoints.prefix(2).map(\.address) == [Self.endpoint(b), Self.endpoint(a)])
@@ -386,12 +360,9 @@ struct NetcheckTests {
         _ = harness.runRound(startMs: 10_000, latencies: [1: 10], mapped: "203.0.113.1:1000")
         let actions = harness.runRound(startMs: 30_000, latencies: [1: 10], mapped: "203.0.113.9:9000")
         #expect(actions.contains(.endpointsChanged([Self.stun("203.0.113.9:9000"), Self.local("10.0.0.5:41641"), Self.local("192.168.1.2:41641")])))
-        // Losing the STUN result also counts as a change.
         let silent = harness.runRound(startMs: 60_000, latencies: [:])
         #expect(silent.contains(.endpointsChanged([Self.local("10.0.0.5:41641"), Self.local("192.168.1.2:41641")])))
     }
-
-    // MARK: Periodic rounds
 
     @Test("When a round ends, schedules the next round 20–26 seconds later and starts it then")
     func periodicRound() throws {
@@ -406,7 +377,6 @@ struct NetcheckTests {
             #expect(harness.netcheck.round == nil)
 
             let milliseconds = Int((harness.origin.duration(to: deadline) / .milliseconds(1)).rounded())
-            // Nothing happens just before the deadline. A new round starts at the deadline.
             #expect(harness.advance(toMs: milliseconds - 1).isEmpty)
             let started = harness.advance(toMs: milliseconds)
             #expect(Harness.requests(in: started).map(\.region) == [1])
@@ -434,14 +404,12 @@ struct NetcheckTests {
         _ = harness.receive(request, atMs: 10)
         #expect(harness.netcheck.nextDeadline != nil)
 
-        // Reporting idleness cancels the scheduled periodic round, so no round starts even when the deadline arrives.
         #expect(harness.advance(toMs: 1000, isActive: false).isEmpty)
         #expect(harness.netcheck.nextDeadline == nil)
         #expect(harness.advance(toMs: 60_000, isActive: false).isEmpty)
         #expect(harness.advance(toMs: 60_001, isActive: true).isEmpty)
         #expect(harness.netcheck.nextDeadline == nil)
 
-        // When the next send calls reSTUN, a round runs again and periodic scheduling resumes when it finishes.
         let restarted = Harness.requests(in: harness.reSTUN(atMs: 70_000))
         #expect(restarted.map(\.region) == [1])
         _ = harness.receive(restarted[0], atMs: 70_020)
@@ -475,8 +443,6 @@ struct NetcheckTests {
         #expect(harness.netcheck.nextDeadline == harness.at(5100))
     }
 
-    // MARK: Home selection
-
     @Test("When regions arrive and home is unset, immediately emits the region with the lowest ID as home")
     func fallbackHomeIsSmallestRegion() {
         var harness = Harness()
@@ -508,7 +474,6 @@ struct NetcheckTests {
     func keepsHomeUnderTenMilliseconds() {
         var harness = Harness()
         _ = harness.setRegions([Self.region(1), Self.region(2)])
-        // The baseline for retention is a home chosen by measurement. Establish home 1 with a round where only region 1 replies.
         _ = harness.advance(toMs: 3000)
         _ = harness.runRound(startMs: 10_000, latencies: [1: 29])
         #expect(!harness.runRound(startMs: 30_000, latencies: [1: 29, 2: 20]).contains(.homeRegionChanged(2)))
@@ -521,10 +486,8 @@ struct NetcheckTests {
         _ = harness.setRegions([Self.region(1), Self.region(2)])
         _ = harness.advance(toMs: 3000)
         _ = harness.runRound(startMs: 10_000, latencies: [1: 100])
-        // 100 ms versus 70 ms. The difference is 30 ms, but 70 > 66.6.
         #expect(!harness.runRound(startMs: 30_000, latencies: [1: 100, 2: 70]).contains(.homeRegionChanged(2)))
         #expect(harness.netcheck.homeRegion == 1)
-        // 100 ms versus 66 ms. Switch because 66 < 66.6.
         #expect(harness.runRound(startMs: 60_000, latencies: [1: 100, 2: 66]).contains(.homeRegionChanged(2)))
     }
 
@@ -534,7 +497,6 @@ struct NetcheckTests {
         _ = harness.setRegions([Self.region(1), Self.region(2)])
         _ = harness.advance(toMs: 3000)
         _ = harness.runRound(startMs: 10_000, latencies: [1: 30])
-        // Old home 30 ms, new candidate 20 ms. The difference is 10 ms (no less), and 20 > 20 (= 30/3×2) is also false.
         #expect(harness.runRound(startMs: 30_000, latencies: [1: 30, 2: 20]).contains(.homeRegionChanged(2)))
     }
 
@@ -543,14 +505,12 @@ struct NetcheckTests {
         var harness = Harness()
         _ = harness.setRegions([Self.region(1), Self.region(2, score: 0.5)])
         _ = harness.advance(toMs: 3000)
-        // 100 ms versus 100 × 0.5 = 50 ms. Switch because 50 < 66.6 and the difference is 50 ms.
         #expect(harness.runRound(startMs: 30_000, latencies: [1: 100, 2: 100]).contains(.homeRegionChanged(2)))
 
         for score in [0.0, -1.0, .nan] {
             var plain = Harness()
             _ = plain.setRegions([Self.region(1), Self.region(2, score: score)])
             _ = plain.advance(toMs: 3000)
-            // If the score is ignored, the comparison is 100 ms versus 100 ms and the home stays.
             #expect(!plain.runRound(startMs: 30_000, latencies: [1: 100, 2: 100]).contains(.homeRegionChanged(2)))
         }
     }
@@ -569,16 +529,12 @@ struct NetcheckTests {
 
     @Test("Compares each region's minimum latency from the last 5 minutes and 5 seconds of history")
     func usesRecentHistory() {
-        /// Record A is timestamped at 10,200 ms, at the end of the first round. The second round ends 300 ms after it starts, so the record's age is
-        /// `secondStartMs + 300 - 10_200`. It is kept through 305 seconds (deletion uses `>`) and deleted when older.
         func homeAfterSecondRound(secondStartMs: Int) -> Int64 {
             var harness = Harness()
             _ = harness.setRegions([Self.region(1), Self.region(2)])
             _ = harness.advance(toMs: 3000)
-            // Record A has region 1 as the fastest. Home is 1.
             _ = harness.runRound(startMs: 10_000, latencies: [1: 10, 2: 200])
             #expect(harness.netcheck.homeRegion == 1)
-            // Region 2 is faster in this round alone, but home stays the same if region 1's 10 ms remains in the history.
             _ = harness.runRound(startMs: secondStartMs, latencies: [1: 300, 2: 100])
             return harness.netcheck.homeRegion
         }
@@ -592,10 +548,8 @@ struct NetcheckTests {
         func scenario(activityMsBeforeEnd: Int?) -> Int64 {
             var harness = Harness()
             _ = harness.setRegions([Self.region(1), Self.region(2)])
-            // Establish home 1 with a round where only region 1 replies (the retention baseline is a measured home).
             _ = harness.advance(toMs: 3000)
             _ = harness.runRound(startMs: 10_000, latencies: [1: 20])
-            // Only region 2 replies in this round, at 20 ms. The round waits for region 1 and ends at 3 seconds.
             let endMs = 100_000 + 3000
             if let activityMsBeforeEnd {
                 harness.netcheck.noteDERPActivity(region: 1, at: harness.at(endMs - activityMsBeforeEnd))
@@ -605,9 +559,7 @@ struct NetcheckTests {
         }
         #expect(scenario(activityMsBeforeEnd: nil) == 2)
         #expect(scenario(activityMsBeforeEnd: 7_999) == 1)
-        // Exactly 8 seconds earlier is outside "recent" (`>`) and before the round started (3 seconds earlier).
         #expect(scenario(activityMsBeforeEnd: 8_000) == 2)
-        // A packet received after the round started is also within 8 seconds.
         #expect(scenario(activityMsBeforeEnd: 500) == 1)
     }
 
@@ -627,11 +579,8 @@ struct NetcheckTests {
     func firstMeasuredRoundIgnoresFallbackHome() {
         var harness = Harness()
         #expect(harness.setRegions([Self.region(1), Self.region(2)]).first == .homeRegionChanged(1))
-        // A round that ends without measurements also creates no baseline.
         _ = harness.advance(toMs: 3000)
-        // 30 ms versus 25 ms. The 5 ms difference and 25 > 20 both meet the retention conditions, but home 1 was chosen without measurements.
         #expect(harness.runRound(startMs: 30_000, latencies: [1: 30, 2: 25]).contains(.homeRegionChanged(2)))
-        // Region 2 is now the measured home, so it stays with the same difference.
         #expect(!harness.runRound(startMs: 60_000, latencies: [1: 20, 2: 25]).contains(.homeRegionChanged(1)))
         #expect(harness.netcheck.homeRegion == 2)
     }
@@ -643,19 +592,16 @@ struct NetcheckTests {
             _ = harness.setRegions([Self.region(1), Self.region(2)])
             _ = harness.advance(toMs: 3000)
             _ = harness.runRound(startMs: 10_000, latencies: [1: 30])
-            // No region replies in this round. It ends at the 3-second deadline (203,000 ms).
             if let activityMsBeforeEnd {
                 harness.netcheck.noteDERPActivity(region: 1, at: harness.at(203_000 - activityMsBeforeEnd))
             }
             _ = harness.runRound(startMs: 200_000, latencies: [:])
             #expect(harness.netcheck.homeRegion == 1)
-            // With a 5 ms difference, keep 1 if the baseline remains and switch to 2 if it is gone.
             _ = harness.runRound(startMs: 400_000, latencies: [1: 30, 2: 25])
             return harness.netcheck.homeRegion
         }
         #expect(homeAfterGap(activityMsBeforeEnd: nil) == 2)
         #expect(homeAfterGap(activityMsBeforeEnd: 119_999) == 1)
-        // Exactly 120 seconds earlier is outside "within" (`>`).
         #expect(homeAfterGap(activityMsBeforeEnd: 120_000) == 2)
     }
 
@@ -689,7 +635,6 @@ struct NetcheckTests {
     func tieBreaksBySmallestID() {
         var harness = Harness()
         _ = harness.setRegions([Self.region(4), Self.region(2), Self.region(3)])
-        // Home is fallback home 2. The result is determinate even though 3 and 4 have equal latency and 2 is unreachable.
         harness.netcheck.homeRegion = 0
         _ = harness.advance(toMs: 3000)
         _ = harness.runRound(startMs: 30_000, latencies: [4: 10, 3: 10])

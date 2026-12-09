@@ -505,9 +505,9 @@ The RemoteDebug session answered F1 through F13 with findings from its Go code a
 
 | Excluded | Rationale | Time of need |
 | --- | --- | --- |
-| Sender-side SACK (selecting lost ranges from received blocks, RFC 6675), D-SACK (RFC 2883) | Receiver-side SACK (negotiation and emitting blocks, under behavior F5) shipped in M6-10a. The codec exposes received blocks as values, and the connection does not use them | Sender: M6-10b (start based on measurements after 10a and real device records). D-SACK: when the peer's reordering detection becomes a problem |
+| Sender-side SACK hole selection (`SetPipe`/`NextSeg`, RFC 6675 §4–§5), D-SACK (RFC 2883) | Receiver-side SACK (M6-10a) and sender-side SACK recovery entry (M6-10b option S2(b): `SACKScoreboard` in `Sources/SwiftailNetstack/Buffers/SACKScoreboard.swift`, RFC 6675 §2 duplicate ACK definition, `IsLost(SND.UNA)`, reneging detection, and `SEG.ACK >= recover` entry) shipped (2026-12-09). Retransmission during recovery remains NewReno | Full S2(a) (`SetPipe`/`NextSeg`) when real-device cellular or DERP logs show burst loss or go-back-N over-retransmission causing >20–30% slowdown or >1s stalls. D-SACK when peer reordering detection becomes a problem |
 | Timestamps, PAWS | D3 | When RTO is inaccurate on a path with frequent retransmissions, or one connection passes 4GiB repeatedly and could confuse old segments with new ones |
-| CUBIC, RACK, limited transmit (RFC 3042) | D1 | When NewReno throughput is a problem on high-bandwidth, high-delay paths |
+| CUBIC, RACK-TLP | D1. Limited transmit (RFC 3042) shipped alongside M6-10b S2(b) (2026-12-09) to address small-window tail RTOs | When NewReno throughput is a problem on high-bandwidth, high-delay paths or retransmission loss dominates RTOs |
 | Nagle | D5 | When applications frequently perform small writes |
 | Simultaneous open (SYN without ACK in SYN-SENT) | The use cases have fixed accepting and connecting sides. Drop that SYN | When using a protocol where both sides connect simultaneously |
 | Urgent data | Ignore URG and read as normal data (differs from MUST-30) | When encountering a peer that uses urgent data |
@@ -938,7 +938,7 @@ The retransmitted amount was 0.42% of the sent amount. Of 10 loss recoveries, 7 
 **Format**
 
 ```
-Connection ended: aborted, lifetime 240ms, sent 262144B, retransmitted 0B, RTO 0, fast retransmits 0, partial ACK retransmits 0, duplicate ACKs 0, ACKs with SACK 0, SACK negotiated true, peak cwnd 143840B, ssthresh reductions 0
+Connection ended: aborted, lifetime 240ms, sent 262144B, retransmitted 0B, RTO 0, fast retransmits 0, partial ACK retransmits 0, duplicate ACKs 0, ACKs with SACK 0, SACK negotiated true, peak cwnd 143840B, ssthresh reductions 0, SACK-excluded duplicate ACKs 0, RTO in recovery 0, RTO repeated 0, RTO at tail 0, RTO after duplicate ACKs 0
 ```
 
 | Name | Meaning |
@@ -947,13 +947,18 @@ Connection ended: aborted, lifetime 240ms, sent 262144B, retransmitted 0B, RTO 0
 | sent | Data bytes sent for the first time, excluding SYN and FIN |
 | retransmitted | Data bytes retransmitted by go-back-N after RTO, fast retransmit, or partial ACK. Excludes the 1-byte 0-window probe |
 | RTO | The number of retransmission timer expirations for data or FIN, excluding SYN or SYN-ACK expirations |
-| fast retransmits | The number of fast recovery entries after three duplicate ACKs (RFC 5681 §3.2) |
+| fast retransmits | The number of fast recovery entries (three duplicate ACKs under RFC 5681 §3.2, or `IsLost(SND.UNA)` on SACK connections under M6-10b S2(b)) |
 | partial ACK retransmits | The number of times a partial ACK caused a segment retransmission during fast recovery (RFC 6582 §3.2 item 3) |
-| duplicate ACKs | The number of ACKs that met the RFC 5681 §2 definition (no data, same window as the previous ACK, and so on) |
-| ACKs with SACK | The number of received segments with a SACK option that passed ACK validation (RFC 5961 §5.2). Counts arrivals regardless of negotiation. Blocks are still unused |
+| duplicate ACKs | The number of ACKs treated as duplicate ACKs: on non-SACK connections, ACKs meeting the RFC 5681 §2 definition; on SACK connections (since 2026-12-09), ACKs carrying new SACK information (RFC 6675 §2) or meeting RFC 5681 §2 |
+| ACKs with SACK | The number of received segments with a SACK option that passed ACK validation (RFC 5961 §5.2). Counts arrivals regardless of negotiation |
 | SACK negotiated | The peer SYN (SYN-ACK) contained SACK-Permitted. This side always includes the option on an active open and includes it on a passive open only if the peer sent it, so both sides negotiated it |
 | peak cwnd | The maximum cwnd in bytes immediately after acknowledgment of new data outside fast recovery. Excludes the inflated value during recovery. If no data was sent, this is the initial window (IPv4 12400). If the connection ended before establishment, this is 0 |
-| ssthresh reductions | The number of times a loss (three duplicate ACKs or the first RTO expiration for the same segment) reduced ssthresh from its previous value |
+| ssthresh reductions | The number of times a loss (fast recovery entry or the first RTO expiration for the same segment) reduced ssthresh from its previous value |
+| SACK-excluded duplicate ACKs | ACKs at `SND.UNA` with a non-empty SACK option while data is outstanding that did not count as duplicate ACKs (for example, duplicate/invalid SACK blocks with a changed window or payload) |
+| RTO in recovery | RTO expirations that occurred while NewReno fast recovery was active |
+| RTO repeated | Consecutive RTO expirations with no cumulative ACK progress since the previous RTO |
+| RTO at tail | Non-recovery, non-repeated RTO expirations with at most `3 * SMSS` in flight (too little in flight to accumulate three duplicate ACKs without limited transmit) |
+| RTO after duplicate ACKs | Non-recovery, non-repeated, non-tail RTO expirations after at least one duplicate ACK or SACK-excluded SACK ACK arrived since `SND.UNA` last advanced. Remainder (`RTO` minus the four buckets) had no feedback |
 
 Receiver-side values (maximum out-of-order range count and number of dropped segments) are omitted because they are not counted.
 
@@ -961,11 +966,22 @@ Receiver-side values (maximum out-of-order range count and number of dropped seg
 
 - `retransmitted / sent` is the retransmission ratio. At 1% loss during one large transfer, it is about 0.01. A much larger value means go-back-N after RTO retransmitted ranges the receiver already had.
 - The ratio of `RTO` to `fast retransmits + partial ACK retransmits` shows how losses were recovered. A stall (a gap of more than 200ms) usually corresponds to one RTO.
-- If `duplicate ACKs` is noticeably lower than `ACKs with SACK`, the RFC 5681 definition excluded some ACKs that carried loss signals because the window changed or the ACK carried data (M6-10b §6 item 4, "Data-bearing ACKs and window-changing ACKs"). The first duplicate ACK immediately after establishment is excluded because the preceding ACK was a SYN-ACK with a different window (the window field before scaling). A difference of about one per loss may therefore always occur.
+- The active-open unscaled SYN-ACK window baseline bug (`lastPeerWindow`) was fixed on 2026-12-09 (`TCPConnection+Opening.swift`: leave `lastPeerWindow` unset when window scaling is active), so the first duplicate ACK after an active open is no longer falsely excluded.
 - `ssthresh reductions` counts loss events (recovery entries). Repeated expirations for the same segment are excluded.
 
-**How to use the statistics for M6-10b S1**. Run one 100MiB Mac (Swiftail) → iPhone transfer and inspect the log line for the sending connection.
+### M6-10b S2(b) + Limited Transmit Implementation and Release A/B Results (2026-12-09)
 
-1. If `SACK negotiated true` and `ACKs with SACK` is greater than 0, XNU emits SACK blocks (the answer to gate (b) item 5). If `SACK negotiated false`, or loss occurred (`ssthresh reductions` > 0) and `ACKs with SACK` is 0, it emits none and 10b will have no effect for the first adopter (assessment in §6 item 5).
-2. If `RTO` is comparable to `fast retransmits`, RTO is the main cause of stalls. If the gap between `duplicate ACKs` and `ACKs with SACK` is large, changing the duplicate ACK definition captures that part of the benefit (S2 option (b), SACK only for recovery entry). If the gap is small and there are many `partial ACK retransmits`, multiple losses in one window (burst loss) point to S2 option (a).
-3. If there are almost no `RTO` events and only `fast retransmits`, something other than loss recovery accounts for the difference between 32 seconds and 23 seconds (check `peak cwnd` to see whether the window failed to grow). In that case, 10b offers little benefit.
+Implemented in `Sources/SwiftailNetstack/Buffers/SACKScoreboard.swift` (32-range cap, RFC 6675 §4 validation and `IsLost(SND.UNA)`, SR10 reneging detection), `TCPBuffers.swift` (`NewRenoCongestionControl` SACK entry with `SEG.ACK >= recover` and RFC 3042 limited-transmit byte exclusion from `FlightSize`), and `TCPConnection+Receiving/+Sending/+Timers.swift`. RFC 3042 limited transmit sends at most 1 new segment on each of the first 2 duplicate ACKs outside recovery, up to `cwnd + 2 * SMSS` without inflating `cwnd`; on SACK connections it triggers only when the ACK carries new SACK information (RFC 3042 §2). Full `SetPipe`/`NextSeg` (S2(a)) remains deferred.
+
+Measured with the opt-in release A/B harness (`Tests/SwiftailInteropTests/NetstackBenchmarkTests.swift`, `SWIFTAIL_RUN_BENCHMARKS=1`, `-c release`, 12-core Apple Silicon Mac, symmetric `verify: "sha256"` pattern, 8 MiB warmup, 5 interleaved runs per scenario, symmetric full-cone-NAT UDP impairment proxy in `Tools/interop/cmd/tailnet/impair.go` applied after handshake, all runs verified `bytes+sha256-ok`). Includes `@inlinable` / allocation-free `BinaryCoding` and `InternetChecksum` updates:
+
+| Scenario (median of 5 interleaved runs, release) | Before (S2(b) off) | After (S2(b) + RFC 3042 + `BinaryCoding`) | Same-run `go-to-go` control |
+| --- | --- | --- | --- |
+| Direct 100 MiB one-way (`swift-to-go`) | 91.61 MiB/s (1.092s, Swift CPU 1.99s) | 100.09 MiB/s (0.999s, Swift CPU 1.72s) | 72.88 MiB/s (1.372s) |
+| Direct 100 MiB one-way (`go-to-swift`) | 93.87 MiB/s (1.065s) | 96.70 MiB/s (1.034s) | 72.88 MiB/s |
+| Direct 100 MiB × 2 bidirectional (`swift-go-bidir`) | 97.61 MiB/s (2.049s) | 106.12 MiB/s (1.885s, range 1.855–1.901s) | 107.80 MiB/s (1.855s, range 1.808–1.905s) |
+| DERP-only 100 MiB one-way (`swift-to-go`) | 38.01 MiB/s (2.631s, Swift CPU 6.86s) | 44.49 MiB/s (`BinaryCoding`) → **104.50 MiB/s** (0.957s, range 0.947–0.961s, Swift CPU **1.99s**, after DERP send/receive batching) | 107.52 MiB/s (0.930s, Go CPU 6.94s) |
+| 25 ms RTT, 1% loss 10 MiB (`swift-to-go`) | 0.27 MiB/s (37.14s); 17 RTOs (8 dupACK, 5 tail), 41 SACK-excluded | 0.31 MiB/s (32.02s); median 2 RTOs (0–4), 0 dupACK, 0 SACK-excluded | 0.41 MiB/s (24.22s); `go-to-swift` 0.40 MiB/s |
+| 25 ms RTT, 5% loss 2 MiB (`swift-to-go`) | 0.06 MiB/s (34.24s); 64 RTOs (34 tail, 19 dupACK), 36 SACK-excluded | 0.10 MiB/s (20.81s); median 21 RTOs (8 tail, 1 dupACK), 0 SACK-excluded | 0.12 MiB/s (16.29s); `go-to-swift` 0.09 MiB/s (21.36s) |
+
+Same-day real-device Wi-Fi and cellular remeasurements after S2(b) + RFC 3042 remain unmeasured.

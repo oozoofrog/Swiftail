@@ -1,35 +1,15 @@
-/// Network state measured by the node. Go `tailcfg.NetInfo`.
-///
-/// Sent to the control server in `Hostinfo.NetInfo`. The server reports this node's home DERP to other nodes using
-/// a nonzero `PreferredDERP`. Before DERP and STUN measurements (M4), `Hostinfo.netInfo` stays `nil`.
-///
-/// A `Bool?` field corresponds to Go `opt.Bool`. JSON `true` or `false` is the measurement result. A `nil` value (omitted or `null`)
-/// means unmeasured. The string `"true"` is an error. All fields are `omitzero` or `omitempty`.
-/// `docs/protocol-notes/control-map.md` §3.1, §3.3 (origin: `NetInfo` in tailscale.com `tailcfg/tailcfg.go`).
 public struct NetInfo: Codable, Sendable, Equatable {
-    /// Whether the NAT mapping varies with the destination IP (symmetric NAT).
     public var mappingVariesByDestIP: Bool?
-    /// Whether IPv6 works over the Internet.
     public var workingIPv6: Bool?
-    /// Whether the OS supports IPv6.
     public var osHasIPv6: Bool?
-    /// Whether UDP works over the Internet.
     public var workingUDP: Bool?
-    /// Whether ICMPv4 works over the Internet.
     public var workingICMPv4: Bool?
-    /// Whether UPnP, NAT-PMP, or PCP port mapping is open.
     public var havePortMap: Bool
-    /// Whether UPnP is present on the LAN.
     public var upnp: Bool?
-    /// Whether NAT-PMP is present on the LAN.
     public var pmp: Bool?
-    /// Whether PCP is present on the LAN.
     public var pcp: Bool?
-    /// The home DERP region that serves this node. 0 means undecided.
     public var preferredDERP: Int64
-    /// The connection type (`"wired"`, `"wifi"`, or `"mobile"`). An empty string means unknown.
     public var linkType: String
-    /// `"<regionID>-v4"` and `"<regionID>-v6"` → recent minimum latency to that DERP region (seconds).
     public var derpLatency: [String: Double]
 
     public init(

@@ -1,6 +1,3 @@
-// The node's certificate interfaces: `certificateFacts`, `setDNS`, and `stateDirectory`.
-// The `package` declarations at the start of contract `docs/contracts/SwiftailHost.md` §8, behaviors C1·D4.
-
 import Foundation
 import SwiftailBase
 import SwiftailControl
@@ -11,7 +8,6 @@ import Testing
 struct CertificateFactsTests {
     static let fqdn = "rd-mac-1a2b3c4d.tail0001.ts.net"
 
-    /// A netmap that specifies the local node name, cert domains, and whether MagicDNS is enabled.
     static func netmap(name: String = fqdn + ".", certDomains: [String] = [fqdn], proxied: Bool = true) throws -> Netmap {
         let domains = certDomains.map { "\"\($0)\"" }.joined(separator: ",")
         let json = #"{"Node":{"ID":1,"StableID":"nStable1","Name":"\#(name)","User":101,"Key":"\#(NodeTestSupport.nodeKey(0x11))","#
@@ -39,8 +35,6 @@ struct CertificateFactsTests {
             return error
         }
     }
-
-    // MARK: certificateFacts
 
     @Test("A subscription yields the current value first: before a netmap, the node is not up, has no name or cert domains, and MagicDNS is off")
     func initialValue() async throws {
@@ -79,15 +73,12 @@ struct CertificateFactsTests {
         await node.apply(try Self.netmap(name: renamed + ".", certDomains: [], proxied: false))
         #expect(await facts.next() == Self.facts(running: true, fqdn: renamed, certDomains: [], magicDNS: false))
 
-        // Do not emit for a netmap with the same facts (received again) or the same state (reconnected).
         await node.apply(try Self.netmap(name: renamed + ".", certDomains: [], proxied: false))
         await node.markConnectedForTesting()
         node.certificateFactsPublisher.finish()
         #expect(await facts.next() == nil)
     }
 
-    /// Before the fix, the node had only one stream. Stopping the manager (canceling the reading Task ends the stream) and installing a new manager
-    /// on the same node handed it a stream that ended immediately, leaving it at "the node is not running" indefinitely.
     @Test("Resubscribing starts again with the current value and ends the previous subscription")
     func resubscribing() async throws {
         let node = try TailnetNode(configuration: try NodeTestSupport.unusedConfiguration())
@@ -101,7 +92,6 @@ struct CertificateFactsTests {
         #expect(await second.next() == current)
         await node.apply(try Self.netmap(proxied: false))
         #expect(await second.next() == Self.facts(running: true, fqdn: Self.fqdn, certDomains: [Self.fqdn], magicDNS: false))
-        // The previous subscription yields one unread value before ending.
         var rest: [CertificateFacts] = []
         while let facts = await first.next() { rest.append(facts) }
         #expect(rest.count <= 1)
@@ -113,7 +103,6 @@ struct CertificateFactsTests {
         await node.apply(try Self.netmap())
         var facts = node.certificateFacts.makeAsyncIterator()
         _ = await facts.next()
-        // A netmap with a new peer and changed addresses: the four facts stay the same.
         await node.apply(try NodeTestSupport.netmap(
             addresses: ["100.64.0.9/32"], dnsConfig: #"{"Proxied":true,"CertDomains":["\#(Self.fqdn)"]}"#, peerAddress: "100.64.0.2/32"
         ))
@@ -144,8 +133,6 @@ struct CertificateFactsTests {
             #expect(seen.count <= 1)
         }
     }
-
-    // MARK: setDNS
 
     @Test("setDNS rejects with connection when the node is not running")
     func setDNSBeforeRunning() async throws {
@@ -200,8 +187,6 @@ struct CertificateFactsTests {
         }
     }
 
-    // MARK: stateDirectory
-
     @Test("stateDirectory is the configured state directory")
     func stateDirectory() throws {
         let configuration = try NodeTestSupport.unusedConfiguration()
@@ -211,7 +196,6 @@ struct CertificateFactsTests {
 }
 
 private extension TailnetNode {
-    /// Updates the state machine as if the home DERP connection came up (`.running` after the netmap).
     func markConnectedForTesting() {
         announce(stateMachine.connected())
     }

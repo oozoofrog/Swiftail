@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Send buffer (contract behavior F6). Express sequence numbers as offsets from the first byte (the initial value of `startSequence`).
 @Suite("Send buffer")
 struct SendBufferTests {
     private static let first = SequenceNumber(5000)
@@ -28,7 +27,7 @@ struct SendBufferTests {
         #expect(buffer.append([]) == 0)
         #expect(buffer.bytes(from: 0, upTo: 10).isEmpty)
         _ = buffer.append(ArraySlice(patternBytes(0..<10)))
-        #expect(buffer.bytes(from: 10, upTo: 5).isEmpty)  // Just past the end
+        #expect(buffer.bytes(from: 10, upTo: 5).isEmpty)
         #expect(buffer.bytes(from: 99, upTo: 5).isEmpty)
         #expect(buffer.bytes(from: -1, upTo: 5).isEmpty)
         #expect(buffer.bytes(from: 3, upTo: 0).isEmpty)
@@ -39,12 +38,11 @@ struct SendBufferTests {
     func capacityLimit() {
         var buffer = SendBuffer(firstSequence: Self.first, capacity: 16)
         #expect(buffer.append(ArraySlice(patternBytes(0..<10))) == 10)
-        #expect(buffer.append(ArraySlice(patternBytes(10..<30))) == 6)  // Room for only 6 bytes
+        #expect(buffer.append(ArraySlice(patternBytes(10..<30))) == 6)
         #expect(buffer.freeSpace == 0)
         #expect(buffer.append(ArraySlice(patternBytes(16..<20))) == 0)
         #expect(buffer.count == 16)
         #expect(buffer.bytes(from: 0, upTo: 100) == patternBytes(0..<16))
-        // A single write larger than capacity fills only up to capacity.
         var other = SendBuffer(firstSequence: Self.first, capacity: 16)
         #expect(other.append(ArraySlice(patternBytes(0..<100))) == 16)
         #expect(other.bytes(from: 0, upTo: 100) == patternBytes(0..<16))
@@ -60,7 +58,7 @@ struct SendBufferTests {
         #expect(buffer.bytes(from: 0, upTo: 100) == patternBytes(10..<30))
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 25)) == 15)
         #expect(buffer.bytes(from: 0, upTo: 100) == patternBytes(25..<30))
-        #expect(buffer.endSequence == Self.first.advanced(by: 30))  // The ACK does not move the end sequence number
+        #expect(buffer.endSequence == Self.first.advanced(by: 30))
     }
 
     @Test("A full ACK empties the buffer, allowing subsequent writes")
@@ -81,11 +79,9 @@ struct SendBufferTests {
         var buffer = SendBuffer(firstSequence: Self.first, capacity: 64)
         _ = buffer.append(ArraySlice(patternBytes(0..<20)))
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 8)) == 8)
-        // Duplicate (equal to SND.UNA) and old ACK (before SND.UNA)
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 8)) == 0)
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 3)) == 0)
-        #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 0xFFFF_FFF0)) == 0)  // Very old sequence number
-        // Beyond retained bytes (an ACK claiming to acknowledge unsent data)
+        #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 0xFFFF_FFF0)) == 0)
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 21)) == 0)
         #expect(buffer.acknowledge(upTo: Self.first.advanced(by: 5000)) == 0)
         #expect(buffer.startSequence == Self.first.advanced(by: 8))
@@ -102,7 +98,6 @@ struct SendBufferTests {
             let length = 3 + round % 9
             let accepted = buffer.append(ArraySlice(patternBytes(written..<written + length)))
             written += accepted
-            // The entire retained range is correct (including ranges that wrap past the end of storage).
             #expect(buffer.bytes(from: 0, upTo: 100) == patternBytes(acknowledged..<written))
             let ack = min(5, buffer.count)
             #expect(buffer.acknowledge(upTo: buffer.startSequence.advanced(by: UInt32(ack))) == ack)
@@ -117,13 +112,10 @@ struct SendBufferTests {
         var buffer = SendBuffer(firstSequence: first, capacity: 64)
         #expect(buffer.append(ArraySlice(patternBytes(0..<40))) == 40)
         #expect(buffer.endSequence == SequenceNumber(24))
-        // ACK before crossing 0
         #expect(buffer.acknowledge(upTo: SequenceNumber(0xFFFF_FFF8)) == 8)
-        // ACK after crossing 0
         #expect(buffer.acknowledge(upTo: SequenceNumber(5)) == 13)
         #expect(buffer.startSequence == SequenceNumber(5))
         #expect(buffer.bytes(from: 0, upTo: 100) == patternBytes(21..<40))
-        // After wraparound, an earlier sequence number is an old ACK.
         #expect(buffer.acknowledge(upTo: SequenceNumber(0xFFFF_FFF0)) == 0)
         #expect(buffer.acknowledge(upTo: SequenceNumber(24)) == 19)
         #expect(buffer.count == 0)
@@ -147,7 +139,7 @@ struct SendBufferTests {
             let capacity = [16, 100, 1024, 4096].randomElement(using: &generator) ?? 100
             let first = SequenceNumber(UInt32.random(in: .min ... .max, using: &generator) | (seed.isMultiple(of: 2) ? 0xFFFF_F000 : 0))
             var buffer = SendBuffer(firstSequence: first, capacity: capacity)
-            var model: [UInt8] = []  // Retained bytes
+            var model: [UInt8] = []
             var nextStreamIndex = 0
 
             for _ in 0..<2_000 {

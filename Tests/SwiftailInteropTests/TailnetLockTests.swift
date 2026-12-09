@@ -1,20 +1,3 @@
-// M8 Tailnet Lock gate (a) (items 1–11 under "Gate (a): Without an Account" in docs/contracts/SwiftailTailnetLock.md §7).
-// Uses the testcontrol copy and Go tsnet peers without an account to check end-to-end whether a Swift node (`TailnetNode`) reaches the same
-// decisions as Go nodes on a tailnet with lock enabled. `Tools/interop/cmd/tailnet/lock_test.go` covers the same flow between Go peers.
-//
-// Cases this server cannot verify and the tests omit (also listed in the report):
-// - Item 7: Recreate a "reconnected stream" by restarting the node with the same state directory. The tool has no command to close just the map stream, and a node whose
-//   automatic maps stopped after injection does not receive them after reconnecting (README `injectMapResponse`). The tool cannot restart Go peers,
-//   so decisions after reconnecting are not compared with Go.
-// - Item 9: This server deletes the old key entry when it accepts the re-signed key rotation. "The Go peer drops the old key as obsolete" is checked
-//   only as "the new key is visible and the old key is not." `peerSets` in `tkafixtures` covers the obsolete-key decision itself.
-// - Item 10: The server sends a new map when restoring a broken bootstrap, so an outside observer cannot tell whether recovery came from the retry timer (initially 5 seconds)
-//   or the new netmap. Only elapsed time is recorded.
-// - Go nodes leave lock off and do not filter after a broken bootstrap (Swiftail fails closed with `.unverified`, an intentional difference in decisions U1 and L4).
-//
-// Item 7 checks whether both Swift and Go rerun bootstrap and disable lock when the server switches to the correct disablement secret
-// and resends a map with identical content. If work remains, Swift retries the procedure on non-KeepAlive map responses even with identical content (5cde854).
-
 import Foundation
 import SwiftailBase
 import SwiftailControl
@@ -32,7 +15,6 @@ struct TailnetLockTests {
             let a = try #require(peers["go-peer-a"]), b = try #require(peers["go-peer-b"])
             let swift = try gate.startNode("swift-s")
 
-            // Item 1: bootstrap. The head matches the signing device's head (the server's head), and the registration request's NLKey is nonzero.
             let locked = try await gate.wait(swift, "Items 1 and 2: locked in enforcing mode") {
                 $0.state == .running && $0.tailnetLock.mode == .enforcing && $0.tailnetLock.signingRequest != nil
             }
@@ -46,7 +28,6 @@ struct TailnetLockTests {
             #expect(!registration.nlKey.isEmpty, "Item 1: the registration request has a nonzero NLKey")
             #expect(try await gate.tkaRequestCount("bootstrap", from: selfKey) >= 1, "Item 1: a bootstrap RPC was sent")
 
-            // Item 2: lockout before signing.
             let request = try #require(locked.tailnetLock.signingRequest)
             #expect(request.nodeKey == selfKey, "Item 2: signingRequest.nodeKey is the registered node key")
             #expect(request.lockKey == registration.nlKey, "Item 2: signingRequest.lockKey is the registered NL key")
@@ -65,7 +46,6 @@ struct TailnetLockTests {
                 try await gate.goSend("go-peer-a", to: swift, proto: "udp", within: LockGate.silence)
             }
 
-            // Item 3: passing both values verbatim as strings to lockSign unlocks the node without a restart (F2 requirements 3 and 4).
             let signedAt = swift.recorder.events.count
             _ = try await gate.command(.init(cmd: "lockSign", name: "go-peer-a", nodeKey: request.nodeKey, lockKey: request.lockKey),
                                        expecting: "lockSign")
@@ -89,7 +69,6 @@ struct TailnetLockTests {
             try await gate.expectReachable("Item 3: go-peer-a → Swift UDP") { try await gate.goSend("go-peer-a", to: swift, proto: "udp", within: LockGate.reachable) }
             try await gate.expectReachable("Item 3: go-peer-a → Swift TCP SYN") { try await gate.goSend("go-peer-a", to: swift, proto: "tcp", within: LockGate.reachable) }
 
-            // Item 5: unsigned Go peer.
             let filteredBefore = await swift.status.tailnetLock.filteredPeerCount
             let c = try await gate.addPeer("go-peer-c")
             try await gate.wait(swift, "Item 5: filters go-peer-c") { $0.tailnetLock.filteredPeerCount == filteredBefore + 1 }
@@ -100,7 +79,6 @@ struct TailnetLockTests {
             try await gate.expectSilent("Item 5: go-peer-c → Swift TCP SYN") { try await gate.goSend("go-peer-c", to: swift, proto: "tcp", within: LockGate.silence) }
             try await gate.expectSilent("Item 5: Swift → go-peer-c UDP echo") { try await gate.udpEcho(from: swift, to: c, within: LockGate.silence) }
 
-            // Item 6: the chain grows. Add b's key, have b sign e, then remove b's key and see e removed with it.
             let bLock = try #require(try await gate.lockStatus("go-peer-b").lockKey)
             let added = try await gate.command(.init(cmd: "lockModify", name: "go-peer-a", addKeys: [bLock]), expecting: "lockModify")
             try await gate.wait(swift, "Item 6: catches up to the head that added the key") { $0.tailnetLock.head == added.head }
@@ -131,7 +109,6 @@ struct TailnetLockTests {
         try await withLockGate { gate in
             let peers = try await enableLock(gate)
             let a = try #require(peers["go-peer-a"])
-            // Test-only auth key (testcontrol does not require one). The wrapped result contains a private key, so never print it.
             let wrapped = try #require(try await gate.command(
                 .init(cmd: "lockWrapAuthKey", name: "go-peer-a", authKey: "tskey-auth-tl10gate0001"), expecting: "lockWrapAuthKey").authKey)
             let swift = try gate.startNode("swift-w", authKey: wrapped)
@@ -170,7 +147,6 @@ struct TailnetLockTests {
             try await gate.expectAgreement(swift, with: "go-peer-b", "Item 7: before disabling")
             #expect(FileManager.default.fileExists(atPath: swift.lockFile.path), "Item 7: tailnet-lock.cbor exists before disabling")
 
-            // Wrong secret: the server disables lock, but the node still enforces it.
             let bootstraps = try await gate.tkaRequestCount("bootstrap", from: selfKey)
             let wrong = try await gate.command(.init(cmd: "lockDisable", name: "go-peer-a", wrongSecret: true), expecting: "lockDisable")
             #expect(wrong.alreadyDisabled == false)
@@ -181,7 +157,6 @@ struct TailnetLockTests {
                 let status = try await gate.lockStatus("go-peer-b")
                 return status.controlDisabled == true && status.enabled == true
             }
-            // Allow secret verification to finish (Argon2i, about 2 seconds in debug), and check that state stays the same during and afterward.
             try await gate.holds(swift, "Item 7: remains enforcing after the wrong secret", seconds: 6) {
                 $0.tailnetLock.mode == .enforcing && $0.tailnetLock.filteredPeerCount == 1
             }
@@ -193,15 +168,11 @@ struct TailnetLockTests {
                 try await gate.goSend("go-peer-c", to: swift, proto: "udp", within: LockGate.silence)
             }
 
-            // Correct secret: lock is disabled, the unsigned peer is visible again, and the file is gone. The server already has lock disabled, so the tool changes only
-            // the secret bootstrap will return and sends a new map (README `alreadyDisabled` for `lockDisable`). That map has the same content as the previous one.
             let goKey = try #require(try await gate.lockStatus("go-peer-b").nodeKey)
             let goFrom = try await gate.tkaRequestCount("bootstrap", from: goKey)
             let swiftFrom = try await gate.tkaRequestCount("bootstrap", from: selfKey)
             let right = try await gate.command(.init(cmd: "lockDisable", name: "go-peer-a"), expecting: "lockDisable")
             #expect(right.alreadyDisabled == true)
-            // Check Go's decision first. It receives the identical map, calls bootstrap again, and disables lock using the correct secret
-            // (ipnlocal `tkaSyncIfNeeded` runs on each map response: controlclient/map.go:240, ipnlocal/local.go:2034).
             try await netstackWait("Item 7: go-peer-b calls bootstrap again after the identical map", seconds: 30) {
                 try await gate.tkaRequestCount("bootstrap", from: goKey) > goFrom
             }
@@ -210,7 +181,6 @@ struct TailnetLockTests {
                 let seen = try await gate.command(.init(cmd: "peerStatus", name: "go-peer-b"), expecting: "peerStatus").peers ?? []
                 return seen.contains { $0.nodeKey == c.key }
             }
-            // The Swift node received the same map at the same time. If it retried, its request would arrive around the same time as Go's. Allow 2 more seconds.
             try await Task.sleep(for: .seconds(2))
             let swiftRetries = try await gate.tkaRequestCount("bootstrap", from: selfKey) - swiftFrom
             let stuck = gate.describe(await swift.status)
@@ -219,7 +189,6 @@ struct TailnetLockTests {
                 does not retry (\(swiftRetries) bootstrap calls, \(stuck))
                 """)
             if swiftRetries == 0 {
-                // Isolate the cause by checking whether a map with different content (a new peer) triggers a retry and disables lock. This also lets the post-disablement checks continue.
                 _ = try await gate.addPeer("go-peer-y")
                 try await gate.wait(swift, "Item 7 (isolating the cause): .disabled after a map with different content") { $0.tailnetLock.mode == .disabled }
                 await gate.tool.checkpoint("Item 7 (isolating the cause): an identical map does not trigger a retry, and a map with different content disables lock")
@@ -250,9 +219,6 @@ struct TailnetLockTests {
                 try await gate.wait(node, "Item 7: filters go-peer-c") { $0.tailnetLock.filteredPeerCount == 1 }
             }
 
-            // Mid-stream injection (server lock is enabled): a response without TKAInfo leaves state unchanged. Because the injected node stops receiving automatic maps
-            // afterward (README `injectMapResponse`), inject into another Swift node. Injecting the node's own Node omits KeySignature and
-            // locks it out (the injection helper's Node lacks the field), so inject a response that changes only the packet filter.
             let before = await other.status.tailnetLock
             let otherKey = try #require(await other.selfKey)
             let filterBefore = await other.node.lastNetmap?.packetFilter
@@ -265,7 +231,6 @@ struct TailnetLockTests {
             }
             #expect(await other.status.tailnetLock == before, "Item 7: a mid-stream injected response without TKAInfo leaves lock state unchanged")
 
-            // The server disables lock and omits TKAInfo. The Swift node and Go peers on the existing streams keep filtering.
             _ = try await gate.command(.init(cmd: "lockDisable", name: "go-peer-a", omitTKAInfo: true), expecting: "lockDisable")
             #expect(try await gate.lockStatus("go-peer-b").controlDisabled == true)
             let x = try await gate.addPeer("go-peer-x")
@@ -278,7 +243,6 @@ struct TailnetLockTests {
             }
             try await gate.expectAgreement(swift, with: "go-peer-b", "Item 7: after the server disabled lock without TKAInfo")
 
-            // If the first response on a reconnected stream (restart with the same state directory) lacks TKAInfo, it starts the disablement procedure.
             let bootstraps = try await gate.tkaRequestCount("bootstrap", from: selfKey)
             await swift.stop()
             let restarted = try gate.startNode("swift-s")
@@ -309,7 +273,6 @@ struct TailnetLockTests {
             let bootstraps = try await gate.tkaRequestCount("bootstrap", from: selfKey)
             let registered = try await gate.registrations().count { $0.nodeKey == selfKey }
 
-            // Item 8 ①: if the chain is unchanged, filter immediately with the same head.
             await first.stop()
             let second = try gate.startNode("swift-s")
             try await gate.wait(second, "Item 8: filters with the same head after restart") {
@@ -324,7 +287,6 @@ struct TailnetLockTests {
             #expect(afterSecond.allSatisfy { $0.nlKey == nlKey }, "Item 8: same NL key")
             try await gate.expectAgreement(second, with: "go-peer-a", "Item 8 ①")
 
-            // Item 8 ②: if the chain grows while stopped, sync catches up from the saved state.
             await second.stop()
             let bLock = try #require(try await gate.lockStatus("go-peer-b").lockKey)
             let grown = try await gate.command(.init(cmd: "lockModify", name: "go-peer-a", addKeys: [bLock]), expecting: "lockModify")
@@ -340,7 +302,6 @@ struct TailnetLockTests {
             #expect(try await gate.registrations().filter { $0.nodeKey == selfKey }.allSatisfy { $0.nlKey == nlKey })
             try await gate.expectAgreement(third, with: "go-peer-a", "Item 8 ②")
 
-            // Item 9: when the server requests re-signing, rotate to a new node key and have Go validate the re-signed request's signature.
             _ = try await gate.command(.init(cmd: "lockRequestResign", nodeKey: selfKey), expecting: "lockRequestResign")
             await third.stop()
             let fourth = try gate.startNode("swift-s")
@@ -381,8 +342,6 @@ struct TailnetLockTests {
             let peers = try await enableLock(gate, alsoSigned: ["go-peer-b"])
             let a = try #require(peers["go-peer-a"])
 
-            // Broken bootstrap. On the same server, the Go node cannot enable lock and does not filter (intentional difference, recorded only for comparison).
-            // Add it before the Swift node. Adding it afterward would send a map that triggers one more Swift retry and lengthens the backoff interval.
             try await gate.setBootstrapFault(true)
             let f = try await gate.addPeer("go-peer-f")
             try await netstackWait("Item 10: go-peer-f attempts bootstrap", seconds: 30) {
@@ -391,7 +350,6 @@ struct TailnetLockTests {
             let goUnderFault = try await gate.lockStatus("go-peer-f")
             #expect(goUnderFault.enabled == false, "Item 10 (control): Go does not enable lock with broken bootstrap")
 
-            // The Swift node adds no peers.
             let swift = try gate.startNode("swift-s")
             let closed = try await gate.wait(swift, "Item 10: .unverified with broken bootstrap") {
                 $0.state == .running && $0.tailnetLock.mode == .unverified
@@ -409,8 +367,6 @@ struct TailnetLockTests {
             }
             await gate.tool.checkpoint("Item 10: broken bootstrap — Swift .unverified and 0 peers, Go enabled=\(goUnderFault.enabled ?? false)")
 
-            // Restoring bootstrap leads to .enforcing on the next retry. The retry interval starts at 5 seconds and doubles on each failure (TL-7, capped at 300 seconds).
-            // The server sends an identical map on restoration (Go retries immediately on that map), so the Swift node waits for its timer.
             let failures = try await gate.tkaRequestCount("bootstrap", from: selfKey)
             #expect(failures >= 1)
             let backoff = min(5 * (1 << min(max(failures - 1, 0), 6)), 300)
@@ -436,7 +392,6 @@ struct TailnetLockTests {
             }
             let nlKey = try #require(try await gate.registrations().last { $0.nodeKey == selfKey }?.nlKey)
 
-            // Corrupt the saved file and restart to get .unverified and unreadableStoredState.
             await swift.stop()
             var stored = try Data(contentsOf: swift.lockFile)
             stored[stored.count / 2] ^= 0xff
@@ -455,7 +410,6 @@ struct TailnetLockTests {
                 try await gate.udpEcho(from: broken, to: a, within: LockGate.silence)
             }
 
-            // Deleting only the lock state file lets a new node bootstrap from scratch and unlock (same NL key, signature still valid).
             await broken.stop()
             try ControlClient.removeTailnetLockState(inDirectory: broken.directory)
             #expect(!FileManager.default.fileExists(atPath: broken.lockFile.path))
@@ -487,7 +441,6 @@ struct TailnetLockTests {
             #expect(swift.recorder.lockChanges.isEmpty, "Item 11: no tailnetLockChanged event")
             #expect(try await gate.tkaRequests().isEmpty, "Item 11: no TKA RPCs")
 
-            // The same holds for a tailnet with only the capability and lock disabled (no TKAInfo).
             _ = try await gate.command(.init(cmd: "setLockCapability", enabled: true), expecting: "lockCapability")
             _ = try await gate.addPeer("go-peer-b")
             try await gate.wait(swift, "Item 11: map after adding the capability (two peers)") { $0.peerCount == 2 }
@@ -499,8 +452,6 @@ struct TailnetLockTests {
     }
 }
 
-/// Enables lock by adding the signing device `go-peer-a` and any `alsoSigned` peers signed during enablement, then calling `lockInit`. Returns
-/// after peers reach the server head and see that they are signed.
 private func enableLock(_ gate: LockGate, alsoSigned: [String] = []) async throws -> [String: GatePeer] {
     var peers: [String: GatePeer] = [:]
     for name in ["go-peer-a"] + alsoSigned { peers[name] = try await gate.addPeer(name) }
@@ -515,7 +466,6 @@ private func enableLock(_ gate: LockGate, alsoSigned: [String] = []) async throw
     return peers
 }
 
-/// Starts a new Swift node, verifies it is locked, then unlocks it by passing both signing request values verbatim to `lockSign`.
 private func joinAndSign(_ gate: LockGate, _ label: String, hostname: String = "rd-mac-1a2b3c4d") async throws -> LockNode {
     let node = try gate.startNode(label, hostname: hostname)
     let locked = try await gate.wait(node, "\(label): locked") {
@@ -529,8 +479,6 @@ private func joinAndSign(_ gate: LockGate, _ label: String, hostname: String = "
     return node
 }
 
-/// F2 requirement 1: No gap between the first `.running` and lock information. For the same netmap, `tailnetLockChanged` precedes
-/// `stateChanged(.running)`, and `status` read after receiving `.running` already has lock state.
 private func expectLockBeforeRunning(_ node: LockNode, _ stage: String) throws {
     let entries = node.recorder.events
     let lockIndex = entries.firstIndex { if case .tailnetLockChanged = $0.event { true } else { false } }
@@ -539,8 +487,6 @@ private func expectLockBeforeRunning(_ node: LockNode, _ stage: String) throws {
     #expect(entries[runningIndex].status.tailnetLock.mode != .disabled, "\(stage): status after .running contains lock state")
 }
 
-/// The restarted node filtered with the saved state from the start. It never emitted lock state with `.unverified` or `.disabled`, and
-/// `status` after each event included no more peers than the signed peers.
 private func expectStoredStateFromStart(_ node: LockNode, signedPeers: Set<String>, stage: String) throws {
     let changes = node.recorder.lockChanges
     #expect(!changes.isEmpty && changes.allSatisfy { $0.mode == .enforcing }, "\(stage): .enforcing from the start")

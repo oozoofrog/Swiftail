@@ -1,8 +1,3 @@
-// Contract §7 unit test 11 (storage): behaviors S1–S3 and S6, C4, and H7, H16, and H20. Name validation cases (behavior C2) are
-// covered by `CSR/CertificateDomainTests.swift`. The store accepts only `CertificateDomain` values that passed that validation.
-//
-// Creates files only under the directory specified by `SWIFTAIL_TEST_SCRATCH`. If it is missing, skips this test group.
-
 import CryptoKit
 import Foundation
 import Security
@@ -10,7 +5,6 @@ import Testing
 
 @testable import SwiftailCertificates
 
-/// A state directory for one test. Creates it under `SWIFTAIL_TEST_SCRATCH` and removes it when done.
 private struct ScratchState {
     static let root = ProcessInfo.processInfo.environment["SWIFTAIL_TEST_SCRATCH"]
 
@@ -37,7 +31,6 @@ private struct ScratchState {
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
     }
 
-    /// Writes directly to simulate files left by Go, interrupted writes, and corrupt files.
     func put(_ bytes: [UInt8], _ name: String, mode: Int = 0o600) throws {
         try FileManager.default.createDirectory(at: certs, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try Data(bytes).write(to: file(name))
@@ -67,8 +60,6 @@ struct CertificateStoreTests {
     private var crt: String { TestPKI.domainName + ".crt" }
     private var key: String { TestPKI.domainName + ".key" }
 
-    // MARK: - Reading, writing, and permissions
-
     @Test("Read and write: same location and names as Go, mode 0700 for new certs/, and 0600 for all new files, including certificates")
     func roundTrip() throws {
         let state = try ScratchState()
@@ -86,14 +77,13 @@ struct CertificateStoreTests {
             #expect(try state.mode(state.file(name)) == 0o600, "\(name)")
         }
         let names = try FileManager.default.contentsOfDirectory(atPath: state.certs.path).sorted()
-        #expect(names == ["acme-account.key.pem", crt, key].sorted())  // No temporary files remain
+        #expect(names == ["acme-account.key.pem", crt, key].sorted())
 
         let read = try #require(try load(store))
         #expect(read.chain == certificate.chain)
         #expect(read.lifetime == certificate.lifetime)
         #expect(read.privateKey.rawRepresentation == pki.key.rawRepresentation)
         #expect(try store.accountKey()?.rawRepresentation == accountKey.rawRepresentation)
-        // PKCS#8 PEM for the key and CERTIFICATE PEM for the chain, starting with the leaf.
         #expect(String(decoding: try state.contents(key), as: UTF8.self).hasPrefix("-----BEGIN PRIVATE KEY-----\n"))
         #expect(try PEM.certificateChain(from: state.contents(crt), maximumByteCount: 1 << 16) == certificate.receivedChain)
     }
@@ -143,16 +133,15 @@ struct CertificateStoreTests {
         let before = try [crt, key, "acme-account.key.pem"].map(state.contents)
         try state.setMode(mode, state.certs)
 
-        #expect(throws: CertificateStoreError.self) { try load(store) }
-        #expect(throws: CertificateStoreError.self) { try store.accountKey() }
-        #expect(throws: CertificateStoreError.self) { try store.save(try verified(key: P256.Signing.PrivateKey())) }
-        #expect(throws: CertificateStoreError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
+        #expect(throws: CertificateError.self) { try load(store) }
+        #expect(throws: CertificateError.self) { try store.accountKey() }
+        #expect(throws: CertificateError.self) { try store.save(try verified(key: P256.Signing.PrivateKey())) }
+        #expect(throws: CertificateError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
         #expect(try [crt, key, "acme-account.key.pem"].map(state.contents) == before)
         #expect(try state.mode(state.certs) == mode)
-        do throws(CertificateStoreError) {
+        do throws(CertificateError) {
             _ = try store.certificate(for: pki.domain, at: TestPKI.now, anchors: pki.anchors)
         } catch {
-            // The message omits the path and name (behavior K3).
             guard case .storage(let message) = error else { Issue.record("\(error)"); return }
             #expect(!message.contains(state.url.path) && !message.contains(TestPKI.domainName))
         }
@@ -170,8 +159,6 @@ struct CertificateStoreTests {
         #expect(CertificateStore.directoryProblem(mode: S_IFREG | 0o700, owner: user, currentUser: user) != nil)
     }
 
-    // MARK: - Symbolic links
-
     @Test("A certs/ symbolic link is never followed")
     func symlinkedDirectory() throws {
         let state = try ScratchState()
@@ -180,9 +167,9 @@ struct CertificateStoreTests {
         try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createSymbolicLink(at: state.certs, withDestinationURL: elsewhere)
         let store = CertificateStore(stateDirectory: state.url)
-        #expect(throws: CertificateStoreError.self) { try load(store) }
-        #expect(throws: CertificateStoreError.self) { try store.save(try verified()) }
-        #expect(throws: CertificateStoreError.self) { try store.accountKey() }
+        #expect(throws: CertificateError.self) { try load(store) }
+        #expect(throws: CertificateError.self) { try store.save(try verified()) }
+        #expect(throws: CertificateError.self) { try store.accountKey() }
         #expect(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path).isEmpty)
     }
 
@@ -198,7 +185,7 @@ struct CertificateStoreTests {
         try FileManager.default.removeItem(at: state.file(key))
         try FileManager.default.createSymbolicLink(at: state.file(key), withDestinationURL: outside)
 
-        #expect(throws: CertificateStoreError.self) { try load(store) }
+        #expect(throws: CertificateError.self) { try load(store) }
         try store.save(try verified())
         #expect(Array(try Data(contentsOf: outside)) == outsideBytes)
         let type = try FileManager.default.attributesOfItem(atPath: state.file(key).path)[.type] as? FileAttributeType
@@ -215,12 +202,10 @@ struct CertificateStoreTests {
         try state.put([], "placeholder")
         try FileManager.default.createSymbolicLink(at: state.file("acme-account.key.pem"), withDestinationURL: outside)
         let store = CertificateStore(stateDirectory: state.url)
-        #expect(throws: CertificateStoreError.self) { try store.accountKey() }
-        #expect(throws: CertificateStoreError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
+        #expect(throws: CertificateError.self) { try store.accountKey() }
+        #expect(throws: CertificateError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: state.file("acme-account.key.pem").path) == outside.path)
     }
-
-    // MARK: - Read decisions (behavior S3)
 
     @Test("An interrupted write that leaves only the new key is treated as absent because the pair does not match (behavior S3 ④)")
     func keyWrittenWithoutCertificate() throws {
@@ -228,7 +213,6 @@ struct CertificateStoreTests {
         defer { state.remove() }
         let store = CertificateStore(stateDirectory: state.url)
         try store.save(try verified())
-        // The new issuance stopped after writing only the key file.
         try state.put(Array(P256.Signing.PrivateKey().pemRepresentation.utf8), key)
         #expect(try load(store) == nil)
     }
@@ -256,7 +240,7 @@ struct CertificateStoreTests {
         let read = try #require(try load(store))
         #expect(read.privateKey.rawRepresentation == goKey.rawRepresentation)
         #expect(try store.accountKey()?.rawRepresentation == goKey.rawRepresentation)
-        #expect(try state.mode(state.file(crt)) == 0o644)  // Reading does not change permissions
+        #expect(try state.mode(state.file(crt)) == 0o644)
     }
 
     @Test("A stored certificate that has expired or has different anchors is treated as absent and is retained")
@@ -291,7 +275,7 @@ struct CertificateStoreTests {
         defer { state.remove() }
         try FileManager.default.createDirectory(at: state.file(crt), withIntermediateDirectories: true)
         try state.setMode(0o700, state.certs)
-        #expect(throws: CertificateStoreError.self) { try load(CertificateStore(stateDirectory: state.url)) }
+        #expect(throws: CertificateError.self) { try load(CertificateStore(stateDirectory: state.url)) }
     }
 
     @Test("A missing state directory yields absence on reads and storage on writes")
@@ -301,10 +285,8 @@ struct CertificateStoreTests {
         let store = CertificateStore(stateDirectory: state.url.appending(path: "missing", directoryHint: .isDirectory))
         #expect(try load(store) == nil)
         #expect(try store.accountKey() == nil)
-        #expect(throws: CertificateStoreError.self) { try store.save(try verified()) }
+        #expect(throws: CertificateError.self) { try store.save(try verified()) }
     }
-
-    // MARK: - Account key (behavior C4, H16)
 
     @Test("An absent account key returns nil, and an existing key is never overwritten")
     func accountKeyNoOverwrite() throws {
@@ -314,7 +296,7 @@ struct CertificateStoreTests {
         #expect(try store.accountKey() == nil)
         let first = P256.Signing.PrivateKey()
         try store.saveAccountKey(first)
-        #expect(throws: CertificateStoreError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
+        #expect(throws: CertificateError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
         #expect(try store.accountKey()?.rawRepresentation == first.rawRepresentation)
         #expect(try FileManager.default.contentsOfDirectory(atPath: state.certs.path) == ["acme-account.key.pem"])
     }
@@ -326,19 +308,16 @@ struct CertificateStoreTests {
         let bytes = try testCase.bytes()
         try state.put(bytes, "acme-account.key.pem")
         let store = CertificateStore(stateDirectory: state.url)
-        #expect(throws: CertificateStoreError.accountKeyUnreadable) { try store.accountKey() }
-        #expect(throws: CertificateStoreError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
+        #expect(throws: CertificateError.accountKeyUnreadable) { try store.accountKey() }
+        #expect(throws: CertificateError.self) { try store.saveAccountKey(P256.Signing.PrivateKey()) }
         #expect(try state.contents("acme-account.key.pem") == bytes)
     }
 
     enum AccountKeyCase: CaseIterable, Sendable {
-        /// Go's old RSA account key (PKCS#1 `RSA PRIVATE KEY`).
         case rsa
         case garbage
         case empty
-        /// A file with more than 64KiB appended after a P-256 key.
         case tooLarge
-        /// Two blocks.
         case twoKeys
 
         func bytes() throws -> [UInt8] {
@@ -364,13 +343,12 @@ struct CertificateStoreTests {
     @Test("The value function for decoding an account key")
     func decodeAccountKey() throws {
         #expect(try CertificateStore.decodeAccountKey(.missing) == nil)
-        #expect(throws: CertificateStoreError.accountKeyUnreadable) { try CertificateStore.decodeAccountKey(.tooLarge) }
+        #expect(throws: CertificateError.accountKeyUnreadable) { try CertificateStore.decodeAccountKey(.tooLarge) }
         let key = P256.Signing.PrivateKey()
         #expect(try CertificateStore.decodeAccountKey(.contents(Array(key.pemRepresentation.utf8)))?.rawRepresentation == key.rawRepresentation)
     }
 }
 
-/// `keys[0]` in `Fixtures/acme-fixtures.json` (SEC1 and PKCS#8 PEM for a test-only key written by Go).
 private struct GoKeyFixture: Decodable {
     var sec1PEM: String
     var pkcs8PEM: String

@@ -1,12 +1,3 @@
-// M7 gate (b) 1 and 2 obtain a real certificate using the production control server and Let's Encrypt staging (the `docs/contracts/SwiftailHost.md` contract,
-// §7, "Gate (b)" and "How to Run the Gate Tests"). The same flow (`runHostGateFlow`) also runs with testcontrol and pebble without an account.
-//
-// Origin of the staging directory URL: `letsEncryptStagingEndpoint` in tailscale.com v1.104.7 `cmd/k8s-operator/sts.go:119`.
-// Copyright (c) Tailscale Inc & contributors; SPDX-License-Identifier: BSD-3-Clause.
-//
-// The real gate reads the auth key from a file to keep its value out of process listings and logs. It prints only counts, times, Booleans, and state names.
-// Keeps the state directory to verify that the second run reuses the saved identity, lock state, and certificate.
-
 import Foundation
 import Swiftail
 import SwiftailBase
@@ -25,10 +16,8 @@ private enum RealHostGateEnvironment {
     static let acmeDirectory = value("SWIFTAIL_REAL_ACME_DIRECTORY")
     static let signWaitSeconds = value("SWIFTAIL_REAL_SIGN_WAIT_SECONDS").flatMap(Int.init) ?? 600
     static let isEnabled = authKeyFile != nil && stateDirectory != nil
-    /// Signature wait + 10 minutes.
     static let timeLimitMinutes = (max(signWaitSeconds, 0) + 59) / 60 + 10
 
-    /// Let's Encrypt staging directory (see the origin in the file header).
     static let stagingDirectoryURL = URL(string: "https://acme-staging-v02.api.letsencrypt.org/directory")
 }
 
@@ -59,7 +48,6 @@ struct RealTailnetHostGateTests {
             directoryURL: directoryURL, transportAnchors: nil, certificateAnchors: anchors,
             runningTimeout: .seconds(90), signWait: .seconds(environment.signWaitSeconds), issueTimeout: .seconds(300)
         ) { context in
-            // Both values are public keys but identify the node, so pass them only through a file in the state directory and keep them off standard output.
             let line = "tailscale lock sign \(context.request.nodeKey) \(context.request.lockKey)\n"
             try Data(line.utf8).write(to: signCommand, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: signCommand.path)
@@ -88,7 +76,6 @@ struct RealTailnetHostGateTests {
     }
 }
 
-/// Runs the same flow without an account, using the `tailnet` tool (testcontrol copy + DERP + pebble) as the counterpart.
 @Suite("M7 gate (b) 1 and 2 flow without an account", .enabled(if: tailnetBinary != nil, "Skipping because SWIFTAIL_TAILNET is missing"),
        .serialized, .timeLimit(.minutes(10)))
 struct HostGateFlowTests {
@@ -133,7 +120,6 @@ struct HostGateFlowTests {
             let root = try certificateDER(fromPEM: try requireValue(acme.rootPEM, "acmeStart returned no rootPEM"))
             let directoryURL = try requireValue(acme.directoryURL.flatMap(URL.init(string:)), "acmeStart returned no directoryURL")
             let input = Self.input(gate, directoryURL: directoryURL, root: root) { context in
-                // Wait for the first certificate before signing to see if issuance works while locked. If none arrives, proceed to signing.
                 try? await netstackWait("first certificate while locked", seconds: 90) { context.certificateArrived }
                 _ = try await gate.command(.init(cmd: "lockSign", name: "go-peer-a", nodeKey: context.request.nodeKey,
                                                  lockKey: context.request.lockKey), expecting: "lockSign")

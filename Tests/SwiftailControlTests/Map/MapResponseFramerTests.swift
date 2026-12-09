@@ -1,6 +1,3 @@
-// Map stream frames (4-byte little-endian length + JSON) and arbitrary input. docs/protocol-notes/control-map.md §3.1, §3.5.
-// Random input uses a fixed seed so failures can be reproduced exactly.
-
 import Foundation
 import Testing
 
@@ -45,7 +42,6 @@ struct MapResponseFramerTests {
         #expect(limit == 8 << 20)
         var framer = MapResponseFramer()
         #expect(throws: MapError.frameTooLarge) { try framer.receive(frame(first) + Self.header(limit + 1)) }
-        // Returns the same error after failure.
         #expect(throws: MapError.frameTooLarge) { try framer.receive([]) }
 
         var largest = MapResponseFramer()
@@ -87,7 +83,6 @@ struct MapResponseFramerTests {
             if round.isMultiple(of: 3) {
                 payload = (0..<Int.random(in: 0...64, using: &random)).map { _ in UInt8.random(in: 0...255, using: &random) }
             } else {
-                // Change, delete, or insert a few bytes in valid JSON.
                 payload = seeds[round % seeds.count]
                 for _ in 0..<Int.random(in: 1...4, using: &random) where !payload.isEmpty {
                     let index = Int.random(in: 0..<payload.count, using: &random)
@@ -107,7 +102,6 @@ struct MapResponseFramerTests {
                     decoded += 1
                 }
             } catch {
-                // Only MapError is allowed (the compiler guarantees it through typed throws). The test checks only that there is no crash.
             }
         }
         #expect(decoded > 0)

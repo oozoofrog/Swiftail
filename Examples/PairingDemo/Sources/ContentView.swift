@@ -134,7 +134,6 @@ private struct EventLogSection: View {
     }
 }
 
-/// Copies text to the system clipboard.
 enum Pasteboard {
     static func copy(_ text: String) {
         #if os(macOS)

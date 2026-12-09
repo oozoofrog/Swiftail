@@ -5,7 +5,6 @@ import Swiftail
 import SwiftailBase
 import Testing
 
-/// LCG64 from the transfer protocol. The byte sequence is the same even if a chunk ends mid-word (Tools/interop/README.md).
 struct NetstackStream {
     var state: UInt64
     private var word: UInt64 = 0
@@ -46,7 +45,6 @@ struct NetstackMeasurement: Sendable {
     let bytesPerSecond: Double
 }
 
-/// Measures only stretches without receive progress. Bytes placed in the send buffer do not count as receive progress.
 actor NetstackProgress {
     var received: UInt64 = 0
     var eof = false
@@ -61,7 +59,6 @@ actor NetstackProgress {
     func finishWrite() { finishedWriting = true }
 }
 
-/// CPU time is cumulative for the entire process. Results state that it includes load from other tests.
 struct NetstackResources {
     let cpuSeconds: Double
     let footprint: UInt64?
@@ -73,7 +70,6 @@ struct NetstackResources {
             + Double(usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1_000_000 : 0
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
-        // Darwin task_info requires an integer pointer, so confine rebinding to this call. No external buffer is retained.
         let result = withUnsafeMutablePointer(to: &info) { pointer in
             pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
                 task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
@@ -83,7 +79,6 @@ struct NetstackResources {
     }
 }
 
-/// A deadline for a cancelable public API. Waits until the deadline, then cancels and joins the child Task.
 func netstackDeadline<T: Sendable>(
     _ stage: String, seconds: Int = 60, _ body: @escaping @Sendable () async throws -> T
 ) async throws -> T {
@@ -183,16 +178,15 @@ private enum NetstackTransferPart: Sendable {
     case peer(GoTailnet.Transfer, longestPause: Double, peakFootprint: UInt64)
 }
 
-/// Waits for writes, reads, and Go progress polling together. Only this Task issues queries, keeping Go JSON responses from interleaving.
 @discardableResult
 func netstackExchange(_ gate: Gate, connection: TailnetConnection, stage: String,
                       sendCount: UInt64, receiveCount: UInt64, sendSeed: UInt64 = 1,
                       receiveSeed: UInt64 = 1, transferID: Int? = nil,
                       requireReadAfterFIN: Bool = false, timeoutSeconds: Int = 600) async throws -> NetstackMeasurement {
-    let started = ContinuousClock.now
-    let resources = NetstackResources.sample()
     let progress = NetstackProgress()
     await gate.tool.checkpoint("M6 \(stage) started: sending \(sendCount) bytes, receiving \(receiveCount) bytes")
+    let resources = NetstackResources.sample()
+    let started = ContinuousClock.now
     do {
         let result = try await withThrowingTaskGroup(of: NetstackTransferPart.self) { group in
             defer { group.cancelAll() }
@@ -252,16 +246,18 @@ func netstackExchange(_ gate: Gate, connection: TailnetConnection, stage: String
             var peer: GoTailnet.Transfer?
             var pause = 0.0
             var peak: UInt64 = 0
+            var finished: (at: ContinuousClock.Instant, resources: NetstackResources)?
             for try await part in group {
                 switch part {
                 case .sent(let value): sent = value
                 case .received(let value): received = value
                 case let .peer(value, longestPause, peakFootprint): peer = value; pause = longestPause; peak = peakFootprint
                 }
+                if finished == nil, sent != nil, received != nil { finished = (ContinuousClock.now, NetstackResources.sample()) }
             }
-            return (try #require(sent), try #require(received), try #require(peer), pause, peak)
+            return (try #require(sent), try #require(received), try #require(peer), pause, peak, try #require(finished))
         }
-        let (sent, received, peer, pause, peak) = result
+        let (sent, received, peer, pause, peak, finished) = result
         try #require(sent.count == sendCount && sent.count == peer.received)
         try #require(received.count == receiveCount && received.count == peer.sent)
         try #require(sent.sha256 == peer.receivedSHA256)
@@ -269,9 +265,9 @@ func netstackExchange(_ gate: Gate, connection: TailnetConnection, stage: String
         try #require(peer.state == "complete" && peer.error.isEmpty)
         try #require(pause < 30)
         if requireReadAfterFIN { try #require(await progress.receivedAfterFIN > 0, "Data in the opposite direction must still arrive after FIN") }
-        let seconds = started.duration(to: .now).netstackSeconds
+        let seconds = started.duration(to: finished.at).netstackSeconds
         let rate = Double(sent.count + received.count) / seconds
-        let cpu = NetstackResources.sample().cpuSeconds - resources.cpuSeconds
+        let cpu = finished.resources.cpuSeconds - resources.cpuSeconds
         await gate.tool.checkpoint("M6 \(stage) complete: sent \(sent.count) SHA256=\(sent.sha256), received \(received.count) SHA256=\(received.sha256), hashes match across peers, \(seconds) seconds, \(rate) bytes/second (sum of both directions), longest receive gap \(pause) seconds, process CPU \(cpu) seconds, peak sampled phys_footprint \(peak) bytes")
         await connection.close()
         return .init(seconds: seconds, bytesPerSecond: rate)
@@ -286,13 +282,11 @@ extension Duration {
     var netstackSeconds: Double { Double(components.seconds) + Double(components.attoseconds) / 1e18 }
 }
 
-/// Primes the direct path with a small TCP transfer on the .inProcess device, which does not consume UDP echoes.
 func netstackPrepare(_ gate: Gate, relayed: Bool = false) async throws -> String {
     _ = try await gate.tool.command(.init(cmd: "peerServe", name: "go-peer-a", port: 9_100, timeoutSec: 600), expecting: "peerServe")
     let nodes = try #require(await gate.tool.command(.init(cmd: "nodes"), expecting: "nodes").nodes)
     let fqdn = try #require(nodes.first { $0.nodeKey == gate.peer.key }?.name)
     if relayed {
-        // Block all candidate ports advertised by Go. Keep actual LAN addresses out of the log.
         var ports: Set<UInt16> = []
         try await netstackWait("Go UDP candidates") {
             let status = try await gate.tool.command(.init(cmd: "peerStatus", name: "go-peer-a"), expecting: "peerStatus")

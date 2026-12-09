@@ -1,29 +1,9 @@
-// Compares Swift certificate encoding and signing with Go reference values (the test portion of M7-8).
-//
-// The 22 cases in `Fixtures/acme-fixtures.json` were generated with `tailscale.com/tempfork/acme` and the Go standard library without reading the Swift
-// sources. A different session from the one that wrote the implementation (M7-3) wrote this test. The compared values and methods follow note chapter 7 items 1 and 2 and
-// the Go reference comparison in contract §7.
-//
-// - Compare byte for byte: canonical JWK strings, thumbprints, key authorization, DNS-01 TXT values, and CSR `certificationRequestInfo`.
-// - Compare semantically: decoded JWS protected header members and values. Swift chose the same serialization as Go, so also compare the bytes separately.
-// - Compare signatures by verification. CryptoKit verifies Go signatures, and the Go tool verifies Swift signatures.
-//
-// Sections 1–4 run with the fixtures alone. Section 5 (`GoVerifiesSwiftTests`) runs only with the `acmefixtures` path in `SWIFTAIL_ACMEFIXTURES`
-// (`sh Scripts/build-interop-tools.sh acmefixtures` prints the path).
-//
-// Skipped case: `name-253` in `csrs` is a name that `CertificateDomain` rejects (limit 237), so Swift cannot build a CSR for it through that path.
-// `nameOf253IsRejected` asserts rejection, and `nameOf253InfoViaDERValue` builds the same structure with `DERValue`
-// in the test to compare only the long-form length (`0x82`) encoding with Go's bytes. All other cases are used.
-
 import CryptoKit
 import Foundation
 import Testing
 
 @testable import SwiftailCertificates
 
-// MARK: - Shared support
-
-/// Fixed nonce and fake URL values from the fixtures (acmefixtures section in `Tools/interop/README.md`).
 private enum Constants {
     static let nonce = "AAECAwQFBgcICQoLDA0ODw"
     static let newAccountURL = "https://acme.invalid/new-account"
@@ -42,8 +22,6 @@ private func publicJWK(_ key: OracleKey) -> [String: String] {
 private func isValid(rawSignature: [UInt8], for input: [UInt8], publicKey: P256.Signing.PublicKey) throws -> Bool {
     try publicKey.isValidSignature(P256.Signing.ECDSASignature(rawRepresentation: rawSignature), for: input)
 }
-
-// MARK: - Fixture structure
 
 @Suite("Go reference values: fixture structure")
 struct GoFixtureShapeTests {
@@ -72,8 +50,6 @@ struct GoFixtureShapeTests {
         #expect(y.count == 32 && y.first == 0)
     }
 }
-
-// MARK: - 1. Keys
 
 @Suite("Go reference values: keys (JWK, thumbprints, and PEM)")
 struct GoKeyComparisonTests {
@@ -115,8 +91,6 @@ struct GoKeyComparisonTests {
     }
 }
 
-// MARK: - 2. Key authorization
-
 @Suite("Go reference values: key authorization and DNS-01 TXT")
 struct GoKeyAuthorizationComparisonTests {
     @Test("Key authorization and TXT values match Go byte for byte in all 9 cases")
@@ -133,11 +107,8 @@ struct GoKeyAuthorizationComparisonTests {
     }
 }
 
-// MARK: - 3. JWS
-
 @Suite("Go reference values: JWS")
 struct GoJWSComparisonTests {
-    /// Swift builds a JWS from the request inputs (nonce, url, jwk/kid) read from the fixture's protected header.
     private struct Rebuilt {
         var fixture: OracleJWS
         var jws: JWS
@@ -199,7 +170,6 @@ struct GoJWSComparisonTests {
             let example = fixture.verifiedExample
             #expect(rebuilt.jws.payload == example.payload, "\(Self.label(fixture)): payload")
             #expect(Array((rebuilt.jws.protected + "." + rebuilt.jws.payload).utf8) == Array(fixture.signingInput.utf8), "\(Self.label(fixture)): signingInput")
-            // Fixture consistency: the signing input is `protected.payload`, and POST-as-GET has an empty body string.
             #expect(fixture.signingInput == example.protected + "." + example.payload, "\(Self.label(fixture)): fixture signingInput")
             if fixture.payloadJSON.isEmpty {
                 postAsGet += 1
@@ -232,9 +202,7 @@ struct GoJWSComparisonTests {
             #expect(raw.count == 64, "\(Self.label(fixture)): Go signature is 64 bytes of R ‖ S")
             let input = Array((example.protected + "." + example.payload).utf8)
             #expect(try isValid(rawSignature: raw, for: input, publicKey: publicKey), "\(Self.label(fixture)): Go signature")
-            // Confirm that verification checks the input.
             #expect(try !isValid(rawSignature: raw, for: input + [UInt8(ascii: "x")], publicKey: publicKey), "\(Self.label(fixture)): tampered input")
-            // Verification fails with another key.
             let otherFixture = try #require(fixtures.keys.first { $0.id != fixture.keyID })
             let other = try otherFixture.privateKey().publicKey
             #expect(try !isValid(rawSignature: raw, for: input, publicKey: other), "\(Self.label(fixture)): different key")
@@ -242,11 +210,8 @@ struct GoJWSComparisonTests {
     }
 }
 
-// MARK: - 4. CSR
-
 @Suite("Go reference values: CSR")
 struct GoCSRComparisonTests {
-    /// Go ecdsa-with-SHA256 AlgorithmIdentifier (no parameters).
     private static let ecdsaWithSHA256: [UInt8] = [0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]
 
     @Test("Swift certificationRequestInfo matches Go byte for byte except for the 253-character name")
@@ -254,12 +219,11 @@ struct GoCSRComparisonTests {
         let fixtures = try GoOracle.fixtures()
         var compared = 0
         for csr in fixtures.csrs {
-            guard let domain = CertificateDomain(csr.domain) else { continue }  // The `nameOf253` tests cover the 253-character name.
+            guard let domain = CertificateDomain(csr.domain) else { continue }
             let key = try fixtures.key(csr.keyID).privateKey()
             let request = try CertificateSigningRequest(domain: domain, signedWith: key)
             let goInfo = try #require(GoOracle.bytes(fromHex: csr.certificationRequestInfoHex), "\(csr.name): hex")
             #expect(request.certificationRequestInfo == goInfo, "\(csr.name): certificationRequestInfo bytes")
-            // The first SEQUENCE extracted from the full DER also matches. Signatures vary by run and are excluded from the comparison.
             let parts = try #require(GoOracle.csrParts(request.der), "\(csr.name): outer structure of Swift DER")
             #expect(parts.info.encoded == goInfo, "\(csr.name): info in Swift DER")
             #expect(parts.algorithm.encoded == Self.ecdsaWithSHA256, "\(csr.name): signatureAlgorithm")
@@ -295,13 +259,9 @@ struct GoCSRComparisonTests {
         #expect(csr.domain.utf8.count == 253)
         #expect(CertificateDomain.maximumLength == 237)
         #expect(CertificateDomain(csr.domain) == nil)
-        // The other three names are accepted.
         #expect(fixtures.csrs.filter { CertificateDomain($0.domain) != nil }.count == 3)
     }
 
-    /// Since `CertificateSigningRequest` cannot build a CSR for a 253-character name, build the same structure with `DERValue` in the test.
-    /// This copies the documented CertificateSigningRequest structure (RFC 2986, Go `certRequest`). Bypassing name validation lets the test
-    /// compare only DER long-form lengths (`0x82`) and the encoding of long SAN and CN strings with Go's bytes.
     @Test("253-character name: builds the same structure with DERValue and compares it byte for byte with Go info")
     func nameOf253InfoViaDERValue() throws {
         let fixtures = try GoOracle.fixtures()
@@ -330,14 +290,11 @@ struct GoCSRComparisonTests {
     }
 }
 
-// MARK: - 5. Go verifies Swift output
-
 @Suite(
     "Go reference values: the Go tool verifies Swift output",
     .enabled(if: GoOracle.toolPath != nil, "SWIFTAIL_ACMEFIXTURES is missing, so Go tool verification is skipped"),
     .timeLimit(.minutes(3)))
 struct GoVerifiesSwiftTests {
-    /// Name list: short name, typical name, 63-character label, 237-character limit, and a name with many labels.
     private static let names: [String] = {
         let label63 = String(repeating: "a", count: 63)
         let longest = [label63, String(repeating: "b", count: 63), String(repeating: "c", count: 63), String(repeating: "d", count: 45)].joined(separator: ".")
@@ -353,12 +310,9 @@ struct GoVerifiesSwiftTests {
         #expect((response["error"] as? String)?.isEmpty == false, "\(label): rejection has an explanation")
     }
 
-    /// The fixture key set and keys generated on the spot.
     private static func keys(fresh count: Int) throws -> [P256.Signing.PrivateKey] {
         try GoOracle.fixtures().keys.map { try $0.privateKey() } + (0..<count).map { _ in P256.Signing.PrivateKey() }
     }
-
-    // MARK: Positive control (checks the tool input format)
 
     @Test("Positive control: the tool accepts the fixture's Go examples")
     func toolAcceptsGoFixtures() async throws {
@@ -389,8 +343,6 @@ struct GoVerifiesSwiftTests {
             }
         }
     }
-
-    // MARK: JWS
 
     private struct JWSVariant {
         var name: String
@@ -469,8 +421,6 @@ struct GoVerifiesSwiftTests {
         Self.expectRejected(try await GoOracle.ask("verify-jws", request(url: "https://acme.invalid/authz/2")), "Different URL")
     }
 
-    // MARK: CSR
-
     @Test("Go verifies Swift-generated CSRs for multiple names and keys, and CN, SAN, public key, algorithm, and tag match")
     func goVerifiesSwiftCSR() async throws {
         let keys = try Self.keys(fresh: 20)
@@ -501,7 +451,6 @@ struct GoVerifiesSwiftTests {
         signatureByte[signatureByte.count - 1] ^= 0x01
         Self.expectRejected(try await GoOracle.ask("verify-csr", ["derHex": GoOracle.hexString(signatureByte)]), "Final signature byte")
 
-        // Increment the first character of the name by one (`r`→`s`). The string remains valid PrintableString, so signature verification must reject it.
         var nameByte = request.der
         let start = try #require(nameByte.firstRange(of: Array(name.utf8))?.lowerBound)
         nameByte[start] += 1
@@ -509,8 +458,6 @@ struct GoVerifiesSwiftTests {
 
         Self.expectRejected(try await GoOracle.ask("verify-csr", ["derHex": GoOracle.hexString(Array(request.der.dropLast(4)))]), "Truncated")
     }
-
-    // MARK: Key PEM
 
     @Test("Go reads Swift-written PKCS#8 PEM and obtains the same public key")
     func goParsesSwiftPEM() async throws {
@@ -528,13 +475,10 @@ struct GoVerifiesSwiftTests {
         let key = P256.Signing.PrivateKey()
         let pem = PEM.encode(PEMBlock(label: .privateKey, der: Array(key.derRepresentation)))
         Self.expectOK(try await GoOracle.ask("parse-key", ["pem": pem]), "Before corruption (control)")
-        // Apply the SEC1 label to the PKCS#8 body.
         let wrongLabel = pem.replacingOccurrences(of: "PRIVATE KEY", with: "EC PRIVATE KEY")
         Self.expectRejected(try await GoOracle.ask("parse-key", ["pem": wrongLabel]), "Label and body mismatch")
-        // The closing boundary is missing.
         let truncated = String(pem.dropLast("-----END PRIVATE KEY-----\n".count))
         Self.expectRejected(try await GoOracle.ask("parse-key", ["pem": truncated]), "Missing closing boundary")
-        // Garbage follows the block.
         Self.expectRejected(try await GoOracle.ask("parse-key", ["pem": pem + "garbage\n"]), "Trailing text")
     }
 }

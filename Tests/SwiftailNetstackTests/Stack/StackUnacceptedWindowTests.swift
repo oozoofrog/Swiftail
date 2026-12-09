@@ -3,18 +3,12 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Before an application accepts a connection (while in the listener queue), the receive window is capped at 16KiB. The receive buffer grows to the last written position, so with the window fully
-/// open, a peer could allocate 256KiB per connection with only 1 in-order byte and 1 byte at the end of the window. Acceptance opens the window to the entire buffer.
-/// Contract `docs/contracts/SwiftailNetstack.md` behavior S5, M.
 @Suite("Stack receive window before acceptance")
 struct StackUnacceptedWindowTests {
     static let server = IPEndpoint(address: WireHosts.v4b, port: 443)
-    /// The stack's Window Scale shift.
     static let shift = TCPConnection.ownWindowShift
-    /// Contract behavior M: receive window before acceptance.
     static let unacceptedWindow = 16 * 1024
 
-    /// A remote `peer` with window scaling enabled completes the handshake. The connection stays queued. Returns the peer's next ACK number.
     func handshake(
         _ stack: inout TCPStack, from peer: IPEndpoint, at now: ContinuousClock.Instant
     ) throws -> SequenceNumber {
@@ -29,7 +23,6 @@ struct StackUnacceptedWindowTests {
         return acknowledgment
     }
 
-    /// The peer sends 1 in-order byte, reads the window advertised in the ACK, and sends 1 more byte at the last position in that window. Returns the advertised window.
     func stretchWindow(
         _ stack: inout TCPStack, from peer: IPEndpoint, acknowledgment: SequenceNumber, at now: ContinuousClock.Instant
     ) throws -> Int {
@@ -57,14 +50,12 @@ struct StackUnacceptedWindowTests {
         let listener = try stack.listen(on: 443)
         for index in 0..<32 {
             let now = start + .milliseconds(index * 50)
-            // A peer has 16 slots in the listener queue, so use two addresses.
             let peer = IPEndpoint(address: StackHosts.peer(UInt8(1 + index / 16)), port: UInt16(2_000 + index))
             let acknowledgment = try handshake(&stack, from: peer, at: now)
             let window = try stretchWindow(&stack, from: peer, acknowledgment: acknowledgment, at: now)
             #expect(window < Self.unacceptedWindow)
         }
         #expect(stack.listeners[listener]?.queue.count == 32)
-        // Each connection holds 1 in-order byte and 1 byte at the end of the window.
         #expect(stack.connections.values.allSatisfy {
             $0.connection.readableByteCount == 1 && $0.connection.receiveBuffer.outOfOrderByteCount == 1
         })
@@ -93,7 +84,6 @@ struct StackUnacceptedWindowTests {
             flags: [.ack], payload: [9])
         _ = stack.receive(last.packet, at: now)
         #expect(stack.connections[accepted.connection]?.connection.receiveBuffer.outOfOrderByteCount == 1)
-        // The buffer of a connection held by the application grows to the written position as before.
         #expect(allocatedByteCount(stack) == ReceiveBuffer.defaultCapacity)
     }
 

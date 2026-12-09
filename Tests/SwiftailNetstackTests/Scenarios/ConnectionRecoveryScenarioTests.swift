@@ -1,7 +1,6 @@
 import SwiftailNetstack
 import Testing
 
-/// Expected times are computed from contract R1·R3·R4·F5·F7·F8 and RFC 6298 §5.
 @Suite("Independent connection recovery")
 struct ConnectionRecoveryScenarioTests {
     @Test("Recovers after 1 second from the loss of one SYN, SYN-ACK, or third ACK", arguments: [0, 1, 2])
@@ -46,7 +45,6 @@ struct ConnectionRecoveryScenarioTests {
         let lost = link.transmissions.filter { $0.side == .client && $0.segment.sequenceNumber == lostSequence && !$0.segment.payload.isEmpty }
         #expect(lost.count == 2)
         let retransmission = try #require(lost.last)
-        // With ten segments, the last ACK for the first nine (the ninth, falling short of 2×MSS) is the 40ms delayed ACK in F5, so RTO restarts at 42ms.
         let timerStart = segmentCount == 1 ? start : start + .milliseconds(42)
         #expect(retransmission.time - timerStart == .milliseconds(200))
         #expect(link.elapsed - start == .milliseconds(segmentCount == 1 ? 242 : 284))
@@ -105,7 +103,6 @@ struct ConnectionRecoveryScenarioTests {
         link.policies[0].rules = [.init(matches: { $0.flags == .ack && $0.payload.isEmpty })]
         let start = link.elapsed
         try link.finish(.server)
-        // T6 is 60 seconds, R1 is at most 120 seconds, and R4 allows 15 retransmissions. A normal close cannot be forced for every loss.
         try link.run(for: .seconds(2_000), stallLimit: .seconds(2_000),
                      until: { $0.connections.allSatisfy { $0?.state == .closed } })
         #expect(link.elapsed - start == .seconds(1_920))
@@ -127,7 +124,6 @@ struct ConnectionRecoveryScenarioTests {
         peer = try ScriptedTCPPeer()
         _ = peer.connection.receive(first, at: peer.now)
         let second = peer.segment(sequence: peer.peerStart.advanced(by: 1240), payload: scenarioBytes(1240))
-        // An immediate ACK appears in the receive output for that segment (F5, 2026-11-15).
         #expect(peer.connection.receive(second, at: peer.now).scenarioSegments.map(\.acknowledgmentNumber)
             == [peer.peerStart.advanced(by: 2480)])
         #expect(peer.connection.advance(to: peer.now).scenarioSegments.isEmpty)
@@ -153,7 +149,6 @@ struct ConnectionRecoveryScenarioTests {
     @Test("The third duplicate ACK triggers fast retransmit before RTO, and a partial ACK retransmits the next loss")
     func fastRetransmitAndPartialAcknowledgment() throws {
         var peer = try ScriptedTCPPeer()
-        // The SYN window is unscaled. First advertise a scaled window with a data ACK (RFC 7323 2.2).
         _ = peer.receive(peer.segment())
         let original = peer.connection.write(scenarioBytes(10 * 1240)[...], at: peer.now).outputs.scenarioSegments
         #expect(original.count == 10)
@@ -174,6 +169,35 @@ struct ConnectionRecoveryScenarioTests {
         #expect(peer.connection.nextDeadline == peer.now.advanced(by: .milliseconds(200)))
         _ = peer.receive(peer.segment(acknowledgment: peer.localStart.advanced(by: 12_400)))
         #expect(peer.connection.unacknowledgedSendByteCount == 0)
+    }
+
+    @Test("After an active open with window scaling, three duplicate ACKs for a lost first segment trigger fast retransmit")
+    func activeOpenFirstWindowLoss() throws {
+        var peer = try ScriptedTCPPeer(window: 65_535, scale: 7)
+        let original = peer.connection.write(scenarioBytes(4 * 1240)[...], at: peer.now).outputs.scenarioSegments
+        #expect(original.count == 4)
+        for index in 1...3 {
+            let output = peer.receive(peer.segment(window: 512)).scenarioSegments
+            if index < 3 { #expect(output.isEmpty) }
+            else {
+                #expect(output.first?.sequenceNumber == peer.localStart)
+                #expect(output.first?.payload == original.first?.payload)
+            }
+        }
+        #expect(peer.connection.statistics.duplicateAcknowledgments == 3)
+        #expect(peer.connection.statistics.fastRetransmits == 1)
+    }
+
+    @Test("After an active open, a window change still excludes an ACK from duplicate ACKs", arguments: [UInt8?(7), nil])
+    func activeOpenWindowChange(_ scale: UInt8?) throws {
+        var peer = try ScriptedTCPPeer(window: scale == nil ? 32_768 : 65_535, scale: scale)
+        _ = peer.connection.write(scenarioBytes(4 * 1240)[...], at: peer.now)
+        let windows: [UInt16] = scale == nil ? [32_767, 32_766, 32_765] : [512, 511, 510]
+        for window in windows {
+            #expect(peer.receive(peer.segment(window: window)).scenarioSegments.isEmpty)
+        }
+        #expect(peer.connection.statistics.duplicateAcknowledgments == (scale == nil ? 0 : 1))
+        #expect(peer.connection.statistics.fastRetransmits == 0)
     }
 
     @Test("ACKs that carry data or change the window do not count toward three duplicate ACKs", arguments: [false, true])

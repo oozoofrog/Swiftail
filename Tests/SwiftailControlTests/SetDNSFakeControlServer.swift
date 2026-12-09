@@ -1,11 +1,3 @@
-// Fake control server for `set-dns` tests. Simulates `GET /key`, the `POST /ts2021` upgrade, a Noise IK responder, and a minimal
-// HTTP/2 server over loopback TCP. Accepts registration (`/machine/register`) and state uploads immediately, and sends only headers for the map stream
-// before leaving it open (long poll). The test sets the `set-dns` response.
-//
-// The Noise responder mirrors `NoiseIK` (initiator): `<- s ... -> e, es, s, ss <- e, ee, se`
-// (`docs/protocol-notes/control-transport.md` §4.5). Does not update flow-control windows. The test requests and responses are much smaller than the default window
-// (65,535 bytes).
-
 import CryptoKit
 import Foundation
 import Network
@@ -17,15 +9,11 @@ import SwiftailBase
 @testable import SwiftailHTTP2
 
 final class SetDNSFakeControlServer: Sendable {
-    /// The response to send for `set-dns`.
     enum SetDNSReply: Sendable {
-        /// Responds with this status and body.
         case respond(status: Int, body: [UInt8])
-        /// Leaves the stream open without responding.
         case never
     }
 
-    /// A single HTTP/2 request received by the server.
     struct Request: Sendable {
         var connection: Int
         var stream: UInt32
@@ -39,15 +27,11 @@ final class SetDNSFakeControlServer: Sendable {
 
     private struct State {
         var keyRequests = 0
-        /// If false, answers `/key` with 500 (the client backs off and retries).
         var acceptsConnections = true
         var setDNSReply = SetDNSReply.respond(status: 200, body: Array("{}".utf8))
-        /// Bodies for registration requests in order. Accepts immediately (`MachineAuthorized`) when the list is empty.
         var registerReplies: [[UInt8]] = []
-        /// If true, leaves registration requests unanswered (leaves the stream open). Used by the logout deadline test.
         var registerNeverAnswers = false
         var requests: [Request] = []
-        /// Open map streams (connection number and stream ID). Removed when the client closes them with RST_STREAM.
         var openMapStreams: Set<[UInt32]> = []
         var connections: [NWConnection] = []
         var nextConnection = 0
@@ -55,7 +39,6 @@ final class SetDNSFakeControlServer: Sendable {
 
     private let listener: NWListener
     private let state = Mutex(State())
-    /// The server's static Noise key. Test-only and generated fresh for each run.
     private let serverKey = Curve25519.KeyAgreement.PrivateKey()
 
     init() throws {
@@ -73,8 +56,6 @@ final class SetDNSFakeControlServer: Sendable {
             Task { await self.serve(connection, number: number) }
         }
     }
-
-    // MARK: Test interface
 
     var keyRequests: Int { state.withLock { $0.keyRequests } }
     var requests: [Request] { state.withLock { $0.requests } }
@@ -110,7 +91,6 @@ final class SetDNSFakeControlServer: Sendable {
         for connection in state.withLock({ $0.connections }) { connection.cancel() }
     }
 
-    /// Waits for `condition` to become true. Records a test failure and throws when the deadline expires.
     func wait(
         _ what: String, within duration: Duration = .seconds(20), until condition: (SetDNSFakeControlServer) -> Bool
     ) async throws {
@@ -123,8 +103,6 @@ final class SetDNSFakeControlServer: Sendable {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
-
-    // MARK: Single connection
 
     private func serve(_ connection: NWConnection, number: Int) async {
         var received: [UInt8] = []
@@ -151,12 +129,11 @@ final class SetDNSFakeControlServer: Sendable {
         connection.send(content: Data(response.utf8), completion: .contentProcessed { _ in connection.cancel() })
     }
 
-    /// Runs the Noise responder with the initiation from the upgrade header and sends 101 and response. Closes the connection on failure.
     private func upgrade(_ connection: NWConnection, head: [String]) -> ControlSession? {
         let prefix = "x-tailscale-handshake:"
         guard let line = head.first(where: { $0.lowercased().hasPrefix(prefix) }),
               let initiation = Data(base64Encoded: line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)).map(Array.init),
-              initiation.count == 5 + HandshakeInitiation.payloadSize,
+              initiation.count == 101,
               initiation[2] == NoiseMessageType.initiation
         else {
             connection.cancel()
@@ -195,7 +172,6 @@ final class SetDNSFakeControlServer: Sendable {
         return ControlSession(keys: TransportKeys(send: serverToClient, receive: clientToServer))
     }
 
-    /// A stream collecting the headers and body of one request.
     private struct PendingRequest {
         var headers: [HeaderField]
         var body: [UInt8] = []
@@ -286,7 +262,6 @@ final class SetDNSFakeControlServer: Sendable {
         let block = { (status: Int) in HPACKEncoder.encode([HeaderField(":status", "\(status)")]) }
         switch reply {
         case nil:
-            // Map stream: Send headers only and leave it open.
             send(FrameEncoder.headers(stream, block: block(200), endStream: false, maximumPayloadLength: FrameBuffer.defaultMaximumPayloadLength))
         case .never?:
             break
@@ -295,8 +270,6 @@ final class SetDNSFakeControlServer: Sendable {
             if !body.isEmpty { send(FrameEncoder.data(stream, body[...], endStream: true)) }
         }
     }
-
-    // MARK: Sockets
 
     private func receive(_ connection: NWConnection) async -> [UInt8]? {
         await withCheckedContinuation { continuation in
@@ -310,7 +283,6 @@ final class SetDNSFakeControlServer: Sendable {
         }
     }
 
-    /// Reads HTTP/1.1 headers through the blank line and splits them into lines. Also returns bytes already received after the headers.
     private func readHead(_ connection: NWConnection, buffer: inout [UInt8]) async -> ([String], [UInt8])? {
         let terminator = Array("\r\n\r\n".utf8)
         while true {

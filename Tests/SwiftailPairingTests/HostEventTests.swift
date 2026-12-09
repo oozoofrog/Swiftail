@@ -1,8 +1,3 @@
-// `PairingHost.events` reports paired peer list and offer changes. Events carry only the paired peer, StableID, or offer state and contain no secrets.
-//
-// Apply the netmap directly because a node needs its own FQDN to open an offer. To pair, a single node uses its own address
-// and acts as both joiner and host, as in `Tests/SwiftailLoopbackTests/BridgeTestSupport.swift`.
-
 import CryptoKit
 import Foundation
 import SwiftailControl
@@ -14,7 +9,6 @@ import Testing
 
 @Suite("Host events", .timeLimit(.minutes(1)))
 struct HostEventTests {
-    /// A netmap with only the local node (`rd-mac-1a2b3c4d`, `100.64.0.1`). The user profile lets `whoIs` return the node's own identity.
     private static func netmap() throws -> Netmap {
         let key = "nodekey:" + [UInt8](repeating: 0x11, count: 32).hex
         let selfNode = #"{"ID":1,"StableID":"nStableSelf","Name":"\#(Sample.host).","User":101,"#
@@ -32,7 +26,6 @@ struct HostEventTests {
             controlURL: try #require(URL(string: "http://127.0.0.1:9")))
     }
 
-    /// Creates and passes an empty temporary directory, then removes it when done.
     private static func withDirectory<T>(_ body: (URL) async throws -> T) async throws -> T {
         let directory = Sample.temporaryDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -40,7 +33,6 @@ struct HostEventTests {
         return try await body(directory)
     }
 
-    /// A host on an `.inProcess` node with the netmap applied and no `run()` call. The host can open offers, and `run()` can start listening.
     private static func host(in directory: URL, decide: @escaping @Sendable (PairingRequest) async -> Bool = { _ in false })
         async throws -> PairingHost
     {
@@ -49,14 +41,11 @@ struct HostEventTests {
         return try await PairingHost(node: node, port: Sample.port, storeDirectory: directory.appending(path: "store"), decide: decide)
     }
 
-    /// Reads the stream until it ends.
     private static func drain(_ events: AsyncStream<PairingHost.Event>) async -> [PairingHost.Event] {
         var seen: [PairingHost.Event] = []
         for await event in events { seen.append(event) }
         return seen
     }
-
-    // MARK: Offers
 
     @Test("Opening and closing an offer emits opened and closed. Closing without an open offer emits nothing")
     func openAndClose() async throws {
@@ -81,7 +70,6 @@ struct HostEventTests {
             var events = host.events.makeAsyncIterator()
             let running = Task { try await host.run() }
             defer { running.cancel() }
-            // The timer sleeping for the long-lived offer must wake again for the new short-lived offer.
             _ = try await host.openOffer(lifetime: .seconds(600))
             let offer = try await host.openOffer(lifetime: .seconds(2))
             #expect(await events.next() == .offerChanged(.opened))
@@ -89,15 +77,12 @@ struct HostEventTests {
             #expect(await events.next() == .offerChanged(.expired))
             let lateness = Date().timeIntervalSince(offer.expires)
             #expect((0...0.5).contains(lateness))
-            // Expiration removes the offer, so closing emits no closed event.
             await host.closeOffer()
             _ = try await host.openOffer()
             #expect(await events.next() == .offerChanged(.opened))
         }
     }
 
-    /// Applies the netmap to a running `.inProcess` node and passes it to `body`. The same node receives connections to its own address, so one node
-    /// can complete the entire pairing flow.
     private static func withRunningNode<T>(_ directory: URL, _ body: (TailnetNode) async throws -> T) async throws -> T {
         let node = try TailnetNode(configuration: try configuration(directory), device: .inProcess)
         let stopping = Mutex(false)
@@ -121,14 +106,12 @@ struct HostEventTests {
     func usedPrecedesDecide() async throws {
         try await Self.withDirectory { directory in
             try await Self.withRunningNode(directory) { node in
-                // The decide closure needs to read the host's stream, and the host takes decide at initialization. Pass the stream after initialization.
                 let stream = Mutex<AsyncStream<PairingHost.Event>?>(nil)
                 let seenInDecide = Mutex<[PairingHost.Event]?>(nil)
                 let host = try await PairingHost(
                     node: node, port: Sample.port, storeDirectory: directory.appending(path: "store")
                 ) { _ in
                     guard let events = stream.withLock({ $0 }) else { return false }
-                    // Check that `.used` is read before decide returns. Cancel the read after 5 seconds to bound the wait.
                     let reader = Task {
                         var seen: [PairingHost.Event] = []
                         for await event in events {
@@ -183,8 +166,6 @@ struct HostEventTests {
         }
     }
 
-    // MARK: Paired peer list
-
     @Test("Removing a paired peer emits pairedPeerRemoved. Removing a missing paired peer emits nothing")
     func removes() async throws {
         try await Self.withDirectory { directory in
@@ -207,8 +188,6 @@ struct HostEventTests {
         }
     }
 
-    // MARK: Subscription
-
     @Test("Canceling the consuming Task ends the stream. Subscribing again yields no events")
     func cancellingTheConsumerEndsTheStream() async throws {
         try await Self.withDirectory { directory in
@@ -221,14 +200,11 @@ struct HostEventTests {
             consumer.cancel()
             #expect(await consumer.value.isEmpty)
 
-            // Events cannot reach the ended stream. A new subscription uses the same stream and ends immediately.
             _ = try await host.openOffer()
             var again = host.events.makeAsyncIterator()
             #expect(await again.next() == nil)
         }
     }
-
-    // MARK: Buffer
 
     @Test("Only the 64 newest unread events remain, and the stream ends when the host goes away")
     func bufferLimit() async throws {
@@ -247,8 +223,6 @@ struct HostEventTests {
 }
 
 private extension TailnetNode {
-    /// Creates the engine without registering, applies the netmap, and sets the state to `.running`. The engine loops connections to its own address back
-    /// to the same node.
     func prepareForPairingTesting(_ netmap: Netmap) {
         engine = TailnetEngine(nodeKey: Curve25519.KeyAgreement.PrivateKey(), discoKey: .zero, now: .now, wallClock: Date())
         apply(netmap)

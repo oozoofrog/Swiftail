@@ -9,7 +9,6 @@ struct InteropFailure: Error, CustomStringConvertible {
 
 let wgpeerBinary = ProcessInfo.processInfo.environment["SWIFTAIL_WGPEER"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// A line-delimited JSON boundary for wgpeer. Keys are used only as configuration input and are omitted from diagnostics.
 actor GoPeer {
     struct Configuration: Encodable {
         let privateKey: String
@@ -111,7 +110,6 @@ actor GoPeer {
         return bytes
     }
 
-    /// Fails if any recv arrives during the observation window. Negative verification is also time-limited.
     func expectSilence(for duration: Duration) async throws {
         let deadline = ContinuousClock.now + duration
         while ContinuousClock.now < deadline {
@@ -143,7 +141,6 @@ actor GoPeer {
 
     func diagnostics() -> String {
         pump()
-        // Also redact peer identifiers that wireguard-go derives from part of a public key.
         return String(decoding: log, as: UTF8.self).replacingOccurrences(
             of: #"peer\([^)]*\)"#, with: "peer(test peer)", options: .regularExpression
         )

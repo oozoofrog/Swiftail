@@ -24,6 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift --version
+      - name: Lint
+        run: |
+          command -v swiftlint >/dev/null || brew install swiftlint
+          swiftlint lint --strict
       - name: Build
         run: swift build --build-tests -Xswiftc -warnings-as-errors
       - name: Test

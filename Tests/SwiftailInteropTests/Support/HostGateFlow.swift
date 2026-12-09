@@ -1,9 +1,3 @@
-// Flow for M7 gate (b) 1 and 2 (the `docs/contracts/SwiftailHost.md` contract §7, "Gate (b)" and "How to Run the Gate Tests" below it).
-//
-// A real tailnet (production control server + Let's Encrypt staging) and an account-free environment (testcontrol + pebble) run the same flow. The flow
-// starts a node, waits for a signature if tailnet lock has locked it out, checks cert domains, obtains a certificate, and connects to the same node to check
-// tailnet TLS using the certificate. Results contain only counts, times, Booleans, and state names (no FQDN, tailnet name, addresses, or keys).
-
 import Foundation
 import Network
 import Security
@@ -16,36 +10,24 @@ import Testing
 
 @testable import SwiftailCertificates
 
-/// The flow's inputs.
 struct HostGateFlowInput: Sendable {
     var configuration: NodeConfiguration
-    /// ACME directory URL.
     var directoryURL: URL
-    /// Trust anchor (DER) for ACME directory HTTPS. Uses system roots if nil (the staging server presents a public HTTPS certificate).
     var transportAnchors: [[UInt8]]?
-    /// Test anchor (DER) for verifying the received chain. If nil, skips issuance and checks only gate 1.
     var certificateAnchors: [[UInt8]]?
-    /// Time limit for reaching `.running`.
     var runningTimeout: Duration
-    /// Time limit for the locked node to unlock.
     var signWait: Duration
-    /// Time limit for the first certificate after starting the manager.
     var issueTimeout: Duration
-    /// Called once if the node is locked. The flow waits for unlocking after it returns.
     var onLocked: @Sendable (HostGateLockedContext) async throws -> Void
 }
 
-/// What `onLocked` receives from a locked node.
 struct HostGateLockedContext: Sendable {
-    /// The two values passed to the signing device (both public keys). They are omitted from output and logs.
     let request: TailnetLockStatus.SigningRequest
     let arrival: CertificateArrival
 
-    /// Whether the manager issued its first certificate (always false if there is no issuance stage).
     var certificateArrived: Bool { arrival.value != nil }
 }
 
-/// The manager's first certificate and its timestamp.
 final class CertificateArrival: Sendable {
     private let state = Mutex<(certificate: TailnetCertificate, at: ContinuousClock.Instant)?>(nil)
 
@@ -56,7 +38,6 @@ final class CertificateArrival: Sendable {
     }
 }
 
-/// The part of lock state used in the report (excludes keys and head).
 struct LockSnapshot: Sendable, CustomStringConvertible {
     var mode: TailnetLockStatus.Mode
     var isLockedOut: Bool
@@ -72,27 +53,19 @@ struct LockSnapshot: Sendable, CustomStringConvertible {
     }
 }
 
-/// The flow's result. A nil `failure` means the flow completed (the test checks individual outcomes).
 struct HostGateFlowReport: Sendable {
     var finalState = "starting"
     var runningSeconds: Double?
     var peerCount = 0
     var lockAtRunning: LockSnapshot?
-    // Signing
     var locked = false
     var unlockSeconds: Double?
-    /// A `tailnetLockChanged` event with nil `signingRequest` arrived in the same `run()`.
     var unlockedInSameRun = false
     var lockAfterWait: LockSnapshot?
-    /// Whether the first certificate arrived while locked. False means the node stayed locked and no certificate arrived by the deadline. The outcome is undetermined
-    /// and nil if signing came before issuance, the node was not locked, there was no issuance stage, or the flow started with a stored certificate.
     var issuedWhileLocked: Bool?
-    /// The manager's last failure at unlock (or when the wait ended). It helps determine whether issuance was blocked while locked.
     var failureWhileLocked: String?
-    // Gate 1
     var certDomainCount = 0
     var fqdnInCertDomains = false
-    // Gate 2
     var issuanceSkipped: String?
     var storedCertificateBefore = false
     var issued = false
@@ -104,14 +77,10 @@ struct HostGateFlowReport: Sendable {
     var lifetimeDays: Double?
     var chainCount: Int?
     var chainVerifiesWithAnchors: Bool?
-    /// Started with a stored certificate and presented it without ACME requests or `set-dns`.
     var reusedStored: Bool?
-    // TLS
     var tls: TailnetTLSProbe?
-    /// Whether the peer the server obtained from the bridge is its own node (same `stableID`).
     var tlsOriginIsSelf: Bool?
     var tlsSkipped: String?
-    // Completion
     var failure: String?
     var runFailure: String?
 
@@ -134,7 +103,6 @@ struct HostGateFlowReport: Sendable {
     }
 }
 
-/// Resources opened by the flow. Closes them on success and failure.
 private struct HostGateFlowResources {
     var fqdn: String?
     var manager: Task<Void, any Error>?
@@ -152,7 +120,6 @@ private struct HostGateFlowResources {
     }
 }
 
-/// Runs one flow. Starts the node and stops it at the end. Records failures in `failure` without throwing to preserve the records from earlier stages.
 func runHostGateFlow(_ input: HostGateFlowInput) async -> HostGateFlowReport {
     var report = HostGateFlowReport()
     let node: TailnetNode
@@ -185,7 +152,6 @@ func runHostGateFlow(_ input: HostGateFlowInput) async -> HostGateFlowReport {
 
 private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, recorder: NodeRecorder,
                            report: inout HostGateFlowReport, resources: inout HostGateFlowResources) async throws {
-    // 1. Wait for `.running`. A login request means the auth key was not accepted (the URL is omitted).
     let started = ContinuousClock.now
     var status = await node.status
     while status.state != .running {
@@ -203,13 +169,11 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
     report.peerCount = status.peerCount
     report.lockAtRunning = LockSnapshot(status.tailnetLock)
 
-    // Evaluate gate 1 first because it is independent of lock (issuance is attempted while locked too, and the result is recorded).
     let fqdn = status.fqdn
     resources.fqdn = fqdn
     report.certDomainCount = status.certDomains.count
     report.fqdnInCertDomains = fqdn.map { status.certDomains.contains($0) } ?? false
 
-    // Gate 2 manager. It also runs while waiting for the signature.
     let arrival = CertificateArrival()
     var issuance: (manager: CertificateManager, transport: CountingTransport, setDNS: SetDNSRecorder, started: ContinuousClock.Instant)?
     if report.fqdnInCertDomains, let fqdn, let anchors = input.certificateAnchors {
@@ -241,7 +205,6 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
         report.issuanceSkipped = "No test anchor"
     }
 
-    // 2 and 3. Wait for a signature if locked.
     if let request = status.tailnetLock.signingRequest {
         report.locked = true
         try await input.onLocked(HostGateLockedContext(request: request, arrival: arrival))
@@ -256,7 +219,6 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
         }
         report.unlockSeconds = unlockedAt.map { waiting.duration(to: $0).netstackSeconds }
         report.lockAfterWait = LockSnapshot(await node.status.tailnetLock)
-        // The flow calls `run()` only once, so an unlock event on the same node means it unlocked without a restart.
         let changes = recorder.lockChanges
         if let lockedIndex = changes.firstIndex(where: { $0.signingRequest != nil }) {
             report.unlockedInSameRun = changes[(lockedIndex + 1)...].contains { $0.signingRequest == nil }
@@ -277,7 +239,6 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
     }
     guard let issuance, let anchors = input.certificateAnchors else { return }
 
-    // 5. First certificate.
     while arrival.value == nil, issuance.started.duration(to: .now) < input.issueTimeout {
         try await Task.sleep(for: .milliseconds(200))
     }
@@ -299,7 +260,6 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
         report.reusedStored = issuance.transport.count == 0 && calls.isEmpty
     }
 
-    // 6. Tailnet port 443 → bridge → TLS listener. Connect to the same node and verify using the test anchor.
     guard let address = status.addresses.first(where: \.isIPv4) else {
         report.tlsSkipped = "No IPv4 address for the node"
         return
@@ -317,7 +277,6 @@ private func hostGateSteps(_ input: HostGateFlowInput, node: TailnetNode, record
     }
 }
 
-/// State names without the login URL.
 func stateName(_ state: NodeState) -> String {
     switch state {
     case .starting: "starting"
@@ -327,7 +286,6 @@ func stateName(_ state: NodeState) -> String {
     }
 }
 
-/// Redacts keys, paths, and emails (`redacted`) along with the node's own FQDN and tailnet name from error strings.
 func scrubbed(_ text: String, fqdn: String?) -> String {
     var result = redacted(text)
     if let fqdn, !fqdn.isEmpty {
@@ -340,11 +298,6 @@ func scrubbed(_ text: String, fqdn: String?) -> String {
     return result
 }
 
-/// Attempts a TLS connection to port 443 at the node's own tailnet address from the same process.
-///
-/// A `TailnetConnection` is a byte stream, so OS TLS cannot be layered directly over it. This probe uses a plaintext TCP listener on `127.0.0.1` as a
-/// relay. Each accepted connection forwards bytes over the tailnet via `node.connect`. The TLS client (`NWConnection`) connects to that relay
-/// with the FQDN as the server name. Only test anchors are used to verify the server certificate (no system roots or network fetching).
 struct TailnetTLSProbe: Sendable {
     var handshake = false
     var trustVerified = false
@@ -405,7 +358,6 @@ struct TailnetTLSProbe: Sendable {
     }
 }
 
-/// Plaintext TCP listener on `127.0.0.1`. Connects each accepted connection to `host:443` on the tailnet and forwards bytes in both directions.
 private final class LoopbackRelay: Sendable {
     let port: UInt16
     private let listener: NWListener
@@ -510,7 +462,6 @@ private final class LoopbackRelay: Sendable {
     }
 }
 
-/// Waits for `.ready`. Returns the reason if it fails or times out.
 private func waitUntilReady(_ connection: NWConnection, queue: DispatchQueue, seconds: Int) async -> String? {
     await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
         let once = Mutex<CheckedContinuation<String?, Never>?>(continuation)
@@ -528,7 +479,6 @@ private func waitUntilReady(_ connection: NWConnection, queue: DispatchQueue, se
     }
 }
 
-/// DER from the PEM file's `CERTIFICATE` blocks, in order. Any other block causes a failure.
 func certificateDERs(fromPEM pem: String) throws -> [[UInt8]] {
     let blocks = pem.components(separatedBy: "-----END CERTIFICATE-----").dropLast()
     let ders = try blocks.map { block -> [UInt8] in

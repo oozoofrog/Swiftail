@@ -1,7 +1,3 @@
-// Contract test 4 covers loss and tampering.
-// Recovery after losing a response, stale responses leaving newer handshakes intact, tampered messages leaving state intact,
-// and rejection of source addresses outside AllowedIPs.
-
 import CryptoKit
 import Testing
 
@@ -14,7 +10,7 @@ struct LossAndTamperTests {
         var pair = Pair()
         let packet = pair.packet(from: .alice)
         let first = try pair.alice.send(packet, to: pair.key(.bob), at: t0)
-        _ = try pair.bob.receive(first.datagrams[0], at: t0) // Drop the response.
+        _ = try pair.bob.receive(first.datagrams[0], at: t0)
 
         let retryAt = try #require(pair.alice.nextDeadline)
         let retry = pair.alice.advance(to: retryAt)
@@ -32,7 +28,6 @@ struct LossAndTamperTests {
         let retry = pair.alice.advance(to: retryAt)
         let freshResponse = try pair.bob.receive(retry.datagrams[0], at: retryAt)
 
-        // The old response's receiver index was discarded when the new initiation was made.
         #expect(throws: WireGuardError.unknownPeer) { try pair.alice.receive(staleResponse.datagrams[0], at: retryAt) }
         #expect(pair.alice.peers[pair.key(.bob)]?.pendingHandshake?.localIndex == retry.datagrams[0].uint32(at: 4))
 
@@ -40,7 +35,6 @@ struct LossAndTamperTests {
         #expect(confirm.messageTypes == [4])
         try pair.deliver(confirm, from: .alice, at: retryAt)
 
-        // Replaying the same response is rejected. Its index has already been reassigned to the keypair.
         #expect(throws: WireGuardError.replayed) { try pair.alice.receive(freshResponse.datagrams[0], at: retryAt) }
     }
 
@@ -51,7 +45,6 @@ struct LossAndTamperTests {
         _ = try pair.bob.receive(first.datagrams[0], at: t0)
         #expect(throws: WireGuardError.replayed) { try pair.bob.receive(first.datagrams[0], at: t0 + .seconds(1)) }
 
-        // alice makes a new initiation after 6 seconds. bob rejects it if it consumed an initiation within the preceding 20 ms.
         let retryAt = try #require(pair.alice.nextDeadline)
         let retry = pair.alice.advance(to: retryAt)
         var flooded = pair
@@ -67,7 +60,6 @@ struct LossAndTamperTests {
         let first = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0)
         _ = try pair.bob.receive(first.datagrams[0], at: t0)
 
-        // A peer with the same key leaves the netmap and returns.
         pair.bob.removePeer(pair.key(.alice))
         #expect(throws: WireGuardError.unknownPeer) { try pair.bob.receive(first.datagrams[0], at: t0 + .seconds(1)) }
         pair.bob.addPeer(pair.key(.alice), allowedIPs: allowedIPs)
@@ -87,7 +79,6 @@ struct LossAndTamperTests {
         pair.bob.removePeer(pair.key(.alice))
         #expect(pair.bob.retiredTimestamps.count == 1)
 
-        // Restoring a peer takes it out of the table. Removing a peer that has never handshaken leaves no entry.
         pair.bob.addPeer(pair.key(.alice), allowedIPs: allowedIPs)
         #expect(pair.bob.retiredTimestamps.isEmpty)
         let silent = PublicKey(Curve25519.KeyAgreement.PrivateKey().publicKey)
@@ -95,7 +86,6 @@ struct LossAndTamperTests {
         pair.bob.removePeer(silent)
         #expect(pair.bob.retiredTimestamps.isEmpty)
 
-        // After removing alice and then 1,024 other peers, alice's entry is evicted.
         pair.bob.removePeer(pair.key(.alice))
         let stamp = try #require(pair.bob.retiredTimestamps.first?.timestamp)
         for _ in 0..<Constants.maxRetiredTimestamps {
@@ -112,7 +102,6 @@ struct LossAndTamperTests {
     func retiredTimestampsForgetFirstRetired() throws {
         var pair = Pair()
         let allowedIPs = try #require(pair.bob.peers[pair.key(.alice)]?.allowedIPs)
-        // Fill the table with peers that used far-future timestamps.
         for second in 0..<Int64(Constants.maxRetiredTimestamps) {
             let key = PublicKey(Curve25519.KeyAgreement.PrivateKey().publicKey)
             pair.bob.addPeer(key, allowedIPs: [])
@@ -121,7 +110,6 @@ struct LossAndTamperTests {
         }
         #expect(pair.bob.retiredTimestamps.count == Constants.maxRetiredTimestamps)
 
-        // The record of a normal peer that handshakes and is then removed stays in the table. The earliest removal is evicted.
         let first = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0)
         _ = try pair.bob.receive(first.datagrams[0], at: t0)
         pair.bob.removePeer(pair.key(.alice))
@@ -136,7 +124,6 @@ struct LossAndTamperTests {
     func tamperedInitiation() throws {
         var pair = Pair()
         let initiation = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0).datagrams[0]
-        // Skip mac2 (132..<148) because it is checked only under load. wireguard-go behaves the same way.
         for offset in 0..<132 {
             var tampered = initiation
             tampered[offset] ^= 0x01
@@ -144,7 +131,6 @@ struct LossAndTamperTests {
         }
         #expect(pair.bob.nextDeadline == nil)
         #expect(pair.bob.indexTable.isEmpty)
-        // The original initiation is still accepted because its timestamp has not been consumed.
         #expect(try pair.bob.receive(initiation, at: t0).messageTypes == [2])
     }
 
@@ -177,12 +163,10 @@ struct LossAndTamperTests {
             tampered[offset] ^= 0x04
             #expect(throws: WireGuardError.self) { try pair.bob.receive(tampered, at: t0) }
         }
-        // Truncated transport is also rejected.
         #expect(throws: WireGuardError.self) { try pair.bob.receive(Array(transport.dropLast()), at: t0) }
         #expect(pair.keypairs(of: .bob)?.next != nil)
         #expect(pair.bob.nextDeadline == deadline)
 
-        // The original transport is accepted and confirms next. Receiving it again is a replay.
         #expect(try pair.bob.receive(transport, at: t0).count == 1)
         #expect(pair.keypairs(of: .bob)?.current != nil)
         #expect(throws: WireGuardError.replayed) { try pair.bob.receive(transport, at: t0) }
@@ -195,19 +179,15 @@ struct LossAndTamperTests {
         let spoofed = ipv4Packet(source: "100.64.0.9", destination: Pair.bobAddress, payload: [1])
         let outputs = try pair.alice.send(spoofed, to: pair.key(.bob), at: t0 + .seconds(1))
         #expect(try pair.bob.receive(outputs.datagrams[0], at: t0 + .seconds(1)) == [.rejectedIPPacket(.disallowedSource, from: pair.key(.alice))])
-        // The replay window records it.
         #expect(throws: WireGuardError.replayed) { try pair.bob.receive(outputs.datagrams[0], at: t0 + .seconds(1)) }
 
-        // IPv6 source addresses undergo the same check.
         let v6 = ipv6Packet(source: "fd7a:115c:a1e0::1", destination: "fd7a:115c:a1e0::2", payload: [1, 2])
         let v6Outputs = try pair.alice.send(v6, to: pair.key(.bob), at: t0 + .seconds(1))
         #expect(try pair.bob.receive(v6Outputs.datagrams[0], at: t0 + .seconds(1)) == [.rejectedIPPacket(.disallowedSource, from: pair.key(.alice))])
 
-        // Plaintext that is not an IP packet yields malformed.
         let garbage = try pair.alice.send([0x50, 1, 2, 3], to: pair.key(.bob), at: t0 + .seconds(1))
         #expect(try pair.bob.receive(garbage.datagrams[0], at: t0 + .seconds(1)) == [.rejectedIPPacket(.malformed, from: pair.key(.alice))])
 
-        // Valid packets still get through.
         let good = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0 + .seconds(2))
         #expect(try pair.deliver(good, from: .alice, at: t0 + .seconds(2))[.bob]?.count == 1)
     }
@@ -224,14 +204,12 @@ struct LossAndTamperTests {
         #expect(pair.keypairs(of: .bob)?.next == nil)
     }
 
-    // Regression test for a bug found in the cross-review (GPT-6.1 Sol). Packets that fail the IP check still complete session processing.
     @Test("The responder flushes the queue as soon as a packet from outside AllowedIPs confirms next")
     func stagedPacketsFlushOnRejectedConfirmation() throws {
         var pair = Pair()
         let spoofed = ipv4Packet(source: "100.64.0.9", destination: Pair.bobAddress, payload: [1])
         let initiation = try pair.alice.send(spoofed, to: pair.key(.bob), at: t0)
         let response = try pair.bob.receive(initiation.datagrams[0], at: t0)
-        // Before confirmation, the responder cannot send with the new key, so it queues the packet.
         #expect(try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: t0).isEmpty)
         let transport = try pair.alice.receive(response.datagrams[0], at: t0)
 
@@ -276,13 +254,12 @@ struct InboundIPPacketTests {
     func invalidLengths() {
         var v4 = ipv4Packet(source: "100.64.0.1", destination: "100.64.0.2", payload: [])
         #expect(InboundIPPacket(plaintext: v4) != nil)
-        v4[3] = 21 // total length > actual length
+        v4[3] = 21
         #expect(InboundIPPacket(plaintext: v4) == nil)
-        v4[3] = 19 // total length < header length
+        v4[3] = 19
         #expect(InboundIPPacket(plaintext: v4) == nil)
         #expect(InboundIPPacket(plaintext: Array(v4.prefix(19))) == nil)
 
-        // payload length 0xFFFF + 40 overflows UInt16, but here it is rejected for exceeding the length.
         var v6 = ipv6Packet(source: "::1", destination: "::2", payload: [])
         v6[4] = 0xFF
         v6[5] = 0xFF

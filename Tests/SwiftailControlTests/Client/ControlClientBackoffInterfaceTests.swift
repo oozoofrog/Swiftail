@@ -5,11 +5,8 @@ import Testing
 
 @testable import SwiftailControl
 
-/// Checks that `setNetworkInterface` during backoff (the retry wait in `run()`) reconnects immediately without waiting.
-/// `Tests/SwiftailControlInteropTests/ControlNetworkInterfaceTests.swift` covers reconnecting over a live server connection.
 @Suite("Control client: Interface change during backoff", .timeLimit(.minutes(1)))
 struct ControlClientBackoffInterfaceTests {
-    /// Before the fix, reconnection waited for the backoff to expire (at least 0.72 seconds after the 12th consecutive failure).
     @Test("An interface change during backoff after a failure reconnects immediately without finishing the wait")
     func interfaceChangeInterruptsBackoff() async throws {
         let server = try FailingKeyServer()
@@ -24,7 +21,6 @@ struct ControlClientBackoffInterfaceTests {
         let running = Task { try await client.run() }
         defer { running.cancel() }
 
-        // The wait after the nth consecutive failure is n² × 10ms × [0.5, 1.5). After the 12th attempt, the wait is at least 0.72 seconds.
         try await server.waitForAttempts(12, within: .seconds(30))
         let before = server.attempts
         await client.setNetworkInterface(interface)
@@ -42,7 +38,6 @@ private func loopbackInterface() async -> NWInterface? {
     return nil
 }
 
-/// A loopback server that answers `GET /key` with 500 and closes the connection. Counts accepted connections (one per attempt).
 private final class FailingKeyServer: Sendable {
     private final class Counter: Sendable {
         let value = Mutex(0)

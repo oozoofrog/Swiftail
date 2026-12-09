@@ -1,6 +1,3 @@
-// Contract test 1: HPACK. Uses the examples from RFC 7541 Appendix C verbatim in base-16.
-// Origin: https://www.rfc-editor.org/rfc/rfc7541#appendix-C
-
 import Testing
 
 @testable import SwiftailHTTP2
@@ -21,7 +18,6 @@ struct HPACKIntegerTests {
     @Test("C.1.1: 10 with a 5-bit prefix")
     func tenInFiveBits() throws {
         #expect(encode(10, prefixBits: 5) == [0x0a])
-        // The top 3 bits indicate the representation and have no effect on the value.
         #expect(try decode([0b1110_1010], prefixBits: 5) == 10)
     }
 
@@ -57,7 +53,6 @@ struct HPACKIntegerTests {
     func malformed() {
         #expect(throws: HPACKError.truncated) { try decode([], prefixBits: 5) }
         #expect(throws: HPACKError.truncated) { try decode([0x1f, 0x80], prefixBits: 5) }
-        // Reject integers with endlessly set continuation bits without overflowing.
         #expect(throws: HPACKError.integerOverflow) { try decode([0x1f] + [UInt8](repeating: 0xff, count: 20), prefixBits: 5) }
     }
 }
@@ -69,7 +64,6 @@ struct HPACKRepresentationTests {
         var decoder = HPACKDecoder()
         let block = hex("400a 6375 7374 6f6d 2d6b 6579 0d63 7573 746f 6d2d 6865 6164 6572")
         #expect(try decoder.decode(block) == [HeaderField("custom-key", "custom-header")])
-        // The entry went into dynamic table index 62.
         #expect(try decoder.decode([0xbe]) == [HeaderField("custom-key", "custom-header")])
     }
 
@@ -77,7 +71,6 @@ struct HPACKRepresentationTests {
     func literalWithoutIndexing() throws {
         var decoder = HPACKDecoder()
         #expect(try decoder.decode(hex("040c 2f73 616d 706c 652f 7061 7468")) == [HeaderField(":path", "/sample/path")])
-        // The table is empty.
         #expect(throws: HPACKError.invalidIndex) { try decoder.decode([0xbe]) }
     }
 
@@ -95,7 +88,6 @@ struct HPACKRepresentationTests {
     }
 }
 
-/// Three requests share the dynamic table of one connection. The examples without Huffman coding (C.3) and with it (C.4) yield the same list.
 @Suite("HPACK requests (RFC 7541 C.3, C.4)")
 struct HPACKRequestTests {
     private let first = [
@@ -128,7 +120,6 @@ struct HPACKRequestTests {
     }
 }
 
-/// The connection advertised SETTINGS_HEADER_TABLE_SIZE of 256. The dynamic table fills up and evicts entries.
 @Suite("HPACK responses and table eviction (RFC 7541 C.5, C.6)")
 struct HPACKResponseTests {
     private let first = [
@@ -186,15 +177,14 @@ struct HPACKDecoderRuleTests {
         var decoder = HPACKDecoder()
         #expect(throws: HPACKError.invalidIndex) { try decoder.decode([0x80]) }
         #expect(throws: HPACKError.invalidIndex) { try decoder.decode([0xbe]) }
-        // The end of the static table (61) is valid and 62 belongs to the dynamic table.
         #expect((try? decoder.decode([0xbd])) == [HeaderField("www-authenticate", "")])
     }
 
     @Test("Dynamic table size updates are allowed only at the start of a block and within the advertised limit")
     func tableSizeUpdate() throws {
         var decoder = HPACKDecoder(tableSizeLimit: 256)
-        #expect(try decoder.decode([0x3f, 0xe1, 0x01]) == [])  // 0x20 | 31, 31 + 225 = 256
-        #expect(throws: HPACKError.invalidTableSizeUpdate) { try decoder.decode([0x3f, 0xe2, 0x01]) }  // 257
+        #expect(try decoder.decode([0x3f, 0xe1, 0x01]) == [])
+        #expect(throws: HPACKError.invalidTableSizeUpdate) { try decoder.decode([0x3f, 0xe2, 0x01]) }
         #expect(throws: HPACKError.invalidTableSizeUpdate) { try decoder.decode([0x82, 0x20]) }
         #expect(try decoder.decode([0x20, 0x82]) == [HeaderField(":method", "GET")])
     }
@@ -208,7 +198,7 @@ struct HPACKDecoderRuleTests {
         #expect(throws: HPACKError.invalidIndex) { try decoder.decode([0xbe]) }
 
         var small = HPACKDecoder(tableSizeLimit: 40)
-        _ = try small.decode(hex("400a 6375 7374 6f6d 2d6b 6579 0d63 7573 746f 6d2d 6865 6164 6572"))  // 55 bytes > 40
+        _ = try small.decode(hex("400a 6375 7374 6f6d 2d6b 6579 0d63 7573 746f 6d2d 6865 6164 6572"))
         #expect(throws: HPACKError.invalidIndex) { try small.decode([0xbe]) }
     }
 
@@ -227,10 +217,9 @@ struct HPACKDecoderRuleTests {
     @Test("Exceeding the decoded size limit is an error")
     func headerListLimit() throws {
         var decoder = HPACKDecoder(headerListSizeLimit: 100)
-        // One entry is 73 bytes = 1 name byte + 40 value bytes.
         var block: [UInt8] = [0x40, 0x01, 0x61, 40] + [UInt8](repeating: 0x62, count: 40)
         #expect(try decoder.decode(block).count == 1)
-        block += [0xbe]  // Refer to the same entry again. 146 > 100.
+        block += [0xbe]
         #expect(throws: HPACKError.headerListTooLarge) { try decoder.decode(block) }
     }
 }

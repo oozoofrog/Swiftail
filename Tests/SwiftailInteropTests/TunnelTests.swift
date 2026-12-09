@@ -48,7 +48,6 @@ struct TunnelTests {
             await gate.tool.checkpoint("M5 udp and tcp: verified echo payload and SYN-ACK")
 
             _ = try await gate.tool.command(.init(cmd: "startCapture", name: "go-peer-a"), expecting: "captureStarted")
-            // First verify that the capture sees normal UDP, so zero service IP packets is meaningful evidence.
             try await gate.echo(port: 43502, payload: [0x4d, 0x35, 0x02])
             try await waitForTunnel("capture positive control") {
                 let capture = try await gate.tool.command(.init(cmd: "captureStatus", name: "go-peer-a", port: 43502), expecting: "captureStatus")
@@ -103,7 +102,6 @@ struct TunnelTests {
                 #expect(reset.source == service && reset.destination == local && reset.sourcePort == 53)
                 #expect(reset.flags == 0x14 && reset.sequence == 0 && reset.acknowledgement == 0)
             }
-            // Confirm that the capture read through the subsequent normal packet before checking for absence across the whole capture.
             try await gate.echo(port: 43503, payload: [0x4d, 0x35, 0x03])
             try await waitForTunnel("capture follow-up boundary") {
                 let capture = try await gate.tool.command(.init(cmd: "captureStatus", name: "go-peer-a", port: 43503), expecting: "captureStatus")
@@ -259,7 +257,6 @@ struct TunnelTests {
                     && (after.derpConnections ?? 0) > (before.derpConnections ?? 0)
                     && (after.stunRequests ?? 0) > (before.stunRequests ?? 0)
             }
-            // An echo must still arrive with UDP blocked to demonstrate data-plane recovery through the new DERP connection.
             let peerStatus = try await gate.tool.command(.init(cmd: "peerStatus", name: "go-peer-a"), expecting: "peerStatus")
             let peerPorts = Set((peerStatus.selfAddrs ?? []).compactMap(IPEndpoint.init).map(\.port))
             #expect(!peerPorts.isEmpty)
@@ -377,8 +374,6 @@ private func withTunnelLab(_ body: (GoTailnet, URL, URL) async throws -> Void) a
     }
 }
 
-
-/// Starts with a DNS-enabled control map. The tool's name suffix alone does not create DNSConfig.
 private func withTunnelGate(_ body: (Gate) async throws -> Void) async throws {
     try await withTunnelLab { tool, root, control in
         _ = try await tool.command(.init(cmd: "setMagicDNS", enabled: true), expecting: "magicDNS")
@@ -457,7 +452,6 @@ private func normalizedDNSName(_ name: String) -> String {
     (name.hasSuffix(".") ? name : name + ".").lowercased()
 }
 
-/// Reads RFC 1035 header, question, and RR boundaries independently. Does not use the library's DNS codec.
 private struct TunnelDNS {
     struct Record {
         let type: UInt16

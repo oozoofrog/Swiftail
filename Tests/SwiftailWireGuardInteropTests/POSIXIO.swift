@@ -1,8 +1,6 @@
 import Darwin
 import Foundation
 
-/// Confines POSIX address reinterpretation and buffer pointers to this file. The kernel API requires pointers.
-/// All pointers live only within synchronous calls, and the owning actor serializes access to file descriptors.
 final class LoopbackSocket {
     private var descriptor: Int32
     let port: UInt16
@@ -89,7 +87,6 @@ func makeNonblocking(_ fd: Int32) throws {
     }
 }
 
-/// Also reads Pipe without blocking so the Go process does not stall when its log fills the pipe.
 func readAvailable(_ handle: FileHandle) throws -> Data {
     var bytes = [UInt8](repeating: 0, count: 65_536)
     let count = bytes.withUnsafeMutableBytes { Darwin.read(handle.fileDescriptor, $0.baseAddress, $0.count) }
@@ -108,7 +105,6 @@ private func posixFailure(_ operation: String) -> InteropFailure {
     InteropFailure("\(operation): errno=\(errno)")
 }
 
-/// Prevents a race between exit and a write from sending SIGPIPE to the test process.
 func suppressBrokenPipe(_ fd: Int32) throws {
     guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0 else { throw posixFailure("F_SETNOSIGPIPE") }
 }

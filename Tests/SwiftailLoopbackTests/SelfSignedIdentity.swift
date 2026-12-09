@@ -1,6 +1,3 @@
-// A self-signed certificate and TLS identity created within the test. Uses no keychain (the same path as the snippet in contract §6:
-// `SecKeyCreateWithData` → `SecCertificateCreateWithData` → `SecIdentityCreate`). Each test generates and discards a fresh key.
-
 import CryptoKit
 import Foundation
 import Network
@@ -9,7 +6,6 @@ import Security
 enum SelfSignedIdentity {
     struct Failure: Error {}
 
-    /// The TLS identity for a P-256 self-signed certificate with `CN=localhost`.
     static func make() throws -> SecIdentity {
         let key = P256.Signing.PrivateKey()
         let certificate = try certificateDER(for: key)
@@ -23,7 +19,6 @@ enum SelfSignedIdentity {
         return identity
     }
 
-    /// TLS options for the listener.
     static func serverOptions(_ identity: SecIdentity) throws -> NWProtocolTLS.Options {
         let tls = NWProtocolTLS.Options()
         guard let secIdentity = sec_identity_create(identity) else { throw Failure() }
@@ -31,14 +26,11 @@ enum SelfSignedIdentity {
         return tls
     }
 
-    /// The test's TLS client. Skips certificate verification (the certificate is created within the test).
     static func clientOptions() -> NWProtocolTLS.Options {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, _, complete in complete(true) }, .global())
         return tls
     }
-
-    // MARK: DER
 
     private static let ecdsaWithSHA256: [UInt8] = [0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02]
     private static let ecPublicKey: [UInt8] = [0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01]

@@ -1,10 +1,3 @@
-// Argon2i (RFC 9106) tests.
-//
-// Origin
-// - RFC 9106 §5.2 Argon2i test vector (t=3, m=32 KiB, p=4, T=32, with a secret key and associated data) and H0 (Pre-hashing digest)
-// - `Vectors/argon2i-go.json` contains output from golang.org/x/crypto v0.58.0 `argon2.Key`. `Tools/interop/cmd/argon2fixtures` generates it.
-//   The last entry uses the exact parameters of the Tailnet Lock disablement secret, and the tool also checks it against `tka.DisablementKDF`.
-
 import Foundation
 import Testing
 
@@ -40,10 +33,8 @@ private func describe(_ v: GoArgon2Vectors.Vector) -> String {
     "t=\(v.iterations) m=\(v.memoryKiB) p=\(v.parallelism) T=\(v.output.count / 2) |P|=\(v.password.count / 2) |S|=\(v.salt.count / 2)"
 }
 
-/// The parameters for the Tailnet Lock disablement secret (tailscale.com/tka/state.go `DisablementKDF`) fill 16 MiB of memory.
 private let tkaMemoryKiB: UInt32 = 16 * 1024
 
-/// The Go tool used to generate fresh comparison values. Supply the path printed by `sh Scripts/build-interop-tools.sh argon2fixtures`.
 private let argon2FixturesBinary = ProcessInfo.processInfo.environment["SWIFTAIL_ARGON2FIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 
 @Suite("Argon2i")
@@ -134,7 +125,6 @@ struct Argon2iTests {
         #expect(throws: CryptoError.invalidLength) { try derive(length: 3) }
         #expect(throws: CryptoError.invalidLength) { try derive(length: 0) }
         #expect(throws: CryptoError.invalidLength) { try derive(length: -1) }
-        // Boundary values are accepted.
         #expect((try? derive(m: 32, p: 4))?.count == 32)
         #expect((try? derive(m: 8, p: 1, length: 4))?.count == 4)
         #expect((try? Argon2i.derive(password: [], salt: [], iterations: 1, memoryKiB: 8, parallelism: 1, outputByteCount: 4))?.count == 4)

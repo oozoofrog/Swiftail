@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Stack duties when ending connections: local address changes, remote address owner changes, listener closure, application-released connections, and old IDs.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S5·S9, X10, and test 11.
 @Suite("Stack connection termination")
 struct StackRemovalTests {
     static let server = IPEndpoint(address: WireHosts.v4b, port: 443)
@@ -21,25 +19,21 @@ struct StackRemovalTests {
         #expect(pair.client.connection(v4.client) == nil)
         #expect(pair.client.connection(v6.client) != nil)
         #expect(pair.client.write([1], to: v4.client, at: pair.now) == (0, []))
-        // Packets arriving at that address are no longer local.
         _ = pair.write([1, 2], to: v4.server, from: .server)
         try pair.deliver()
         #expect(pair.clientDrops == [.notForUs])
         expectStackInvariants(pair.client)
     }
 
-    /// Before the fix, there was no call to abort a closing connection that the application released with `close`, so node shutdown discarded it without RST.
     @Test("Abort all: emit one RST each for application-held, released with close but still closing, and queued connections, then clear them without events")
     func abortAllResetsEveryConnection() throws {
         var pair = StackPair()
         let listener = try pair.server.listen(on: 443)
         let held = try pair.open(listener: listener)
         let closing = try pair.open(listener: listener)
-        // One connection the server has not accepted (it stays queued).
         let queued = try pair.client.connect(to: Self.server, at: pair.now)
         pair.collect(queued.outputs, from: .client)
         try pair.deliver()
-        // A connection closed by the client: FIN went out, but the connection is still closing because the peer has yet to receive it.
         let closeOutputs = pair.client.close(closing.client, at: pair.now)
         #expect(closeOutputs.segments.contains { $0.flags.contains(.fin) })
 
@@ -101,7 +95,6 @@ struct StackRemovalTests {
         let (queuedClient, outputs) = try pair.client.connect(to: Self.server, at: pair.now)
         pair.collect(outputs, from: .client)
         try pair.deliver()
-        // One opening connection: the client's final ACK is lost.
         let (_, synOutputs) = try pair.client.connect(to: Self.server, at: pair.now)
         let syn = try #require(synOutputs.packets.first)
         _ = pair.server.receive(syn, at: pair.now)
@@ -135,7 +128,6 @@ struct StackRemovalTests {
         _ = pair.write([1, 2, 3], to: ids.client, from: .client)
         pair.collect(pair.client.close(ids.client, at: pair.now), from: .client)
         try pair.run(for: .seconds(1))
-        // Data arriving after close gets RST (SHLD-3), but the server gets no event because the connection was released.
         #expect(pair.serverEvents == eventsBefore)
         #expect(pair.server.connections.isEmpty)
         #expect(pair.server.read(upTo: 10, from: ids.server, at: pair.now) == ([], []))

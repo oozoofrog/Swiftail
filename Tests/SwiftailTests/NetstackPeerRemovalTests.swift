@@ -3,10 +3,6 @@ import SwiftailBase
 import Testing
 @testable import Swiftail
 
-/// Tests connections whose address owner changes (contract `docs/contracts/SwiftailNetstack.md` behaviors X10·S9·N7, unit test 15).
-///
-/// A connection to a peer remains in progress because the SYN does not go out. The node still compares the owner and drops it using the same path as for an established connection
-/// (`TCPStack.removeConnections(toRemoteAddress:)` disregards connection state). Test changes to the node's own address with established connections.
 @Suite("Node TCP address ownership changes", .timeLimit(.minutes(1)))
 struct NetstackPeerRemovalTests {
     private typealias Support = NetstackTestSupport
@@ -55,14 +51,12 @@ struct NetstackPeerRemovalTests {
         ]
         try await Support.withRunningNode(try WhoIsTestSupport.netmap(peers: [owner, heir])) { node in
             let address = try #require(IPAddress("100.64.0.2"))
-            // A netmap in which the owner's key (the lower node ID) will expire soon. The owner stays the same, so applying this map leaves the connection intact.
             var expiring = owner
             expiring.keyExpiry = Date().addingTimeInterval(2)
             await node.apply(try WhoIsTestSupport.netmap(peers: [expiring, heir]))
             let connector = try await Self.pendingConnect(node)
             #expect(await node.ownerViews(of: address).identity == "nStableLow")
 
-            // Check until the expiration time passes and the engine changes the peer. Throughout, whoIs returns the owner held by the stack.
             try await Support.waitUntil("Key expiration was processed") {
                 let views = await node.ownerViews(of: address)
                 #expect(views.identity == views.stackOwner.flatMap { stableIDs[$0.description] })
@@ -104,7 +98,6 @@ struct NetstackPeerRemovalTests {
 }
 
 extension TailnetNode {
-    /// Returns the `whoIs` result (`StableID`) and the key the stack holds as the address owner in one actor execution.
     func ownerViews(of address: IPAddress) -> (identity: String?, stackOwner: NodePublicKey?) {
         (whoIs(address)?.stableID, netstack?.addressOwners[address])
     }

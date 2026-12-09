@@ -2,15 +2,12 @@ import SwiftailBase
 import SwiftailNetstack
 import Testing
 
-/// Drives two connections without sockets or real waits. The next unit can also use `open`, `write`, `read`, and `run`.
-/// Collects ACKs with `advance` after feeding the entire batch that arrived at the same time (contract T·F5·N4).
 struct LinkSimulator {
     enum Side: Int, CaseIterable, Sendable {
         case client, server
         var peer: Side { self == .client ? .server : .client }
     }
 
-    /// Send ordinals for each direction start at 1 with SYN. Ordinals in `rules` count only matching segments.
     struct Policy: Sendable {
         var delay: Duration = .milliseconds(1)
         var lossPercent = 0
@@ -25,7 +22,6 @@ struct LinkSimulator {
         var matches: @Sendable (TCPSegment) -> Bool
         fileprivate var count = 0
 
-        // In Swift 6.3 or earlier, the memberwise initializer is fileprivate because of fileprivate properties, so define it explicitly.
         init(occurrences: Set<Int> = [1], matches: @escaping @Sendable (TCPSegment) -> Bool) {
             self.occurrences = occurrences
             self.matches = matches
@@ -65,7 +61,6 @@ struct LinkSimulator {
         var segment: TCPSegment
     }
 
-    /// The advertised window actually delivered to the sender, applying RFC 9293 WL1 and WL2 independently.
     private struct Window {
         var sequence: SequenceNumber
         var acknowledgment: SequenceNumber
@@ -155,12 +150,10 @@ struct LinkSimulator {
         try emit(connections[side.rawValue]?.abort() ?? [], from: side)
     }
 
-    /// Uses the same arrival and ACK batching rules when a test injects arbitrary segments directly into the link.
     mutating func inject(_ segment: TCPSegment, from side: Side) {
         schedule(segment, from: side, delay: .zero)
     }
 
-    /// Runs application calls at each step. The completion condition must include acknowledgment to avoid jumping to an idle timer.
     mutating func run(for limit: Duration, stallLimit: Duration = .seconds(480),
                       application: (inout LinkSimulator) throws -> Void = { _ in },
                       until done: (LinkSimulator) -> Bool) throws {
@@ -189,7 +182,6 @@ struct LinkSimulator {
         }
     }
 
-    /// Runs all timers up to a specified time. Used for virtual application waits.
     mutating func advance(by duration: Duration) throws {
         let end = now.advanced(by: duration)
         var steps = 0
@@ -304,7 +296,6 @@ struct LinkSimulator {
     }
 
     private mutating func random() -> UInt64 {
-        // SplitMix64: seed 0 is valid, and the same integer sequence is produced on every platform.
         randomState &+= 0x9E37_79B9_7F4A_7C15
         var value = randomState
         value = (value ^ (value >> 30)) &* 0xBF58_476D_1CE4_E5B9

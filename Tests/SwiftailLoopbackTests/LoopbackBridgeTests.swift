@@ -7,9 +7,6 @@ import Testing
 @testable import Swiftail
 @testable import SwiftailLoopback
 
-/// Tests the loopback bridge (contract `docs/contracts/SwiftailHost.md` behavior B, unit test 13).
-///
-/// The tailnet side is one node's connection to itself, and the loopback side is a plaintext `NWListener` in the test with the bridge's protocol installed.
 @Suite("Loopback bridge: forwarding and disconnection", .timeLimit(.minutes(2)))
 struct LoopbackBridgeTests {
     private typealias Support = BridgeTestSupport
@@ -25,8 +22,6 @@ struct LoopbackBridgeTests {
             try await body(node, bridge, server, stop)
         }
     }
-
-    // MARK: Forwarding (behaviors B3·B4)
 
     @Test("Delivers bytes intact in both directions (4MiB each, compared by hash)")
     func bytesFlowBothWays() async throws {
@@ -85,7 +80,6 @@ struct LoopbackBridgeTests {
         }
     }
 
-    /// If the write does not wait for the bridge to take the chunk (reads lack backpressure), the caller never blocks and everything is accepted.
     @Test("If the loopback server does not read, writes on the tailnet side block. Once it resumes reading, everything arrives intact")
     func slowLoopbackStopsTailnet() async throws {
         try await Self.withBridge { node, bridge, server, _ in
@@ -151,8 +145,6 @@ struct LoopbackBridgeTests {
         }
     }
 
-    // MARK: Disconnection (behavior B5, first adopter review result 7)
-
     @Test("If the tailnet side resets, the loopback server's read ends with an error instead of a clean EOF")
     func tailnetResetResetsLoopback() async throws {
         try await Self.withBridge { node, bridge, server, _ in
@@ -216,7 +208,6 @@ struct LoopbackBridgeTests {
         }
     }
 
-    /// The loopback connection breaks after FIN has already ended the read direction (loopback → tailnet). Only the write result can reveal it.
     @Test("If the tailnet side keeps writing after the loopback server fully closes, the tailnet side disconnects with reset")
     func writesAfterLoopbackClosedResetTailnet() async throws {
         try await Self.withBridge { node, bridge, server, _ in
@@ -248,8 +239,6 @@ struct LoopbackBridgeTests {
             #expect(await Support.error { try await link.client.read() } == .reset)
         }
     }
-
-    // MARK: Failure before connecting (behavior B1)
 
     @Test("A port with no listener and port 0 yield loopbackUnavailable and reset the tailnet connection")
     func noListener() async throws {
@@ -304,8 +293,6 @@ struct LoopbackBridgeTests {
         }
     }
 
-    // MARK: Helpers
-
     private static func expectReset(_ received: PeerConnection.Received, sourceLocation: SourceLocation = #_sourceLocation) {
         guard case .failed(_, let error) = received else {
             Issue.record("The loopback server's read did not end with an error: \(received)", sourceLocation: sourceLocation)
@@ -321,18 +308,10 @@ struct LoopbackBridgeTests {
     }
 }
 
-/// Criteria for backpressure tests.
-///
-/// The bridge holds 64KiB per direction. Further data can fit in the tailnet connection's send buffer and receive window (256KiB each),
-/// and in `NWConnection`'s buffers and the kernel's loopback TCP buffers. Without backpressure, all the data sent is accepted. On macOS in 2026-11, the amount accepted before blocking was
-/// 1.2~1.7MiB.
 enum BackpressureProbe {
-    /// The amount to send. All of it is accepted if writing never blocks.
     static let attempt = 16 << 20
-    /// The upper bound on the amount accepted when writing blocks.
     static let bound = 8 << 20
 
-    /// Returns `progress` once it stays unchanged for 300ms (writing has blocked). If it does not block within 20 seconds, returns the value at that point.
     static func stalled(_ progress: () -> Int) async throws -> Int {
         var last = -1
         var stableSince = ContinuousClock.now

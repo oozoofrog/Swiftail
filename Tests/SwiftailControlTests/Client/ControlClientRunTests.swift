@@ -9,7 +9,6 @@ struct ControlClientRunTests {
     func runAfterCancellation() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-run-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: directory) }
-        // A port with no listener. If the second run() is accepted, it keeps retrying the connection and never returns.
         let client = ControlClient(
             configuration: .init(serverURL: try #require(URL(string: "http://127.0.0.1:1")), hostname: "rd-mac-1a2b3c4d"),
             identityStore: NodeIdentityStore(directory: directory)

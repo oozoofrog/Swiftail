@@ -1,6 +1,3 @@
-// HPACK static and Huffman code tables, and padding rules for Huffman decoding (RFC 7541 §5.2).
-// The table values come from comparing Appendices A and B with the Go `hpack` tables. Check the structure and representative values here.
-
 import Testing
 
 @testable import SwiftailHTTP2
@@ -23,7 +20,7 @@ struct HPACKTableTests {
         let codes = HPACKHuffmanTable.codes
         #expect(codes.count == 257)
         #expect(codes[Int(UInt8(ascii: "a"))].bits == 0x3 && codes[Int(UInt8(ascii: "a"))].bitCount == 5)
-        #expect(codes[Int(UInt8(ascii: "/"))].bits == 0x18 && codes[Int(UInt8(ascii: "/"))].bitCount == 6)  // Example from Appendix B of the original
+        #expect(codes[Int(UInt8(ascii: "/"))].bits == 0x18 && codes[Int(UInt8(ascii: "/"))].bitCount == 6)
         #expect(codes[HPACKHuffmanTable.endOfString].bits == 0x3fff_ffff && codes[HPACKHuffmanTable.endOfString].bitCount == 30)
     }
 
@@ -44,7 +41,6 @@ struct HPACKHuffmanTests {
     func everySymbol() throws {
         for symbol in 0..<256 {
             let code = HPACKHuffmanTable.codes[symbol]
-            // Expand the code into bits and pad with 1s to form bytes.
             var bits = (0..<Int(code.bitCount)).map { code.bits >> UInt32(Int(code.bitCount) - 1 - $0) & 1 }
             while bits.count % 8 != 0 { bits.append(1) }
             let bytes = stride(from: 0, to: bits.count, by: 8).map { start in
@@ -56,10 +52,10 @@ struct HPACKHuffmanTests {
 
     @Test("Padding uses only 1s and is at most 7 bits")
     func padding() throws {
-        #expect(try decode([0x1f]) == Array("a".utf8))  // 00011 + padding 111
-        #expect(throws: HPACKError.invalidHuffman) { try decode([0x18]) }  // Padding 000
-        #expect(throws: HPACKError.invalidHuffman) { try decode([0x1e]) }  // Padding 110
-        #expect(throws: HPACKError.invalidHuffman) { try decode([0x1f, 0xff]) }  // 11 bits of padding
+        #expect(try decode([0x1f]) == Array("a".utf8))
+        #expect(throws: HPACKError.invalidHuffman) { try decode([0x18]) }
+        #expect(throws: HPACKError.invalidHuffman) { try decode([0x1e]) }
+        #expect(throws: HPACKError.invalidHuffman) { try decode([0x1f, 0xff]) }
     }
 
     @Test("EOS in the string is an error")

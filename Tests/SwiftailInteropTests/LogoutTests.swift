@@ -1,8 +1,3 @@
-// Logout gate (testcontrol) covering the interop item under "Tests and Gates" in "Logout" in the `docs/contracts/SwiftailHost.md` contract.
-//
-// The counterpart is the `tailnet` tool. The testcontrol copy treats registration with a past `Expiry` as expiration of that node key (README "testcontrol Copy").
-// Send the Go peer's (go-peer-b) logout to the same server and compare the two requests.
-
 import Foundation
 import Swiftail
 import Testing
@@ -10,7 +5,6 @@ import Testing
 @Suite("Logout gate with testcontrol", .enabled(if: tailnetBinary != nil, "Skipping the logout gate because SWIFTAIL_TAILNET is missing"),
        .serialized, .timeLimit(.minutes(5)))
 struct LogoutGateTests {
-    /// Go `time.Unix(123, 0)`.
     private static let logoutExpiry = "1970-01-01T00:02:03Z"
 
     @Test("After logOut(), the server expires the node key (the request has the same form as Go logout), and another peer receives that expiry. Calling run() again with the same state directory registers a new key, then ends with nodeKeyExpired")
@@ -31,7 +25,6 @@ struct LogoutGateTests {
             _ = try await tool.command(.init(cmd: "addPeer", name: "go-peer-a"), expecting: "peer")
             let configuration = NodeConfiguration(stateDirectory: directory, hostname: "rd-mac-1a2b3c4d", controlURL: controlURL)
 
-            // 1. Register, reach running, and stop (app order: cancel run() → wait for it to finish → logOut()).
             let node = try TailnetNode(configuration: configuration)
             run = Task { try await node.run() }
             let addresses = try await running(node)
@@ -43,7 +36,6 @@ struct LogoutGateTests {
             run = nil
             await tool.checkpoint("Logout: stopped run() after registration and running")
 
-            // 2. Log out.
             try await node.logOut()
             let afterLogout = try #require(await tool.command(.init(cmd: "nodes"), expecting: "nodes").nodes)
             #expect(afterLogout.first { $0.nodeKey == key }?.keyExpiry == Self.logoutExpiry, "The node key appears expired on the server")
@@ -58,7 +50,6 @@ struct LogoutGateTests {
             #expect(swift.signature == "none")
             await tool.checkpoint("Logout: server keyExpiry \(Self.logoutExpiry), one request")
 
-            // 3. As seen by another peer (Go), the node stays in the netmap with the key expiring at that time.
             let deadline = ContinuousClock.now + .seconds(20)
             var seen: GoTailnet.Event.Node?
             while seen == nil {
@@ -71,7 +62,6 @@ struct LogoutGateTests {
             }
             await tool.checkpoint("Logout: go-peer-a saw node keyExpiry \(seen?.keyExpiry ?? ""), expired \(seen?.expired.map(String.init) ?? "none")")
 
-            // 4. Send the Go peer's logout to the same server and compare requests.
             _ = try await tool.command(.init(cmd: "addPeer", name: "go-peer-b"), expecting: "peer")
             let loggedOut = try await tool.command(.init(cmd: "peerLogout", name: "go-peer-b"), expecting: "peerLogout")
             let all = try #require(await tool.command(.init(cmd: "lockRegistrations"), expecting: "lockRegistrations").registrations)
@@ -83,9 +73,6 @@ struct LogoutGateTests {
             #expect(go.signature == swift.signature)
             await tool.checkpoint("Logout: Go request expiry \(go.expiry), auth \(go.auth), BackendState \(loggedOut.backendState ?? "")")
 
-            // 5. Call run() again with the same state directory. The identity file is unchanged (local file cleanup is the app's responsibility, and the app does not take this path).
-            //    This is for the record. When a key is rotated, testcontrol clones the old node and copies the expiry time too, so the new key also appears expired
-            //    and the run ends with nodeKeyExpired. A production server may behave differently (contract "Decisions Made During Implementation").
             let again = try TailnetNode(configuration: configuration)
             let rerun = Task { () async -> Result<Void, NodeError> in
                 do throws(NodeError) {
@@ -95,7 +82,6 @@ struct LogoutGateTests {
                     return .failure(error)
                 }
             }
-            // If it has not finished, stop it at 60 seconds and let the result check below record the failure.
             let watchdog = Task {
                 try? await Task.sleep(for: .seconds(60))
                 rerun.cancel()

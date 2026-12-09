@@ -5,13 +5,9 @@ import Testing
 @Suite("M3 public TailnetNode Go interop", .enabled(if: tailnetBinary != nil,
     "Skipping M3 gate tests because SWIFTAIL_TAILNET is missing"), .timeLimit(.minutes(4)))
 struct SwiftailInteropTests {
-    // M4: The Swift node opens a UDP socket and advertises endpoints, so Go now sees a direct path (magicsock contract
-    // "M4 Gate" 2(a)). M3's "curAddr is empty" no longer holds. Go chooses among the endpoints Swift advertises (loopback, LAN)
-    // based on lower latency, so this test does not check which address it picks.
     @Test("Gate 1: after registration and running, Go sees a direct UDP path (M4)")
     func registrationAndDirectPath() async throws {
         try await withGate { gate in
-            // Check the path after actual traffic. Presence in the peer list alone is insufficient.
             try await gate.echo(payload: [0x01, 0x02, 0x03])
             let deadline = ContinuousClock.now + .seconds(20)
             while true {
@@ -69,7 +65,6 @@ struct SwiftailInteropTests {
             let forbidden: @Sendable (ReceivedPacket) -> Bool = {
                 $0.proto == number && $0.destinationPort == closed && (proto == "udp" || $0.flags & 0x12 == 2)
             }
-            // Observe an allowed packet first to verify that the path works in both directions.
             try await gate.sendFromGo(proto: proto, port: open, payload: [0x40])
             let first = try await gate.packet("\(proto) first allowed packet after applying the filter") {
                 $0.proto == number && $0.destinationPort == open && (proto == "tcp" ? $0.flags & 0x12 == 2 : $0.payload == [0x40])
@@ -84,7 +79,6 @@ struct SwiftailInteropTests {
             let expectedSource = try gate.peer.address(), expectedDestination = try gate.local.address()
             #expect(last.source == expectedSource && last.destination == expectedDestination)
             if proto == "tcp" { #expect(last.flags & 0x12 == 2) }
-            // Go TCP retransmissions can follow, so use another UDP response as a receive boundary.
             try await gate.echo(port: 43004, payload: [0x43], rejecting: forbidden)
         }
     }
@@ -93,11 +87,8 @@ struct SwiftailInteropTests {
     func closedFilterUdpResponse() async throws {
         try await withGate { gate in
             try await gate.echo(payload: [0x50])
-            // PacketFilter [] in Go MapResponse is dropped by omitempty.
-            // Actually send an empty filter with PacketFilters.base=[], which is equivalent under the tailcfg.go rules.
             try await gate.inject(.init(PacketFilters: ["base": []]), marker: 1)
             try await gate.sendFromGo(proto: "udp", port: 42005, payload: [0x51])
-            // Use a different source port from the previous flow to verify a new send record as well. IPv6 must also get through the closed filter.
             for ipv4 in [true, false] {
                 try await gate.echo(ipv4: ipv4, port: 43005, payload: [0x52, 0x53, 0x54], rejecting: {
                     $0.proto == 17 && $0.destinationPort == 42005
@@ -120,7 +111,6 @@ struct SwiftailInteropTests {
             let bytes = Packets.udp(from: try gate.local.address(), port: 43062,
                                     to: try gate.peer.address(), payload: [0x62])
             await gate.node.send(bytes)
-            // Use an echo from a separate Go peer as a receive boundary so absence is not decided by time alone.
             try await gate.echo(port: 43063, payload: [0x63], peer: witness, rejecting: forbidden)
             try await gate.inject(.init(PeersChanged: [removedPeer]), marker: 2)
             try await gate.echo(port: 43064, payload: [0x64], rejecting: forbidden)
@@ -133,7 +123,6 @@ struct SwiftailInteropTests {
             try await gate.echo(payload: [0x70])
             let start = ContinuousClock.now
             for tick in 1...13 {
-                // Wait to cross the time boundary. Use an actual echo to determine success each time.
                 try await Task.sleep(until: start + .seconds(tick * 10), clock: .continuous)
                 try await gate.echo(port: 43007, payload: [0x71, UInt8(tick)])
             }

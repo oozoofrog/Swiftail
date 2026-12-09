@@ -1,8 +1,6 @@
 import SwiftailBase
 import Testing
 
-/// Uses headers from RFC 791, RFC 768, and RFC 9293, and the one's-complement sum from RFC 1071. No Go implementation is copied.
-/// Uses a pseudo-header checked against gVisor's pkg/tcpip/header/{ipv4,udp,tcp,checksum}.go.
 enum Packets {
     static func word(_ value: UInt16) -> [UInt8] {
         [UInt8(value >> 8), UInt8(truncatingIfNeeded: value)]
@@ -45,7 +43,6 @@ enum Packets {
                            transport: [UInt8], checksumOffset: Int) -> [UInt8] {
         var transport = transport
         var sum = checksum(pseudoHeader(source, destination, proto, transport.count) + transport)
-        // Encode a computed UDP checksum of 0 as 0xffff to distinguish it from "no checksum" (RFC 768).
         if proto == 17 && sum == 0 { sum = 0xffff }
         transport.replaceSubrange(checksumOffset..<checksumOffset + 2, with: word(sum))
         if !source.isIPv4 {
@@ -59,7 +56,6 @@ enum Packets {
     }
 }
 
-/// Validates boundaries and checksums of the bytes actually received without reusing the engine's parser.
 struct ReceivedPacket: Sendable {
     let source: IPAddress
     let destination: IPAddress
@@ -131,7 +127,6 @@ struct ReceivedPacket: Sendable {
 
 @Test("Packet helpers cover known checksums, odd-length payloads, and both address families")
 func packetChecksum() throws {
-    // Fixed vector from RFC 1071 §3 (sum 0xddf2).
     #expect(Packets.checksum([0x00, 0x01, 0xf2, 0x03, 0xf4, 0xf5, 0xf6, 0xf7]) == 0x220d)
     for (sourceText, destinationText) in [("100.64.0.1", "100.64.0.2"), ("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2")] {
         let source = try #require(IPAddress(sourceText)), destination = try #require(IPAddress(destinationText))

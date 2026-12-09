@@ -9,7 +9,6 @@ import SwiftailCrypto
 
 @Suite("DiscoPacket")
 struct DiscoPacketTests {
-    /// A test disco key with a private key and a prefixed public key.
     private struct Party {
         let privateKey: Curve25519.KeyAgreement.PrivateKey
         let publicKey: DiscoPublicKey
@@ -23,7 +22,6 @@ struct DiscoPacketTests {
             try self.init(seed: DiscoVectors.bytes(vector.seed))
         }
 
-        /// Returns the shared key with the peer from this key's perspective.
         func sharedKey(with peer: Party) throws -> DiscoSharedKey {
             try DiscoSharedKey(privateKey: privateKey, peerPublicKey: peer.publicKey)
         }
@@ -45,8 +43,6 @@ struct DiscoPacketTests {
         let packet = DiscoPacket.seal(.ping(txID, nodeKey: nil), sender: a.publicKey, sharedKey: try a.sharedKey(with: b), nonce: nonce)
         return (packet, a, b)
     }
-
-    // MARK: Detection
 
     @Test("Disco detection checks the magic and a minimum length of 38. Rejects 37 bytes and accepts 38, 61, and 62 bytes")
     func classificationBoundary() {
@@ -82,8 +78,6 @@ struct DiscoPacketTests {
         #expect(DiscoPacket.senderKey(of: Array(packet.prefix(37))) == nil)
         #expect(DiscoPacket.senderKey(of: []) == nil)
     }
-
-    // MARK: Sealing and opening
 
     @Test("The outer format is magic ‖ sender key ‖ nonce ‖ tag ‖ ciphertext and is 78 bytes longer than the plaintext")
     func layout() throws {
@@ -145,7 +139,6 @@ struct DiscoPacketTests {
         var forged = packet
         forged[6] ^= 0xFF
         #expect(try DiscoPacket.open(forged, sharedKey: b.sharedKey(with: a)) == .ping(txID, nodeKey: nil))
-        // A packet with a changed sender key fails to open because the recipient derives the shared key using the changed key.
         let stranger = try Party(seed: [UInt8](repeating: 0x33, count: 32))
         var relabeled = packet
         relabeled.replaceSubrange(6..<38, with: stranger.publicKey.rawValue)
@@ -154,12 +147,9 @@ struct DiscoPacketTests {
         #expect(throws: DiscoError.authenticationFailed) { try DiscoPacket.open(relabeled, sharedKey: wrongKey) }
     }
 
-    // MARK: Go reference values
-
     @Test("Sealing with the same key and nonce matches Go byte for byte")
     func sealMatchesGo() throws {
         let vectors = try DiscoVectors.load()
-        // Swift cannot generate padded Ping plaintext. The opening test covers it.
         var compared = 0
         for sealed in vectors.disco.messages where (sealed.message.padding ?? 0) == 0 {
             let sender = try Party(vector: vectors.key(sealed.sender))
@@ -191,8 +181,6 @@ struct DiscoPacketTests {
             #expect(try DiscoPacket.open(packet, sharedKey: receiver.sharedKey(with: sender)) == expected, "\(sealed.name)")
         }
     }
-
-    // MARK: Rejection
 
     @Test("Opening with the wrong key fails")
     func wrongKey() throws {
@@ -277,17 +265,13 @@ struct DiscoPacketTests {
         func packet(plaintext: [UInt8]) -> [UInt8] {
             DiscoPacket.magic + a.publicKey.rawValue + nonce + sender.seal(plaintext, nonce: nonce)
         }
-        // Peer relay type 0x04 yields unknownType even with a body that Go parses.
         #expect(throws: DiscoError.unknownType(0x04)) { try DiscoPacket.open(packet(plaintext: [0x04, 0x00] + [UInt8](repeating: 0, count: 72)), sharedKey: receiver) }
         #expect(throws: DiscoError.unknownType(0x0A)) { try DiscoPacket.open(packet(plaintext: [0x0A, 0x00]), sharedKey: receiver) }
         #expect(throws: DiscoError.malformed) { try DiscoPacket.open(packet(plaintext: [0x02, 0x00] + [UInt8](repeating: 0, count: 29)), sharedKey: receiver) }
         #expect(throws: DiscoError.malformed) { try DiscoPacket.open(packet(plaintext: []), sharedKey: receiver) }
         #expect(throws: DiscoError.malformed) { try DiscoPacket.open(packet(plaintext: [0x01]), sharedKey: receiver) }
-        // A correctly sealed CallMeMaybe opens as an empty list even with version 1.
         #expect(try DiscoPacket.open(packet(plaintext: [0x03, 0x01] + [UInt8](repeating: 0, count: 18)), sharedKey: receiver) == .callMeMaybe([]))
     }
-
-    // MARK: Keys
 
     @Test("A low-order public key cannot produce a shared key")
     func lowOrderPeerKey() throws {
@@ -318,14 +302,10 @@ struct DiscoPacketTests {
             #expect(!output.contains(secret.hex), "\(output)")
             #expect(!output.contains(secret.map(String.init).joined(separator: ", ")), "\(output)")
         }
-        // There are no children, so dump just prints the type name on one line.
         #expect(dumped.split(separator: "\n").count == 1, "\(dumped)")
         #expect(Mirror(reflecting: key).children.isEmpty)
     }
 
-    // MARK: Arbitrary input
-
-    /// Generates the same bytes from the same seed. For tests only.
     private struct CountingGenerator: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

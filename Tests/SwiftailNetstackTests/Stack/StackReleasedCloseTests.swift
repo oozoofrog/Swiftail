@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// For a connection the application releases with `close` or `abort`, `.releasedConnectionClosed` is emitted once when TCP finishes (CLOSED, TIME-WAIT),
-/// and the events sent to the application stay the same. Contract `docs/contracts/SwiftailNetstack.md`, "Connections Released by the Application" in "Connection Close Statistics Log."
 @Suite("Stack completion of released connections")
 struct StackReleasedCloseTests {
     @Test("A connection released with close after the peer sends FIN is reported once on the final ACK")
@@ -19,7 +17,6 @@ struct StackReleasedCloseTests {
         #expect(pair.serverEvents.last == .endOfStream(ids.server))
         let eventsBefore = pair.serverEvents
 
-        // The server enters LAST-ACK and the client's ACK puts it in CLOSED.
         pair.collect(pair.server.close(ids.server, at: pair.now), from: .server)
         #expect(pair.serverReleasedCloses.isEmpty)
         try pair.deliver()
@@ -51,7 +48,6 @@ struct StackReleasedCloseTests {
         #expect(pair.serverReleasedCloses.map(\.reason) == [.finished])
         #expect(pair.clientEvents == clientEventsBefore)
 
-        // Expiration of the TIME-WAIT record does not send another notification.
         try pair.run(for: .seconds(300))
         #expect(pair.client.timeWaitRecords.isEmpty)
         #expect(pair.clientReleasedCloses.count == 1)
@@ -64,8 +60,6 @@ struct StackReleasedCloseTests {
         var pair = StackPair()
         let listener = try pair.server.listen(on: 443)
         let ids = try pair.open(listener: listener)
-        // The server finishes writing without reading the data received. It ends in LAST-ACK and receives `.closed(.finished)`, but the unread data
-        // keeps the entry around.
         _ = pair.write([1, 2, 3], to: ids.client, from: .client)
         pair.collect(pair.client.finishWriting(ids.client, at: pair.now), from: .client)
         try pair.deliver()
@@ -91,7 +85,6 @@ struct StackReleasedCloseTests {
         let ids = try pair.open(listener: listener)
         _ = pair.write(Array(repeating: 2, count: 1_000), to: ids.client, from: .client)
         pair.collect(pair.client.close(ids.client, at: pair.now), from: .client)
-        // Data and FIN are lost. The client retransmits after RTO.
         pair.toServer = []
         try pair.run(for: .seconds(3))
         #expect(pair.read(ids.server, from: .server).count == 1_000)
@@ -118,7 +111,6 @@ struct StackReleasedCloseTests {
         #expect(pair.clientReleasedCloses.map(\.reason) == [.reset])
         #expect(pair.clientEvents == clientEventsBefore)
         #expect(pair.client.connections.isEmpty)
-        // Aborting the server connection while held yields one event and no released-connection completion.
         #expect(pair.serverEvents.map(\.withoutStatistics).last == .closed(ids.server, .aborted, .unchecked))
         #expect(pair.serverReleasedCloses.isEmpty)
     }
@@ -146,7 +138,6 @@ struct StackReleasedCloseTests {
         #expect(abortOutputs.events.map(\.withoutStatistics) == [.closed(aborted.client, .aborted, .unchecked)])
         #expect(abortOutputs.releasedCloses.isEmpty)
 
-        // A close with unread data ends immediately with RST.
         _ = pair.write([1, 2, 3], to: unread.server, from: .server)
         try pair.deliver()
         let closeOutputs = pair.client.close(unread.client, at: pair.now)

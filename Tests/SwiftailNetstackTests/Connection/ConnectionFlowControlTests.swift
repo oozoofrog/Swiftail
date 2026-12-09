@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Flow control: zero windows and probes, sender and receiver SWS avoidance, 200ms override, window update rules, and shrinking windows.
-/// Contract behaviors F3·F7·F8·F9, X5·X9, and test 9.
 @Suite("Flow control")
 struct ConnectionFlowControlTests {
     @Test("If the receiver does not read, the sender stalls at 256KiB and resumes when the receiver reads")
@@ -41,7 +39,6 @@ struct ConnectionFlowControlTests {
             #expect(probe.sequenceNumber == peer.connection.sendUnacknowledged.advanced(by: .max))
             #expect(probe.payload == [0])
             probeTimes.append(deadline - start)
-            // The peer's reply still advertises a zero window.
             #expect(peer.receive(peer.segment(flags: [.ack], window: 0)).segments.isEmpty)
         }
         #expect(probeTimes == [200, 600, 1_400, 3_000].map { Duration.milliseconds($0) })
@@ -63,7 +60,6 @@ struct ConnectionFlowControlTests {
             if outputs.events == [.closed(.timedOut)] { closedAt = deadline - start }
         }
         #expect(probeTimes.count == 15)
-        // 0.2, 0.6, 1.4, 3.0, 6.2, 12.6, 25.4, 51.0, 102.2, then every 60 seconds
         #expect(Array(probeTimes.prefix(8)) == [200, 600, 1_400, 3_000, 6_200, 12_600, 25_400, 51_000].map { Duration.milliseconds($0) })
         #expect(probeTimes.last == .milliseconds(462_200))
         #expect(closedAt == .milliseconds(522_200))
@@ -72,7 +68,6 @@ struct ConnectionFlowControlTests {
     @Test("Sender SWS avoidance: waits with a small window, then sends what the window allows after 200ms. Sends immediately if D =< U")
     func senderSillyWindowAvoidance() throws {
         var peer = try ManualPeer.established()
-        // MAX(SND.WND) is 65,535. Shrink the window to 1,000.
         _ = peer.receive(peer.segment(flags: [.ack], window: 1_000))
         #expect(peer.connection.sendWindow == 1_000)
         let start = peer.now
@@ -99,18 +94,15 @@ struct ConnectionFlowControlTests {
         let (first, quiet) = peer.connection.read(upTo: 1_000, at: peer.now)
         #expect(first.count == 1_000)
         #expect(quiet.segments.isEmpty)
-        // The outgoing ACK (a reply to a zero-window probe) also keeps the window at 0 because 1,000 bytes is below the MSS threshold.
         let probeAnswer = peer.receive(peer.segment(flags: [.ack], payload: [0]))
         #expect(probeAnswer.segments.map(\.window) == [0])
         let (second, update) = peer.connection.read(upTo: 300, at: peer.now)
         #expect(second.count == 300)
         let segment = try #require(update.segments.first)
-        // The window opened by 1,300 bytes and advertises 162 (1,296 bytes) after shifting down by 3.
         #expect(segment.window == 162)
         #expect(segment.acknowledgmentNumber == peer.peerNext)
     }
 
-    /// A connection holding `unread` unread bytes (window scale shift 3). The advertised remaining window is 256KiB − `unread`.
     private static func peer(holding unread: Int) throws -> ManualPeer {
         var peer = try ManualPeer.established(windowScale: 7)
         for _ in 0..<(unread / 1_024) {
@@ -122,29 +114,24 @@ struct ConnectionFlowControlTests {
 
     @Test("Window update: reading does not send a pure ACK if the advertised remaining window exceeds half the buffer (just above the boundary)")
     func noWindowUpdateWhileRemainingWindowAboveHalf() throws {
-        // Holding 127KiB leaves a window of 129KiB (> 128KiB).
         var peer = try Self.peer(holding: 127 * 1_024)
         #expect(peer.connection.advertisedWindowEnd.distance(from: peer.connection.receiveNext) == 129 * 1_024)
         let (bytes, outputs) = peer.connection.read(upTo: 64 * 1_024, at: peer.now)
         #expect(bytes.count == 64 * 1_024)
         #expect(outputs.segments.isEmpty)
-        // The ACK for the next data carries the new window (immediately if 2×MSS accumulates).
         peer.send(flags: [.ack], payload: patternBytes(count: 1_240))
         let acknowledgment = peer.send(flags: [.ack], payload: patternBytes(count: 1_240)).segments
         #expect(acknowledgment.count == 1)
         #expect(acknowledgment.first?.acknowledgmentNumber == peer.peerNext)
-        // The buffer holds 127KiB − 64KiB + 2,480 bytes. The remaining window is the buffer minus that amount, shifted down by 3.
         let held = 127 * 1_024 - 64 * 1_024 + 2_480
         #expect(acknowledgment.first.map { Int($0.window) << 3 } == ((256 * 1_024 - held) >> 3) << 3)
     }
 
     @Test("Window update: when the advertised remaining window is at most half the buffer, sends a pure ACK as soon as reading reaches the threshold (just below the boundary)")
     func windowUpdateWhenRemainingWindowAtMostHalf() throws {
-        // Holding 129KiB leaves a window of 127KiB (=< 128KiB).
         var peer = try Self.peer(holding: 129 * 1_024)
         let (small, quiet) = peer.connection.read(upTo: 1_000, at: peer.now)
         #expect(small.count == 1_000)
-        // 1,000 bytes is below the SWS avoidance threshold (MSS 1,240).
         #expect(quiet.segments.isEmpty)
         let (more, update) = peer.connection.read(upTo: 1_000, at: peer.now)
         #expect(more.count == 1_000)
@@ -154,10 +141,8 @@ struct ConnectionFlowControlTests {
         #expect(Int(segment.window) << 3 == ((256 * 1_024 - (129 * 1_024 - 2_000)) >> 3) << 3)
     }
 
-    /// When a gap used to pin the window edge, the window stayed at 0 here, so the peer's zero-window probes continued even after the app read everything.
     @Test("Reading opens the window even with a gap, so the connection does not get stuck at a window that scales down to 0")
     func windowOpensWhileReceiveGap() throws {
-        // Fill the buffer (256KiB) except for 2 bytes, then skip 1 byte and receive the last 1 byte. The remaining 2-byte window becomes 0 at shift 3.
         var peer = try Self.peer(holding: 255 * 1_024)
         peer.send(flags: [.ack], payload: patternBytes(count: 1_022))
         let base = peer.peerNext
@@ -173,7 +158,6 @@ struct ConnectionFlowControlTests {
         #expect(update.acknowledgmentNumber == base)
         #expect(update.window > 0)
 
-        // Once the gap is filled, reading reaches the byte that arrived earlier.
         let fill = peer.segment(sequence: base, flags: [.ack], payload: [6])
         _ = peer.connection.receive(fill, at: peer.now)
         #expect(peer.connection.read(upTo: 10, at: peer.now).0 == [6, 7])
@@ -193,7 +177,6 @@ struct ConnectionFlowControlTests {
             try #require(pair.now - start < .seconds(10), "Transfer stalled: \(received.count) bytes")
         }
         #expect(received == data)
-        // Reading 1,000 bytes every 1ms takes about 2.1 seconds for 2MiB. It would take longer if the window closed and waited for probes or override.
         #expect(pair.now - start < .milliseconds(2_300))
         #expect(!pair.clientSent.contains { $0.segment.payload == [0] })
     }
@@ -205,7 +188,6 @@ struct ConnectionFlowControlTests {
         let sendNext = peer.connection.sendNext
         _ = peer.receive(peer.segment(acknowledgment: sendNext, flags: [.ack], window: 20_000))
         #expect(peer.connection.sendWindow == 20_000)
-        // Earlier SEQ: data overlapping the window's left edge. Accept it, but leave the window unchanged because it precedes SND.WL1.
         let older = peer.segment(
             sequence: peer.peerNext.advanced(by: UInt32.max - 9), acknowledgment: sendNext, flags: [.ack],
             payload: patternBytes(count: 20), window: 1)
@@ -213,7 +195,6 @@ struct ConnectionFlowControlTests {
         #expect(peer.connection.readableByteCount == 10)
         #expect(peer.connection.sendWindow == 20_000)
         peer.peerNext = peer.peerNext.advanced(by: 10)
-        // An old ACK (before SND.UNA) also leaves the window unchanged.
         _ = peer.receive(peer.segment(acknowledgment: sendNext.advanced(by: UInt32.max - 99), flags: [.ack], window: 3))
         #expect(peer.connection.sendWindow == 20_000)
     }

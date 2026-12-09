@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Accepted and rejected AUM decodings (contract behaviors D3–D9, §7 test 2, note §§3.1 and 8.1).
 @Suite("AUM decoding")
 struct AUMDecodingTests {
     @Test("Matches cbor-vectors.json aum outcomes (Go outcomes in note §8.1), with only two differences under behavior D8")
@@ -14,7 +13,6 @@ struct AUMDecodingTests {
             let result = Result { () throws(TKAError) in try AUM(decoding: input) }
             let verdict = (try? result.get()) == nil ? "reject" : "accept"
             if verdict != vector.aum { deviations.append(vector.name) }
-            // Wrap item-level rejections in `.cbor`.
             if vector.cbor != "accept" {
                 guard case .failure(.cbor(let error)) = result else {
                     Issue.record("\(vector.name): \(result)")
@@ -23,7 +21,6 @@ struct AUMDecodingTests {
                 #expect("\(error)" == vector.cbor, "\(vector.name)")
             }
         }
-        // Go decodes a 2- or 33-byte `LastAUMHash` in checkpoint state and rejects it during static validation. Swiftail rejects it during decoding.
         #expect(deviations == ["2-byte LastAUMHash in checkpoint state", "33-byte LastAUMHash in checkpoint state"])
     }
 
@@ -51,55 +48,53 @@ struct AUMDecodingTests {
     @Test("Structure map keys reject unsupported types and out-of-range values")
     func structureKeys() {
         for hex in [
-            "a3010302f6410101",  // bstr key
-            "a3010302f6f93c0001",  // Float key
-            "a3010302f6f501", "a3010302f6f601", "a3010302f6f701",  // true, null, or undefined key
-            "a3010302f6e001", "a3010302f6f86301",  // Simple value key
-            "a3010302f68001", "a3010302f6a001",  // Array or map key
-            "a3010302f661ff01",  // Invalid UTF-8 text key
-            "a3010302f61b800000000000000001",  // 2^63
-            "a3010302f61bffffffffffffffff01",  // 2^64−1
-            "a3010302f63b800000000000000001",  // −2^63−1
+            "a3010302f6410101",
+            "a3010302f6f93c0001",
+            "a3010302f6f501", "a3010302f6f601", "a3010302f6f701",
+            "a3010302f6e001", "a3010302f6f86301",
+            "a3010302f68001", "a3010302f6a001",
+            "a3010302f661ff01",
+            "a3010302f61b800000000000000001",
+            "a3010302f61bffffffffffffffff01",
+            "a3010302f63b800000000000000001",
         ] {
             #expect(throws: TKAError.invalidStructure, "\(hex)") { try ModelTesting.decodeAUM(hex).get() }
         }
-        // Negative integer keys down to −2^63 are unknown fields.
         #expect(throws: Never.self) { try ModelTesting.decodeAUM("a3010302f63b7fffffffffffffff01").get() }
     }
 
     @Test("Rejects duplicate keys in structure maps and Meta, including different encodings of the same key")
     func duplicateKeys() {
         for hex in [
-            "a30103010302f6", "a3010318010302f6",  // Known key (identical encoding or non-shortest encoding)
-            "a4010302f608010802", "a4010302f60800180800",  // Unknown integer key
-            "a4010302f6616101616102", "a4010302f661610178016101",  // Unknown text key
-            "a4010302f620012002",  // Unknown negative integer key
-            "a4010402f604410107a26161617861616179",  // Meta
-            "a4010402f604410107a2f661786061 79",  // A null key in Meta becomes the empty string and duplicates ""
+            "a30103010302f6", "a3010318010302f6",
+            "a4010302f608010802", "a4010302f60800180800",
+            "a4010302f6616101616102", "a4010302f661610178016101",
+            "a4010302f620012002",
+            "a4010402f604410107a26161617861616179",
+            "a4010402f604410107a2f661786061 79",
         ] {
             let input = hex.replacingOccurrences(of: " ", with: "")
             #expect(throws: TKAError.invalidStructure, "\(hex)") { try ModelTesting.decodeAUM(input).get() }
         }
-        // Maps inside unknown field values are exempt from duplicate checks.
         #expect(throws: Never.self) { try ModelTesting.decodeAUM("a3010302f608a201010102").get() }
     }
 
     @Test("Rejects known fields with incorrect types or out-of-range values")
     func knownFieldTypes() {
         for hex in [
-            "a20119010002f6", "a2012002f6", "a201f93c0002f6", "a201f502f6", "a201616102f6", "a201410102f6",  // MessageKind
-            "a20103026161", "a201030201", "a2010302a0",  // PrevAUMHash
-            "a20103028201190100", "a2010302816161", "a2010302818101",  // Array element is not a byte
-            "a3010102f60301", "a3010102f6034101", "a3010102f60380",  // Key is not a map
-            "a3010402f60661 61", "a3010402f60620",  // Votes
-            "a3010402f60780", "a3010402f6074101",  // Meta is not a map
-            "a4010402f604410107a141616178", "a4010402f604410107a1016178",  // Meta key
-            "a4010402f604410107a161614178", "a4010402f604410107a1616101", "a4010402f604410107a1616161ff",  // Meta value
-            "a3010302f6178101", "a3010302f61701", "a3010302f617818101",  // Signatures
-            "a3010502f6058101",  // State is not a map
-            "a3010502f605a1016161", "a3010502f605a10101",  // State.LastAUMHash type
-            "a3010502f605a1024101", "a3010502f605a10281816161",  // DisablementValues
-            "a3010502f605a1038101",  // Keys element
+            "a20119010002f6", "a2012002f6", "a201f93c0002f6", "a201f502f6", "a201616102f6", "a201410102f6",
+            "a20103026161", "a201030201", "a2010302a0",
+            "a20103028201190100", "a2010302816161", "a2010302818101",
+            "a3010102f60301", "a3010102f6034101", "a3010102f60380",
+            "a3010402f60661 61", "a3010402f60620",
+            "a3010402f60780", "a3010402f6074101",
+            "a4010402f604410107a141616178", "a4010402f604410107a1016178",
+            "a4010402f604410107a161614178", "a4010402f604410107a1616101", "a4010402f604410107a1616161ff",
+            "a3010302f6178101", "a3010302f61701", "a3010302f617818101",
+            "a3010502f6058101",
+            "a3010502f605a1016161", "a3010502f605a10101",
+            "a3010502f605a1024101", "a3010502f605a10281816161",
+            "a3010502f605a1038101",
         ] {
             let input = hex.replacingOccurrences(of: " ", with: "")
             #expect(throws: TKAError.invalidStructure, "\(hex)") { try ModelTesting.decodeAUM(input).get() }
@@ -115,28 +110,22 @@ struct AUMDecodingTests {
         #expect(state.lastAUMHash == nil)
     }
 
-    /// Outcomes based on reading the Go origin (`fxamacker/cbor` v2.9.3 `decode.go`). Unverified by execution (Unverified Go outcomes in the report).
     @Test("Go decodes simple values, integer arrays, and null elements as zero values, integers, or bytes")
     func goFillRules() throws {
-        // A simple value goes into an integer field as that number (`parseToValue` → `fillPositiveInt`).
         #expect(try ModelTesting.decodeAUM("a201e302f6").get().serialized() == ModelTesting.bytes("a2010302f6"))
         #expect(try ModelTesting.decodeAUM("a201f86302f6").get().messageKind == 99)
         #expect(try ModelTesting.decodeAUM("a3010402f606f820").get().votes == 32)
-        // An array of integers or simple values in 0–255, or nulls, decodes as a byte sequence (`parseArrayToSlice`).
         let array = try ModelTesting.decodeAUM("a20103028401e5f618ff").get()
         #expect(array.prevAUMHash == [1, 5, 0, 255])
         #expect(ModelTesting.hex(array.serialized()) == "a2010302440105 00ff".replacingOccurrences(of: " ", with: ""))
         #expect(try ModelTesting.decodeAUM("a201030280").get().prevAUMHash == [])
-        // A null pointer field is absent.
         let nulls = try ModelTesting.decodeAUM("a8010302f603f604f605f606f607f617f6").get()
         #expect(nulls == AUM(messageKind: 3, prevAUMHash: nil))
-        // A null array element is a zero-valued struct and fails static validation.
         let nullSignature = try ModelTesting.decodeAUM("a3010302f61781f6").get()
         #expect(nullSignature.signatures == [AUMSignature(keyID: [], signature: [])])
         #expect(throws: TKAError.invalidAUM) { try nullSignature.validate() }
         let nullKey = try #require(try ModelTesting.decodeAUM("a3010502f605a10381f6").get().state)
         #expect(nullKey.keys == [TrustedKey(kind: 0, votes: 0, publicKey: nil)])
-        // A null Meta value is an empty string.
         let meta = try ModelTesting.decodeAUM("a4010402f604410107a16161f6").get()
         #expect(meta.meta == [MetaEntry(key: Array("a".utf8), value: [])])
     }
@@ -151,13 +140,11 @@ struct AUMDecodingTests {
         try absent.validate()
         try null.validate()
         #expect(throws: TKAError.invalidAUM) { try empty.validate() }
-        // All three encode identically (omitempty).
         #expect(absent.serialized() == empty.serialized())
     }
 
     @Test("Decodes up to 512KiB and rejects larger input before decoding")
     func byteLimit() throws {
-        // {1: 3, 2: null, 8: h'…'}: 11-byte header (`a3 01 03 02 f6 08 5a xxxxxxxx`) plus contents.
         func noOp(totalCount: Int) -> [UInt8] {
             let count = totalCount - 11
             let length = (0..<4).reversed().map { UInt8(truncatingIfNeeded: count >> ($0 * 8)) }

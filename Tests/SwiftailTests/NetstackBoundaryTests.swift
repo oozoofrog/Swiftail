@@ -3,10 +3,6 @@ import SwiftailBase
 import Testing
 @testable import Swiftail
 
-/// Connection and listener edge cases: rejection, how close and abort wake waiting calls, invalid lengths, `run()` ending at startup validation, and
-/// transfer under loss (contract `docs/contracts/SwiftailNetstack.md` behaviors A·N).
-///
-/// Every connection is from one node to its own address. If a test stalls, the suite's time limit fails it.
 @Suite("Node TCP edge cases", .timeLimit(.minutes(1)))
 struct NetstackBoundaryTests {
     private typealias Support = NetstackTestSupport
@@ -23,7 +19,6 @@ struct NetstackBoundaryTests {
     func closeWakesWaiters() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
-            // Reads and writes on the same connection can wait concurrently. The server sends nothing, so the client's read waits until the end.
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
             let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
             try await Support.waitUntil("read and write are waiting") {
@@ -42,7 +37,6 @@ struct NetstackBoundaryTests {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
-            // The server does not read, so the receive and send buffers fill and write blocks.
             let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
             try await Support.waitUntil("read and write are waiting") {
                 let reading = await node.isReading(pair.client), writing = await node.isWriting(pair.client)

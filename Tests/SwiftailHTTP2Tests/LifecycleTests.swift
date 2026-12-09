@@ -1,5 +1,3 @@
-// Contract test 4: Lifecycle. SETTINGS ACK, PING response, rejection of new requests after GOAWAY, RST_STREAM, and increasing odd stream IDs.
-
 import Testing
 
 @testable import SwiftailHTTP2
@@ -84,7 +82,6 @@ struct ConnectionLifetimeTests {
         #expect(events == [.goAway(lastStreamID: first, code: 0)])
         #expect(throws: HTTP2Error.connectionClosed) { try connection.startRequest(getRequest, body: nil) }
 
-        // The processed stream 1 can finish its response. Unprocessed stream 3 was discarded.
         let rest = try connection.receive(responseHeadBytes(stream: 1, endStream: true) + responseHeadBytes(stream: 3, endStream: true))
         #expect(rest == [.responseHead(first, status: 200, headers: []), .streamClosed(first, resetCode: nil)])
         _ = second
@@ -143,7 +140,6 @@ struct StreamLifetimeTests {
         var connection = try HTTP2ClientConnection.established()
         let id = try connection.startRequest(getRequest, body: nil)
         #expect(try connection.receive(rstStreamBytes(stream: 1, code: 7)) == [.streamClosed(id, resetCode: 7)])
-        // Ignore RST_STREAM on an already completed stream.
         #expect(try connection.receive(rstStreamBytes(stream: 1, code: 0)).isEmpty)
     }
 
@@ -166,7 +162,6 @@ struct StreamLifetimeTests {
         connection.cancel(id)
         connection.cancel(HTTP2StreamID(99))
         #expect(connection.takeOutboundBytes().isEmpty)
-        // Silently discard late responses on canceled streams while still decoding their header blocks.
         let late = try connection.receive(responseHeadBytes(stream: 1, headers: [HeaderField("x", "y")]))
         #expect(late.isEmpty)
     }
@@ -199,7 +194,6 @@ struct StreamLifetimeTests {
         for request in bad {
             #expect(throws: HTTP2Error.invalidRequest) { try connection.startRequest(request, body: nil) }
         }
-        // Rejected requests do not consume stream IDs.
         #expect(try connection.startRequest(getRequest, body: nil).rawValue == 1)
     }
 }
@@ -246,13 +240,13 @@ struct ResponseTests {
     @Test("An invalid response closes only its stream with RST_STREAM(PROTOCOL_ERROR)")
     func malformedResponse() throws {
         let bad: [[HeaderField]] = [
-            [HeaderField("x", "y")],                                         // Missing :status
-            [HeaderField(":status", "200"), HeaderField(":status", "200")],  // Duplicate
-            [HeaderField("x", "y"), HeaderField(":status", "200")],          // Pseudo-header after regular headers
-            [HeaderField(":status", "20")],                                  // Not three digits
+            [HeaderField("x", "y")],
+            [HeaderField(":status", "200"), HeaderField(":status", "200")],
+            [HeaderField("x", "y"), HeaderField(":status", "200")],
+            [HeaderField(":status", "20")],
             [HeaderField(":status", "2x0")],
-            [HeaderField(":status", "200"), HeaderField(":path", "/")],      // Pseudo-header not allowed in a response
-            [HeaderField(":status", "200"), HeaderField("X-Upper", "1")],    // Uppercase name
+            [HeaderField(":status", "200"), HeaderField(":path", "/")],
+            [HeaderField(":status", "200"), HeaderField("X-Upper", "1")],
         ]
         for fields in bad {
             var connection = try HTTP2ClientConnection.established()
@@ -263,7 +257,6 @@ struct ResponseTests {
             let events = try connection.receive(frameBytes(1, flags: 0x4, stream: 1, payload: block))
             #expect(events == [.streamClosed(first, resetCode: 1)])
             #expect(try connection.takeOutboundFrames() == [.rstStream(first, code: 1)])
-            // Other streams are unaffected.
             #expect(try connection.receive(responseHeadBytes(stream: 3)) == [.responseHead(second, status: 200, headers: [])])
         }
     }
@@ -300,7 +293,6 @@ struct ResponseTests {
         let events = try connection.receive(responseHeadBytes(stream: 1, status: "413", endStream: true))
         #expect(events == [.responseHead(id, status: 413, headers: []), .streamClosed(id, resetCode: nil)])
         #expect(try connection.takeOutboundFrames() == [.rstStream(id, code: 8)])
-        // Send no more data even after the window opens.
         _ = try connection.receive(windowUpdateBytes(stream: 0, increment: 100_000) + windowUpdateBytes(stream: 1, increment: 100_000))
         #expect(try connection.takeOutboundFrames().isEmpty)
     }

@@ -4,10 +4,8 @@ import SwiftailBase
 
 @testable import SwiftailNetstack
 
-/// Handles any byte sequence without crashing (behavior X1). Fixed seeds reproduce the same input on failure.
 @Suite("TCP segment parsing with arbitrary input")
 struct TCPSegmentFuzzTests {
-    /// If parsing succeeds, rebuilding and parsing again must yield the same value (a parsed value is always serializable).
     private func checkInvariants(_ bytes: [UInt8], _ context: @autoclosure () -> String) {
         guard let parsed = try? TCPSegment(parsingIPPacket: bytes) else { return }
         guard let rebuilt = parsed.ipPacket() else {
@@ -23,7 +21,6 @@ struct TCPSegmentFuzzTests {
         for iteration in 0..<10_000 {
             let length = Int.random(in: 0...120, using: &random)
             var bytes = random.bytes(length)
-            // Set the IP version to 4 or 6 in half the cases so parsing goes beyond the header check.
             if iteration % 2 == 0, !bytes.isEmpty { bytes[0] = bytes[0] & 0x0F | (iteration % 4 == 0 ? 0x40 : 0x60) }
             checkInvariants(bytes, "Iteration \(iteration) \(bytes.hex)")
         }
@@ -34,7 +31,6 @@ struct TCPSegmentFuzzTests {
         var random = WireFuzzRandom(seed: 0x0975)
         for iteration in 0..<10_000 {
             var segment = random.bytes(Int.random(in: 0...90, using: &random))
-            // Set data offset to 5~15 so parsing reaches the header length check and option area.
             if segment.count >= 20 {
                 segment[12] = UInt8(Int.random(in: 5...15, using: &random) << 4) | segment[12] & 0x0F
             }
@@ -43,7 +39,6 @@ struct TCPSegmentFuzzTests {
         }
     }
 
-    /// One option. Generates only valid ones.
     private enum Item {
         case noOperation
         case maximumSegmentSize(UInt16)
@@ -84,7 +79,6 @@ struct TCPSegmentFuzzTests {
                 case .windowScale(let shift): expectedShift = min(shift, 14)
                 default: break
                 }
-                // Sometimes insert EOL, then fill the rest with garbage such as options with invalid lengths. Parsing stops at EOL.
                 if options.count < 40, Int.random(in: 0..<10, using: &random) == 0 {
                     options.append(0)
                     options += random.bytes(Int.random(in: 0...(40 - options.count), using: &random))
@@ -123,7 +117,6 @@ struct TCPSegmentFuzzTests {
                     var mutated = packet
                     mutated[index] = value
                     checkInvariants(mutated, "Position \(index), value \(value)")
-                    // Recomputing the checksum allows mutations of options and header length to reach the end of parsing.
                     checkInvariants(RawPacket.refixingTCPChecksum(mutated), "Position \(index), value \(value), checksum corrected")
                 }
             }

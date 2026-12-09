@@ -1,6 +1,3 @@
-// A priority message is plaintext sent once before the queue each time a session key is established (the Tailscale fork of wireguard-go,
-// `SendPriorityMessage` and its two call sites in `device/receive.go`). Tailscale uses it for TSMP disco key advertisements.
-
 import Foundation
 import Testing
 
@@ -10,7 +7,6 @@ import SwiftailBase
 
 @Suite("priority message")
 struct PriorityMessageTests {
-    /// Creates two devices, alice and bob, configured to send priority messages to each other.
     private static func pair() throws -> Pair {
         var pair = Pair()
         try pair.alice.setPriorityMessage(pair.packet(from: .alice, payload: Array("alice".utf8)), for: pair.key(.bob))
@@ -24,15 +20,11 @@ struct PriorityMessageTests {
         let first = pair.packet(from: .alice)
         let initiation = try pair.alice.send(first, to: pair.key(.bob), at: t0)
         let response = try pair.bob.receive(initiation.datagrams[0], at: t0)
-        // The responder is still awaiting confirmation and sends nothing.
         #expect(response.messageTypes == [2])
 
-        // The initiator sends the priority message followed by queued packets.
         let transports = try pair.alice.receive(response.datagrams[0], at: t0)
         #expect(transports.messageTypes == [4, 4])
         let priority = try pair.bob.receive(transports.datagrams[0], at: t0)
-        // When the first transport (the initiator's priority message) confirms the session, the responder sends its own priority message first
-        // and delivers the received packet upward.
         #expect(priority.messageTypes == [4])
         #expect(priority.ipPackets == [pair.packet(from: .alice, payload: Array("alice".utf8))])
         #expect(try pair.bob.receive(transports.datagrams[1], at: t0).ipPackets == [first])
@@ -42,14 +34,12 @@ struct PriorityMessageTests {
     @Test("With an empty queue, the initiator also sends a keepalive after the priority message")
     func initiatorStillSendsKeepalive() throws {
         var pair = try Self.pair()
-        // alice handshakes without having received any data (as if started by the rekey timer).
         let outputs = try #require(pair.alice.edit(pair.key(.bob)) { device, peer in
             device.sendHandshakeInitiation(&peer, isRetry: false, at: t0)
         })
         let response = try pair.bob.receive(outputs.datagrams[0], at: t0)
         let transports = try pair.alice.receive(response.datagrams[0], at: t0)
         #expect(transports.messageTypes == [4, 4])
-        // The second datagram is a keepalive (empty plaintext, 16-byte header + 16-byte tag).
         #expect(transports.datagrams[1].count == 32)
     }
 
@@ -67,14 +57,12 @@ struct PriorityMessageTests {
         #expect(log[.bob]?.filter { $0 == alicePriority }.count == 1)
         #expect(log[.alice]?.filter { $0 == bobPriority }.count == 1)
 
-        // Data in the same session does not carry it.
         let later = t0 + .seconds(1)
         record(try pair.deliver(try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: later), from: .alice, at: later))
         record(try pair.deliver(try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: later), from: .bob, at: later))
         #expect(log[.bob]?.filter { $0 == alicePriority }.count == 1)
         #expect(log[.alice]?.filter { $0 == bobPriority }.count == 1)
 
-        // If the initiator sends after 120 seconds have elapsed, rekeying begins and both sides send again in the new session.
         let rekey = t0 + .seconds(121)
         record(try pair.deliver(try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: rekey), from: .alice, at: rekey))
         #expect(log[.bob]?.filter { $0 == alicePriority }.count == 2)
@@ -91,7 +79,6 @@ struct PriorityMessageTests {
         let transports = try pair.alice.receive(response.datagrams[0], at: t0)
         #expect(transports.messageTypes == [4])
         let confirmed = try pair.bob.receive(transports.datagrams[0], at: t0)
-        // bob still has a message configured and sends it on confirmation.
         #expect(confirmed.messageTypes == [4])
         #expect(confirmed.ipPackets == [first])
     }

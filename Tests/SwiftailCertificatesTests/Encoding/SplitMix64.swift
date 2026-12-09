@@ -1,4 +1,3 @@
-/// Reproducible pseudorandom numbers (SplitMix64) for fuzz inputs. The same seed reproduces a failure exactly.
 struct SplitMix64: RandomNumberGenerator {
     private var state: UInt64
 

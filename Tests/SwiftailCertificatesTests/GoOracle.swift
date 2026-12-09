@@ -1,8 +1,3 @@
-// Support code for Go reference comparisons (`GoComparisonTests`): fixture loading, hex, minimal DER parsing, and running the Go tool.
-//
-// `Tools/interop/cmd/acmefixtures` generated `Fixtures/acme-fixtures.json` using `tailscale.com/tempfork/acme` and the Go standard
-// library (`Fixtures/README.md`). This file's DER reader is test-only and stays outside the library.
-
 import CryptoKit
 import Darwin
 import Foundation
@@ -10,9 +5,6 @@ import Testing
 
 @testable import SwiftailCertificates
 
-// MARK: - Fixtures
-
-/// One fixture key. The private key is test-only, derived from a public fixed seed.
 struct OracleKey: Decodable, Sendable {
     struct PublicJWK: Decodable, Sendable, Equatable {
         var crv: String
@@ -29,14 +21,12 @@ struct OracleKey: Decodable, Sendable {
     var sec1PEM: String
     var pkcs8PEM: String
 
-    /// The private key represented by `scalarHex`.
     func privateKey() throws -> P256.Signing.PrivateKey {
         let scalar = try #require(GoOracle.bytes(fromHex: scalarHex), "Key \(id): scalarHex is not hex")
         return try P256.Signing.PrivateKey(rawRepresentation: scalar)
     }
 }
 
-/// One key authorization fixture.
 struct OracleChallenge: Decodable, Sendable {
     var keyID: String
     var token: String
@@ -44,7 +34,6 @@ struct OracleChallenge: Decodable, Sendable {
     var dns01TXT: String
 }
 
-/// One JWS fixture. `verifiedExample` is an actual JWS signed by Go.
 struct OracleJWS: Decodable, Sendable {
     struct Example: Decodable, Sendable {
         var protected: String
@@ -60,7 +49,6 @@ struct OracleJWS: Decodable, Sendable {
     var verifiedExample: Example
 }
 
-/// One CSR fixture.
 struct OracleCSR: Decodable, Sendable {
     var name: String
     var keyID: String
@@ -70,7 +58,6 @@ struct OracleCSR: Decodable, Sendable {
     var cnStringTag: Int
 }
 
-/// The complete fixture file. The 22 cases are `keys` (3) + `challenges` (9) + `jws` (6) + `csrs` (4).
 struct OracleFixtures: Decodable, Sendable {
     var caseCount: Int
     var keys: [OracleKey]
@@ -83,17 +70,11 @@ struct OracleFixtures: Decodable, Sendable {
     }
 }
 
-// MARK: - Tool failures
-
-/// Running the tool or reading the fixture failed to meet a test prerequisite.
 struct OracleFailure: Error, CustomStringConvertible {
     let description: String
     init(_ description: String) { self.description = description }
 }
 
-// MARK: - Read-only DER
-
-/// A DER TLV: the tag, contents, and complete bytes from the tag through the end of the contents.
 struct OracleTLV {
     var tag: UInt8
     var content: [UInt8]
@@ -101,9 +82,7 @@ struct OracleTLV {
 }
 
 enum GoOracle {
-    // MARK: Fixture loading
 
-    /// Loads the fixture file. Throws if the file is missing or its format differs, so the test cannot pass silently.
     static func fixtures() throws -> OracleFixtures {
         let url = try #require(
             Bundle.module.url(forResource: "acme-fixtures", withExtension: "json", subdirectory: "Fixtures"),
@@ -111,9 +90,6 @@ enum GoOracle {
         return try JSONDecoder().decode(OracleFixtures.self, from: Data(contentsOf: url))
     }
 
-    // MARK: hex
-
-    /// Decodes lowercase or uppercase hex to bytes. Returns `nil` for odd lengths or non-hex characters.
     static func bytes(fromHex text: String) -> [UInt8]? {
         let digits = Array(text.utf8)
         guard digits.count % 2 == 0 else { return nil }
@@ -134,7 +110,6 @@ enum GoOracle {
         return result
     }
 
-    /// Encodes bytes as lowercase hex.
     static func hexString(_ bytes: [UInt8]) -> String {
         let digits = Array("0123456789abcdef".utf8)
         var text: [UInt8] = []
@@ -146,10 +121,6 @@ enum GoOracle {
         return String(decoding: text, as: UTF8.self)
     }
 
-    // MARK: DER parsing (test-only)
-
-    /// Reads the first TLV in `bytes`. Accepts short-form and 1–4-byte long-form lengths. Returns
-    /// `nil` for indefinite lengths or truncated input. Accepts only single-byte tags (tag numbers below 31).
     static func readTLV(_ bytes: ArraySlice<UInt8>) -> OracleTLV? {
         var index = bytes.startIndex
         guard index < bytes.endIndex else { return nil }
@@ -175,7 +146,6 @@ enum GoOracle {
             encoded: Array(bytes[bytes.startIndex..<index + length]))
     }
 
-    /// Splits the content into TLVs. No bytes may remain.
     static func children(of content: [UInt8]) -> [OracleTLV]? {
         var result: [OracleTLV] = []
         var rest = content[...]
@@ -187,12 +157,10 @@ enum GoOracle {
         return result
     }
 
-    /// The three elements of the full CSR DER's outer SEQUENCE: `certificationRequestInfo`, `signatureAlgorithm`, and `signature`.
     struct CSRParts {
         var info: OracleTLV
         var algorithm: OracleTLV
         var signature: OracleTLV
-        /// The DER ECDSA-Sig-Value after removing the unused-bit count (0) from the BIT STRING contents.
         var signatureDER: [UInt8]
     }
 
@@ -205,9 +173,7 @@ enum GoOracle {
         return CSRParts(info: parts[0], algorithm: parts[1], signature: parts[2], signatureDER: Array(parts[2].content.dropFirst()))
     }
 
-    /// The tag of the subject CN in `certificationRequestInfo` (0x13 for PrintableString). Returns `nil` if the structure differs.
     static func commonNameStringTag(info: [UInt8]) -> UInt8? {
-        // CertificationRequestInfo ::= SEQUENCE { version, subject, subjectPKInfo, attributes }
         guard let sequence = readTLV(info[...]), let fields = children(of: sequence.content), fields.count == 4,
               let set = children(of: fields[1].content)?.first, set.tag == 0x31,
               let attribute = children(of: set.content)?.first, attribute.tag == 0x30,
@@ -216,23 +182,13 @@ enum GoOracle {
         return pair[1].tag
     }
 
-    // MARK: JWK
-
-    /// The `jwk` object in the input to the tool.
     static func jwkObject(_ publicKey: P256.Signing.PublicKey) -> [String: String] {
         let jwk = JWK(publicKey)
         return ["crv": "P-256", "kty": "EC", "x": Base64URL.encode(jwk.x), "y": Base64URL.encode(jwk.y)]
     }
 
-    // MARK: Go tool
-
-    /// The `acmefixtures` executable pointed to by `SWIFTAIL_ACMEFIXTURES`. Returns `nil` if unavailable, skipping the interop test group.
-    /// Build with `sh Scripts/build-interop-tools.sh acmefixtures`.
     static let toolPath: String? = ProcessInfo.processInfo.environment["SWIFTAIL_ACMEFIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 
-    /// Queries the tool once: sends one JSON object to standard input and reads one line (a JSON object) from standard output.
-    /// Treats both exit code 0 (`ok:true`) and 1 (`ok:false`) as normal responses. If the deadline passes, kills the process
-    /// and throws.
     static func ask(_ command: String, _ request: [String: Any], timeout: Duration = .seconds(20)) async throws -> [String: Any] {
         guard let toolPath else { throw OracleFailure("SWIFTAIL_ACMEFIXTURES is missing") }
         let input = try JSONSerialization.data(withJSONObject: request)
@@ -248,7 +204,6 @@ enum GoOracle {
         return object
     }
 
-    /// Starts the process and waits for it to exit. A watchdog uses SIGKILL if the tool blocks the read.
     private static func runBlocking(path: String, command: String, input: Data, timeout: Duration) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
@@ -259,7 +214,6 @@ enum GoOracle {
         process.standardInput = standardInput
         process.standardOutput = standardOutput
         process.standardError = standardError
-        // Prevents SIGPIPE from killing the test process if the tool exits before reading all its input.
         guard fcntl(standardInput.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw OracleFailure("Standard input F_SETNOSIGPIPE failed: \(errno)")
         }

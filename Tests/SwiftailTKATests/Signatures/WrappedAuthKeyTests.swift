@@ -6,12 +6,8 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Decoding signed auth keys and the signatures they produce (contract behaviors R3, R5②, K, and M, decisions L12 and L13, unit tests 13 and 14).
-/// Uses 16 `authKeys` cases from running Go `DecodeWrappedAuthkey` and `SignByCredential` as the reference.
 @Suite("Signed auth keys")
 struct WrappedAuthKeyTests {
-    /// Swiftail rejects at decode time all cases where Go returns the full original string as an auth key (decision L12), panics during signing (L13), refuses to sign because A is not a credential (R3),
-    /// or uses a mismatched key to produce an unverifiable signature (L13 and R3).
     static let intendedRejections: [String: String] = [
         "missing-dash": "L12", "padded-base64": "L12", "url-alphabet-key": "L12", "extra-dash": "L12",
         "credential-not-cbor": "L12", "empty-parts": "L12",
@@ -36,7 +32,6 @@ struct WrappedAuthKeyTests {
             }
             if Self.intendedRejections[item.name] != nil {
                 #expect(throws: TKAError.invalidAuthKey, "\(item.name)") { try parsed.get() }
-                // When Go produces a signature, Swift verification of that signature matches Go's outcome.
                 if let nks = item.nks, let verdict = item.verdict, let authority = item.authority, let nodeKey = item.nodeKey {
                     let state = try fixtures.state(named: authority)
                     let swiftVerdict = SignatureTesting.verdict(state, try SignatureTesting.nodeKey(nodeKey), ModelTesting.bytes(nks))
@@ -44,7 +39,6 @@ struct WrappedAuthKeyTests {
                 }
                 continue
             }
-            // Go decoded these as wrapped keys and signed with them.
             #expect(item.isWrapped && item.sign == "ok" && item.privateKeyLength == 64, "\(item.name)")
             let key = try #require(try parsed.get(), "\(item.name)")
             #expect(key.controlValue == item.authKey, "\(item.name)")
@@ -53,7 +47,6 @@ struct WrappedAuthKeyTests {
             let made = try key.keySignature(for: nodeKey)
             let decoded = try NodeKeySignature(decoding: made)
             let goSignature = try NodeKeySignature(decoding: ModelTesting.bytes(try #require(item.nks)))
-            // CryptoKit signatures vary, so compare the structure and SigHash without the signature and verify the signature itself.
             #expect(decoded.signatureHash == goSignature.signatureHash, "\(item.name)")
             #expect(decoded.kind == NodeKeySignature.Kind.rotation && decoded.nested == key.credential, "\(item.name)")
             #expect(
@@ -93,8 +86,6 @@ struct WrappedAuthKeyTests {
         let privateKey = SignatureTesting.rawBase64(material.privateKey)
         #expect(try WrappedAuthKey(parsing: Material.control) == nil)
         #expect(try WrappedAuthKey(parsing: Material.control + "--T" + credential) == nil)
-        // Base64 with nonzero trailing bits: the last character for 64 bytes is A, Q, g, or w because the 4 trailing bits are zero. Replacing it with the next character
-        // gives a noncanonical form that decodes to the same bytes. Go (`RawStdEncoding`) ignores the trailing bits (behavior R3).
         let lastCharacter = try #require(privateKey.last)
         let nextCharacter = try #require(["A": "B", "Q": "R", "g": "h", "w": "x"][lastCharacter])
         let nonCanonical = String(privateKey.dropLast()) + nextCharacter
@@ -110,7 +101,6 @@ struct WrappedAuthKeyTests {
                 try WrappedAuthKey(parsing: Material.control + "--TL" + suffix)
             }
         }
-        // Splitting at the first `--TL` makes the later `--TL` part of A, which is then invalid base64.
         #expect(throws: TKAError.invalidAuthKey) { try WrappedAuthKey(parsing: Material.control + "--TL--TL" + credential + "-" + privateKey) }
         #expect(try WrappedAuthKey(parsing: material.authKey()) != nil)
     }
@@ -126,7 +116,6 @@ struct WrappedAuthKeyTests {
         #expect(try WrappedAuthKey(parsing: authKey(totalByteCount: 16_384)) != nil)
         #expect(throws: TKAError.invalidAuthKey) { try WrappedAuthKey(parsing: authKey(totalByteCount: 16_385)) }
 
-        // Add unknown field {7: bstr} to the credential to reach the byte count. The rewritten credential used in the signature omits it.
         let original = material.credential.serialized()
         func credential(byteCount: Int) -> [UInt8] {
             let count = byteCount - original.count - 4
@@ -159,7 +148,6 @@ struct WrappedAuthKeyTests {
                 try WrappedAuthKey(parsing: material.authKey(credential: credential, privateKey: privateKey))
             }
         }
-        // The credential's `WrappingPubkey` differs, and the wrapped key is internally consistent.
         let mismatched = try Material(wrappingPublicKey: other)
         #expect(throws: TKAError.invalidAuthKey) { try WrappedAuthKey(parsing: mismatched.authKey()) }
     }
@@ -200,13 +188,11 @@ struct WrappedAuthKeyTests {
     }
 }
 
-/// Trusted key, credential, and wrapped key generated in the test.
 private struct Material {
     static let control = "tskey-auth-ktest0001CNTRL-test0000"
 
     let state: AuthorityState
     let credential: NodeKeySignature
-    /// 32-byte seed ‖ 32-byte public key.
     let privateKey: [UInt8]
 
     init(wrappingPublicKey: [UInt8]? = nil) throws {

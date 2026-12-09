@@ -1,6 +1,3 @@
-// Tests `URLSessionACMETransport` against a small plaintext HTTP/1.1 loopback server (an in-test `NWListener`) for delivery of request headers
-// and bodies, response headers, body limits, request deadlines, redirects left unfollowed, and restrictions on the plaintext path. The tests never reach the real internet.
-
 import Foundation
 import Network
 import Synchronization
@@ -132,7 +129,6 @@ struct URLSessionACMETransportTests {
     }
 }
 
-/// A minimal loopback HTTP/1.1 server. Reads one request per connection, sends the bytes from `respond`, and closes. A nil value sends no response.
 private final class LoopbackHTTPServer: Sendable {
     struct Request: Sendable {
         var line: String
@@ -190,7 +186,6 @@ private final class LoopbackHTTPServer: Sendable {
         return Array((head + "\r\n").utf8) + body
     }
 
-    /// A port that was opened briefly and then closed, with nothing listening afterward.
     static func unusedPort() async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
@@ -218,7 +213,6 @@ private final class LoopbackHTTPServer: Sendable {
         }
     }
 
-    /// Reads through the end of the headers (`\r\n\r\n`) and reads the body for `Content-Length` bytes.
     private static func read(_ connection: NWConnection, buffer: [UInt8], then handle: @escaping @Sendable (Request) -> Void) {
         connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
             var buffer = buffer

@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Contract §7 test 8: bootstrap (behavior F5) and reopening (behavior F6, decision L14, §5 TL-11a item 2).
 @Suite("Signing authority state machine: bootstrap and reopening")
 struct AuthorityBootstrapTests {
     typealias T = AuthorityTesting
@@ -12,7 +11,6 @@ struct AuthorityBootstrapTests {
 
     var rootState: AuthorityState { T.checkpointState([a.trusted(), b.trusted(votes: 2)]) }
 
-    /// A forked chain: root → x1 → x2 (a), x1 → y2 (b, wins) → y3, plus one checkpoint.
     func grown() throws -> Authority {
         var authority = try Authority(bootstrappingWith: T.checkpoint(rootState, by: [a]))
         let x1 = T.noOp(after: authority.head, by: [a])
@@ -32,7 +30,6 @@ struct AuthorityBootstrapTests {
         #expect(throws: TKAError.notACheckpoint) { try Authority(bootstrappingWith: stateless) }
     }
 
-    /// A checkpoint must be signed by a key in its own state.
     @Test func bootstrapVerifiesAgainstItsOwnState() throws {
         #expect(throws: TKAError.untrustedSigner) {
             try Authority(bootstrappingWith: T.checkpoint(T.checkpointState([a.trusted()]), by: [b]))
@@ -45,7 +42,6 @@ struct AuthorityBootstrapTests {
         #expect(throws: TKAError.invalidSignature) { try Authority(bootstrappingWith: tampered) }
     }
 
-    /// Also bootstraps from a later, non-genesis checkpoint with a parent hash (note §8.2).
     @Test func bootstrapFromALaterCheckpoint() throws {
         let parent = try #require(AUMHash(Array(repeating: 3, count: 32)))
         let checkpoint = T.checkpoint(rootState, parent: parent, by: [b])
@@ -57,7 +53,6 @@ struct AuthorityBootstrapTests {
         #expect(reopened.head == authority.head)
     }
 
-    /// Reopening saved data yields the same head and state, even when storage order changes.
     @Test func reopeningGivesTheSameHeadAndState() throws {
         let authority = try grown()
         for stored in [authority.aums, authority.aums.reversed(), authority.aums.shuffled()] {
@@ -88,8 +83,6 @@ struct AuthorityBootstrapTests {
         #expect(throws: TKAError.invalidSignature) { try Authority(opening: stored, bootstrap: authority.bootstrap) }
     }
 
-    /// An UpdateKey with only empty `Meta` (`07a0`) passes static validation on acceptance and fails after saving and reading canonical bytes. Reopening
-    /// skips static validation, so it opens with the same head and state (TL-11a item 2, Go `Open` also opens it).
     @Test func emptyMetaUpdateKeyReopens() throws {
         var authority = try grown()
         let update = T.signed(
@@ -100,15 +93,12 @@ struct AuthorityBootstrapTests {
         #expect(throws: TKAError.invalidAUM) { try stored.first { $0.hash == update.hash }?.validate() }
         let reopened = try Authority(opening: stored, bootstrap: authority.bootstrap)
         #expect(reopened.head == authority.head && reopened.state == authority.state)
-        // Storage with an altered signature is still rejected. The check from `storeWithAChangedSignature` also applies to this AUM.
         var tampered = stored
         let index = try #require(tampered.firstIndex { $0.hash == update.hash })
         tampered[index].signatures[0].signature[1] ^= 1
         #expect(throws: TKAError.invalidSignature) { try Authority(opening: tampered, bootstrap: authority.bootstrap) }
     }
 
-    /// If storage contains an AUM signed by a trusted key that fails static validation (AddKey with key `Votes` over 4,096), reopening follows Go `Open`
-    /// and selects the branch using that state. Weights wrap like Go `uint` (the sum of two 2^64−1 votes is 2^64−2, which beats 1 vote). It does not trap.
     @Test func storeWithAStaticallyInvalidButSignedAUM() throws {
         let heavy1 = T.Signer()
         let heavy2 = T.Signer()
@@ -121,14 +111,12 @@ struct AuthorityBootstrapTests {
         let reopened = try Authority(opening: [root, add1, add2, lightChild, heavyChild], bootstrap: root.hash)
         #expect(reopened.head == heavyChild.hash)
         #expect(reopened.state.weight(of: heavyChild) == UInt64.max &+ UInt64.max)
-        // It cannot enter through the acceptance path.
         var informed = try Authority(bootstrappingWith: root)
         #expect(T.informError(&informed, [add1]) == .invalidAUM)
     }
 
     @Test func storeWithoutItsRootOrWithDuplicates() throws {
         let authority = try grown()
-        // If the recorded root is a checkpoint in the middle of a chain, earlier AUMs are unreachable. A non-checkpoint is rejected at bootstrap.
         let checkpoint = authority.aums[4]
         #expect(checkpoint.messageKind == AUM.Kind.checkpoint)
         #expect(throws: TKAError.corruptStore) { try Authority(opening: authority.aums, bootstrap: checkpoint.hash) }
@@ -138,7 +126,6 @@ struct AuthorityBootstrapTests {
         #expect(throws: TKAError.corruptStore) { try Authority(opening: [], bootstrap: authority.bootstrap) }
     }
 
-    /// The store's AUM count limit (4,096) is checked before verification.
     @Test func storeOverTheCountLimit() throws {
         let authority = try grown()
         let stored = Array(repeating: authority.aums[1], count: Authority.maximumAUMCount + 1)

@@ -31,7 +31,6 @@ struct RegistrationValuesTests {
         #expect((object["OSVersion"] as? String)?.isEmpty == false)
         #expect(object["Userspace"] as? Bool == true)
         #expect(object["NetInfo"] == nil)
-        // A fixed, nonsecret value. The same machine key yields the same value without revealing the key itself.
         let logID = try #require(object["BackendLogID"] as? String)
         #expect(logID.count == 64)
         #expect(!logID.contains("abababab"))

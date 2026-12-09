@@ -10,7 +10,6 @@ struct GateFailure: Error, Sendable, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// Races events against a deadline. A timeout ends the test, so a canceled subscription is not reused.
 func nextEvent<T: Sendable>(
     _ stream: AsyncStream<T>, waitingFor description: String, timeout: Duration = .seconds(20)
 ) async throws -> T {
@@ -29,7 +28,6 @@ func nextEvent<T: Sendable>(
     }
 }
 
-/// Keeps private keys, auth keys, and user paths out of the report even if external tool diagnostics contain them.
 func redacted(_ text: String) -> String {
     var result = text
     for pattern in [#"(?:privkey|nodekey|discokey|mkey):[0-9a-fA-F]+"#, #"tskey-[A-Za-z0-9_-]+"#,
@@ -39,7 +37,6 @@ func redacted(_ text: String) -> String {
     return result
 }
 
-/// Observes only public events without accessing internal state or the transport implementation.
 struct GateClient: Sendable {
     enum Observation: Sendable {
         case event(ControlClient.Event)
@@ -104,7 +101,6 @@ struct GateClient: Sendable {
         }
     }
 
-    /// KeepAlive is not a public event. Rejects any re-registration, disconnected event, or termination during the observation period.
     func remainsConnected(until deadline: ContinuousClock.Instant) async throws {
         let continuation = observationContinuation
         let timer = Task {
@@ -144,7 +140,6 @@ struct GateClient: Sendable {
     }
 }
 
-/// Removes the identity directory and reaps the Go process on success, failure, or cancellation.
 func withTailnet(_ body: (GoTailnet, GoTailnet.Event, URL) async throws -> Void) async throws {
     let tool = GoTailnet()
     let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-m2-\(UUID().uuidString)")

@@ -5,8 +5,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// The arrays compared by the signature unit (TL-4) from `Fixtures/tka-fixtures.json` (outcomes from running Go `tka`, `tkafixtures` section of
-/// `Tools/interop/README.md`). Fixture keys are public test-only values.
 struct SignatureFixtureFile: Decodable {
     struct Key: Decodable {
         let seed: String
@@ -26,7 +24,6 @@ struct SignatureFixtureFile: Decodable {
         let state: State
     }
 
-    /// `NodeKeyAuthorizedWithDetails` outcome and history.
     struct Verdict: Decodable, Equatable {
         struct Rotation: Decodable, Equatable {
             let prevNodeKeys: [String]
@@ -112,7 +109,6 @@ struct SignatureFixtureFile: Decodable {
         return try JSONDecoder().decode(SignatureFixtureFile.self, from: Data(contentsOf: url))
     }
 
-    /// Trust state for the name. The outcome uses the key list (`authorize` takes only state).
     func state(named name: String) throws -> AuthorityState {
         let state = try #require(authorities.first { $0.name == name }, "\(name)").state
         return AuthorityState(
@@ -124,7 +120,6 @@ struct SignatureFixtureFile: Decodable {
         )
     }
 
-    /// The Ed25519 private key for `swiftail-fixtures/tka/<role>/<number>`.
     func signingKey(seed: String) throws -> Curve25519.Signing.PrivateKey {
         let key = try #require(keys.first { $0.seed == seed }, "\(seed)")
         return try Curve25519.Signing.PrivateKey(rawRepresentation: ModelTesting.bytes(key.private))
@@ -140,7 +135,6 @@ enum SignatureTesting {
         NodePublicKey(Curve25519.KeyAgreement.PrivateKey().publicKey)
     }
 
-    /// Converts the `authorize` outcome to the fixture format.
     static func verdict(_ state: AuthorityState, _ nodeKey: NodePublicKey, _ signature: [UInt8]) -> SignatureFixtureFile.Verdict {
         switch Result(catching: { () throws(TKAError) in try state.authorize(nodeKey, keySignature: signature) }) {
         case .failure:
@@ -159,15 +153,11 @@ enum SignatureTesting {
         }
     }
 
-    /// Nesting level count (one signature is 1).
     static func depth(_ signature: NodeKeySignature) -> Int { 1 + (signature.nested.map(depth) ?? 0) }
 
-    /// `Pubkey` at every level, starting at the outside.
     static func publicKeys(_ signature: NodeKeySignature) -> [[UInt8]] {
         [signature.publicKey] + (signature.nested.map(publicKeys) ?? [])
     }
-
-    // MARK: Creating signatures with keys generated on demand
 
     static func direct(
         _ nodeKey: NodePublicKey, by lockKey: Curve25519.Signing.PrivateKey, wrapping: Curve25519.Signing.PublicKey?
@@ -189,7 +179,6 @@ enum SignatureTesting {
         return signature
     }
 
-    /// A state that trusts `lockKeys` in this order.
     static func state(trusting lockKeys: [Curve25519.Signing.PrivateKey]) -> AuthorityState {
         AuthorityState(
             keys: lockKeys.map { TrustedKey(kind: 1, votes: 1, publicKey: Array($0.publicKey.rawRepresentation)) },
@@ -197,7 +186,6 @@ enum SignatureTesting {
         )
     }
 
-    /// Standard base64 without padding.
     static func rawBase64(_ bytes: [UInt8]) -> String {
         Data(bytes).base64EncodedString().replacingOccurrences(of: "=", with: "")
     }

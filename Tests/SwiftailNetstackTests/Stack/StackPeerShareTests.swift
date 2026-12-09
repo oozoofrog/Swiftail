@@ -3,13 +3,9 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// One peer cannot exhaust another peer's quota (M6 review A): 64 connections and 64 TIME-WAIT records per remote address,
-/// and a record lifetime of 240 seconds. Contract behavior S, "Changes from the Review," M.
 @Suite("Stack per-peer quota")
 struct StackPeerShareTests {
     static let server = IPEndpoint(address: WireHosts.v4b, port: 443)
-
-    // MARK: Connections
 
     @Test("Allows up to 64 connections per remote address, including connections released by the application but still closing. Other addresses are unaffected")
     func connectionsPerAddress() throws {
@@ -29,22 +25,17 @@ struct StackPeerShareTests {
         #expect(throws: TCPStack.ConnectError.limitReached) {
             try stack.connect(to: IPEndpoint(address: address, port: 80), at: now)
         }
-        // Accepts connections from and connects to a different address.
         let other = peerSegment(from: IPEndpoint(address: StackHosts.peer(2), port: 1_000), to: Self.server, flags: [.syn])
         #expect(stack.receive(other.packet, at: now).segments.map(\.flags) == [[.syn, .ack]])
         _ = try stack.connect(to: IPEndpoint(address: StackHosts.peer(3), port: 80), at: now)
 
-        // A connection released with close keeps its slot while exchanging FINs.
         _ = stack.close(ids[0], at: now)
         #expect(stack.connections[ids[0]]?.role == .released)
         #expect(stack.receive(extra.packet, at: now) == [.dropped(.limitReached(.connectionsPerAddress))])
-        // A connection ended with abort releases its slot. The 65th SYN is accepted afterward.
         _ = stack.abort(ids[1], at: now)
         #expect(stack.receive(extra.packet, at: now).segments.map(\.flags) == [[.syn, .ack]])
         expectStackInvariants(stack)
     }
-
-    // MARK: TIME-WAIT records
 
     @Test("Allows up to 64 records per remote address. The 65th evicts that address's oldest record. Records for other addresses stay intact")
     func timeWaitRecordsPerAddress() throws {
@@ -91,7 +82,6 @@ struct StackPeerShareTests {
         #expect(stack.timeWaitRecords[tuple]?.deadline == created + .seconds(240))
         #expect(stack.nextDeadline == created + .seconds(240))
 
-        // Just before the deadline, the record remains, answers FIN, and keeps its deadline. It disappears at the deadline.
         let justBefore = created + .seconds(240) - .milliseconds(1)
         _ = stack.advance(to: justBefore)
         #expect(stack.retransmitFin(to: tuple, at: justBefore).map(\.flags) == [[.ack]])

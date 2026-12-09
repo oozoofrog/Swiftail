@@ -7,13 +7,11 @@ import Testing
 
 @Suite("Socket cancellation")
 struct NetworkSocketTests {
-    /// Repeat the test because this path would occasionally (a few percent of the time) fail to finish, depending on the order of the cancellation handler and connection startup.
     @Test("Starting a connection from an already canceled Task fails immediately")
     func connectInCancelledTask() async throws {
         for _ in 0..<100 {
             let outcome = try await finishes(within: .seconds(2), inCancelledTask: true) {
                 do {
-                    // A port with no listener. The connection should end with a refusal even without cancellation.
                     let socket = try await NetworkSocket.connect(host: "127.0.0.1", port: 1, tls: .none)
                     socket.close()
                     return "connected"
@@ -58,7 +56,6 @@ struct NetworkSocketTests {
         #expect(outcome != "received")
     }
 
-    /// Before the fix, sends did not wait and the `NWConnection` buffer grew without bound (sending 256MiB brought RSS to hundreds of MB).
     @Test("write blocks against a peer that does not read, and the amount accepted before it blocks is bounded")
     func writeBlocksWhenPeerDoesNotRead() async throws {
         let listener = try LoopbackListener()
@@ -79,7 +76,6 @@ struct NetworkSocketTests {
             }
         }
         #expect(blocked)
-        // The loopback kernel buffers (sender and receiver) can fill. The amount stays under 32MiB, which is much greater.
         #expect(accepted < 32 << 20)
     }
 
@@ -97,8 +93,6 @@ struct NetworkSocketTests {
         #expect(outcome == "closed")
     }
 
-    // MARK: Interface binding
-
     @Test("Can connect to a loopback server while bound to the loopback interface")
     func connectBoundToLoopbackInterface() async throws {
         let listener = try LoopbackListener()
@@ -109,7 +103,6 @@ struct NetworkSocketTests {
         _ = try await listener.firstConnection()
     }
 
-    /// This shows the bound interface is actually used. Without the binding, the socket would connect to the loopback server.
     @Test("Binding to the wrong interface prevents connection to a loopback server")
     func connectBoundToWrongInterfaceFails() async throws {
         let listener = try LoopbackListener()
@@ -140,7 +133,6 @@ struct NetworkSocketTests {
         #expect(NetworkSocket.bindableInterface(nil, forHost: "192.0.2.1") == nil)
     }
 
-    /// Reads until the peer closes. Returns true on closure or failure and false if bytes arrive.
     private static func waitUntilClosed(_ connection: NWConnection) async -> Bool {
         await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { data, _, isComplete, error in
@@ -150,7 +142,6 @@ struct NetworkSocketTests {
     }
 }
 
-/// Returns the current path's interface. Uses the default path if `type` is nil and the specified interface type otherwise.
 private func currentInterfaces(of type: NWInterface.InterfaceType?) async -> [NWInterface] {
     let monitor = type.map { NWPathMonitor(requiredInterfaceType: $0) } ?? NWPathMonitor()
     defer { monitor.cancel() }
@@ -160,9 +151,6 @@ private func currentInterfaces(of type: NWInterface.InterfaceType?) async -> [NW
     return []
 }
 
-/// Checks whether `operation` completes within `duration`. Throws a test failure if it does not complete.
-/// Canceling a continuation that never completes does not resume it, so leave the Task without waiting for it (it goes away when the test process ends).
-/// If `inCancelledTask` is set, cancels the Task before starting `operation`.
 private func finishes(
     within duration: Duration,
     inCancelledTask: Bool = false,
@@ -171,7 +159,6 @@ private func finishes(
     let (stream, continuation) = AsyncStream.makeStream(of: String?.self)
     let work = Task {
         if inCancelledTask {
-            // Waits until canceled. The Task is still canceled when it wakes.
             try? await Task.sleep(for: .seconds(3_600))
         }
         continuation.yield(await operation())
@@ -195,7 +182,6 @@ private func finishes(
     return "didNotComplete"
 }
 
-/// A listener that accepts loopback connections and holds them open. Sends nothing.
 private final class LoopbackListener: Sendable {
     private let listener: NWListener
     private let accepted = Accepted()
@@ -234,7 +220,6 @@ private final class LoopbackListener: Sendable {
         }
     }
 
-    /// Returns the first accepted connection. Waits for one if none has arrived yet.
     func firstConnection() async throws -> NWConnection {
         for _ in 0..<300 {
             if let first = accepted.connections.withLock({ $0.first }) { return first }

@@ -1,5 +1,3 @@
-// Contract behavior 1. IP packet parsing. Fixed packets, trimming to the declared length, short headers, IHL 4, fragments, extension headers, and random input.
-
 import Testing
 
 import SwiftailBase
@@ -49,7 +47,6 @@ struct IPPacketTests {
         let v6 = try IPPacket(parsing: TestPacket.icmp(from: "fd7a:115c:a1e0::2", to: "fd7a:115c:a1e0::1", type: 128))
         #expect(v6.transportProtocol == .icmpv6)
 
-        // Go also treats 58 in IPv4 and 1 in IPv6 as protocols other than ICMP.
         let crossed4 = TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 58, transport: [128, 0, 0, 0])
         #expect(try IPPacket(parsing: crossed4).transportProtocol == .other(58))
         let crossed6 = TestPacket.ipv6(from: "fd7a:115c:a1e0::2", to: "fd7a:115c:a1e0::1", nextHeader: 1, transport: [8, 0, 0, 0])
@@ -120,19 +117,17 @@ struct IPPacketTests {
             [0x45],
             Array(udp.prefix(19)),
             Array(udp6.prefix(39)),
-            [0x50] + Array(udp.dropFirst()),  // Version 5
+            [0x50] + Array(udp.dropFirst()),
             ihl4,
             longerThanBuffer,
             shorterThanHeader,
             ihlBeyondTotal,
             payloadBeyondBuffer6,
-            // The transport header is shorter than the minimum length.
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 17, transport: [0, 1, 0, 2, 0, 7, 0]),
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 6, transport: [UInt8](repeating: 0, count: 19)),
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 1, transport: [0, 0, 0, 0, 0, 0, 0]),
             TestPacket.ipv6(from: "fd7a:115c:a1e0::2", to: "fd7a:115c:a1e0::1", nextHeader: 58, transport: [129, 0, 0, 0]),
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 132, transport: [UInt8](repeating: 0, count: 11)),
-            // Go drops protocol numbers 0 and 255 as Unknown.
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 0, transport: [0, 0, 0, 0]),
             TestPacket.ipv4(from: "100.64.0.2", to: "100.64.0.1", protocolNumber: 255, transport: [0, 0, 0, 0]),
             TestPacket.ipv6(from: "fd7a:115c:a1e0::2", to: "fd7a:115c:a1e0::1", nextHeader: 255, transport: [0, 0, 0, 0]),

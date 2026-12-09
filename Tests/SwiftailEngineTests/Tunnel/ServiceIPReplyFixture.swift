@@ -1,6 +1,3 @@
-// Helpers for service IP reply tests. Parse reply bytes and recalculate checksums independently of the implementation (`ServiceIPReply`).
-// Independently implement the RFC 1071 ones' complement sum and the pseudo-headers from RFC 768, 9293, 8200, and 4443 in the tests.
-
 import Foundation
 import Testing
 
@@ -8,7 +5,6 @@ import SwiftailBase
 import SwiftailEngine
 
 enum ReplyFixture {
-    /// Converts a hex string to bytes.
     static func bytes(hex: String) -> [UInt8] {
         let digits = Array(hex.utf8)
         return stride(from: 0, to: digits.count - 1, by: 2).compactMap { index in
@@ -28,7 +24,6 @@ enum ReplyFixture {
         [UInt8(value >> 24), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)]
     }
 
-    /// Builds a request TCP segment as an IP packet. The checksum is 0 because the reply generator ignores it.
     static func tcpRequest(
         from source: String, _ sourcePort: UInt16, to destination: String, _ destinationPort: UInt16,
         sequence: UInt32, acknowledgement: UInt32 = 0, flags: UInt8, options: [UInt8] = [], payload: [UInt8] = []
@@ -39,7 +34,6 @@ enum ReplyFixture {
         return TestPacket.ip(from: source, to: destination, protocolNumber: 6, transport: header + payload)
     }
 
-    /// Builds an ICMP echo request as an IP packet. `body` is identifier, sequence, and data. The checksum is 0.
     static func echoRequest(from source: String, to destination: String, body: [UInt8], type: UInt8? = nil, code: UInt8 = 0) -> [UInt8] {
         let isIPv6 = source.contains(":")
         return TestPacket.ip(
@@ -47,9 +41,6 @@ enum ReplyFixture {
             transport: [type ?? (isIPv6 ? 128 : 8), code, 0, 0] + body)
     }
 
-    // MARK: - Independent computation
-
-    /// Computes the ones' complement sum of the bytes without complementing it. Pad an odd length with 0.
     static func onesComplementSum(_ bytes: [UInt8]) -> UInt16 {
         var sum = 0
         for index in stride(from: 0, to: bytes.count, by: 2) {
@@ -59,7 +50,6 @@ enum ReplyFixture {
         return UInt16(sum)
     }
 
-    /// Builds the IPv4 (RFC 768) or IPv6 (RFC 8200 §8.1) pseudo-header.
     static func pseudoHeader(source: [UInt8], destination: [UInt8], protocolNumber: UInt8, length: Int) -> [UInt8] {
         let high = UInt8((length >> 8) & 0xFF), low = UInt8(length & 0xFF)
         if source.count == 4 {
@@ -68,15 +58,12 @@ enum ReplyFixture {
         return source + destination + [0, 0, high, low] + [0, 0, 0, protocolNumber]
     }
 
-    /// The reply IP packet as parsed by the test. While parsing, check header consistency (version, length field, IPv4 header checksum, no fragmentation)
-    /// and fail the test on any discrepancy.
     struct Decoded {
         let isIPv4: Bool
         let source: [UInt8]
         let destination: [UInt8]
         let protocolNumber: UInt8
         let hopLimit: UInt8
-        /// IPv4 identification or IPv6 flow label.
         let identification: UInt32
         let transport: [UInt8]
 
@@ -110,7 +97,6 @@ enum ReplyFixture {
             }
         }
 
-        /// Whether the transport checksum is valid. The sum of the pseudo-header (absent for ICMPv4) and the entire transport layer is 0xFFFF.
         var transportChecksumIsValid: Bool {
             let message = protocolNumber == 1
                 ? transport

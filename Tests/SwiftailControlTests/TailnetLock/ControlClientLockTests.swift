@@ -1,7 +1,3 @@
-// `ControlClient` tailnet lock: handling netmap receipt, fail-closed behavior, synchronization, disablement, storage, and restart.
-// Runs against a fake control server (`LockFakeControlServer`) over a real connection (upgrade → Noise → HTTP/2).
-// Contract `docs/contracts/SwiftailTailnetLock.md`, behaviors N, Y, P, O, and T, owner answers U1 and U2, unit tests 19–21.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -15,7 +11,6 @@ import SwiftailCrypto
 struct ControlClientLockTests {
     private typealias Server = LockFakeControlServer
 
-    /// Adds one signing device to the server's authority state. Returns the new head.
     private func addSigner(_ added: LockTesting.Signer, to server: Server, signedBy signer: LockTesting.Signer) throws -> (head: AUMHash, aum: AUM) {
         var authority = try #require(server.lock.authority)
         let aum = try LockTesting.addKey(added, after: authority.head, signedBy: signer)
@@ -23,8 +18,6 @@ struct ControlClientLockTests {
         server.updateLock { $0.authority = authority }
         return (authority.head, aum)
     }
-
-    // MARK: Without lock
 
     @Test("A tailnet without lock skips filtering, is .disabled, and sends no TKA RPCs", arguments: [true, false])
     func noLock(hasCapability: Bool) async throws {
@@ -36,7 +29,6 @@ struct ControlClientLockTests {
             #expect(netmap.peers.map(\.id) == [2, 3, 4])
             #expect(netmap.tailnetLock == TailnetLockStatus())
 
-            // With no local state, there is nothing to do even if the server reports disabled.
             run.server.push(LockTesting.mapJSON(lock: LockTesting.tkaDisabled, #""Domain":"tail0001.ts.net""#))
             let next = try await run.latest("Delta") { $0.domain == "tail0001.ts.net" }
             #expect(next.tailnetLock == TailnetLockStatus())
@@ -58,7 +50,6 @@ struct ControlClientLockTests {
             #expect(open.tailnetLock == TailnetLockStatus())
             #expect(run.server.tkaPaths.isEmpty)
 
-            // The legacy `Capabilities` list also conveys capability.
             let selfNode = LockTesting.selfJSON(
                 key: world.selfKey, hasCapability: false, #","Capabilities":["https://tailscale.com/cap/tailnet-lock"]"#
             )
@@ -68,8 +59,6 @@ struct ControlClientLockTests {
             #expect(run.server.tkaPaths == [Server.bootstrapPath, Server.syncOfferPath])
         }
     }
-
-    // MARK: Bootstrap and filtering
 
     @Test("Bootstrap emits only the filtered netmap, includes a signing request for the locked-out self node, and unlocks it in the netmap after signing without restarting")
     func bootstrapAndFilter() async throws {
@@ -90,7 +79,6 @@ struct ControlClientLockTests {
             #expect(locked.tailnetLock.isLockedOut)
             #expect(run.netmaps.count == 1, "The unfiltered netmap was emitted first")
 
-            // RPC format (behavior Y7): GET over Noise, no Content-Type or load-balancing header, JSON body.
             #expect(run.server.tkaPaths == [Server.bootstrapPath, Server.syncOfferPath], "Skips the send RPC when the heads match")
             let bootstrap = try #require(run.server.requests(to: Server.bootstrapPath).first)
             #expect(bootstrap.method == "GET")
@@ -104,12 +92,10 @@ struct ControlClientLockTests {
                 "Version": 148, "NodeKey": world.selfKey.description, "Head": world.head.text, "Ancestors": [world.head.text],
             ])
 
-            // Stored the state (0600) and reported the new head in a state upload.
             #expect(try TailnetLockStore(directory: run.directory).load()?.head == world.head)
             #expect(try FileManager.default.attributesOfItem(atPath: run.storeURL.path)[.posixPermissions] as? Int == 0o600)
             try await eventually("Upload TKAHead") { run.uploadedHeads == ["", world.head.text] }
 
-            // Netmap after the signing device signs.
             run.server.push(try world.map())
             let signed = try await run.latest("Netmap after signing") { !$0.tailnetLock.isLockedOut }
             #expect(signed.tailnetLock == TailnetLockStatus(mode: .enforcing, head: world.head.text, filteredPeerCount: 1))
@@ -131,7 +117,6 @@ struct ControlClientLockTests {
             try await eventually("Bootstrap request") { !run.server.requests(to: Server.bootstrapPath).isEmpty }
             #expect(run.netmaps.isEmpty)
 
-            // Continues reading the map stream while the procedure is pending. Two new responses reach the session.
             run.server.push(#"{"Domain":"first.example"}"#)
             run.server.push(#"{"Domain":"second.example"}"#)
             try await eventually("Read the map stream") { await run.client.lockSession.netmap?.domain == "second.example" }
@@ -148,9 +133,6 @@ struct ControlClientLockTests {
         }
     }
 
-    // MARK: Fail-closed behavior
-
-    /// Ways bootstrap can fail.
     enum BootstrapFault: String, CaseIterable, CustomTestStringConvertible {
         case serverError, notJSON, noCheckpoint, truncatedCheckpoint, notACheckpoint, unverifiableCheckpoint, oversizedBody, noAnswer
 
@@ -167,10 +149,8 @@ struct ControlClientLockTests {
             case .notACheckpoint:
                 return genesis(try LockTesting.addKey(LockTesting.Signer(), after: world.head, signedBy: world.signer).serialized())
             case .unverifiableCheckpoint:
-                // A checkpoint with no signature from the keys in its own state.
                 return genesis(try LockTesting.checkpoint(trusting: [world.signer], signedBy: LockTesting.Signer()).serialized())
             case .oversizedBody:
-                // A valid response padded with spaces to exceed the limit (1MiB) by one byte.
                 let valid = #"{"GenesisAUM":"\#(Data(checkpoint).base64EncodedString())"}"#
                 return .json(valid + String(repeating: " ", count: ControlClient.maximumTKAResponseSize + 1 - valid.utf8.count))
             case .noAnswer: return .hold
@@ -198,11 +178,9 @@ struct ControlClientLockTests {
             #expect(run.netmaps.count == 1)
             #expect(await run.client.lockAuthority == nil)
 
-            // Netmaps arriving in the meantime also come out without peers.
             run.server.push(#"{"Domain":"tail0001.ts.net"}"#)
             let still = try await run.latest("Delta") { $0.domain == "tail0001.ts.net" }
             #expect(still.peers.isEmpty && still.tailnetLock.mode == .unverified)
-            // Backs off and retries even if no netmap arrives.
             let attempts = run.server.requests(to: Server.bootstrapPath).count
             try await eventually("Retry") { run.server.requests(to: Server.bootstrapPath).count >= attempts + 2 }
             #expect(run.netmaps.allSatisfy { $0.peers.isEmpty && $0.tailnetLock.mode == .unverified })
@@ -210,7 +188,6 @@ struct ControlClientLockTests {
             #expect(Set(run.uploadedHeads) == [""])
             #expect(!run.server.tkaPaths.contains(Server.syncOfferPath))
 
-            // Once the server is fixed, the next retry recovers.
             run.server.release(Server.bootstrapPath)
             let opened = try await run.latest("Filtered netmap") { $0.tailnetLock.mode == .enforcing }
             #expect(opened.peers.map(\.id) == [2, 4])
@@ -237,7 +214,6 @@ struct ControlClientLockTests {
         }
     }
 
-    /// Types of stored files that cannot be opened.
     enum BrokenStore: String, CaseIterable, CustomTestStringConvertible {
         case garbage, forgedSignature
 
@@ -251,7 +227,6 @@ struct ControlClientLockTests {
         try await withLockClient(world, prepare: { server, directory in
             let store = TailnetLockStore(directory: directory)
             if kind == .forgedSignature {
-                // Changes the last byte of the signature and recomputes the trailing hash. Passes the integrity check and fails signature revalidation.
                 try store.save(world.authority)
                 var body = [UInt8](try Data(contentsOf: store.fileURL).dropLast(32))
                 body[body.count - 1] ^= 0x01
@@ -265,7 +240,6 @@ struct ControlClientLockTests {
             #expect(closed.peers.isEmpty)
             #expect(closed.tailnetLock == TailnetLockStatus(mode: .unverified, filteredPeerCount: 3, issue: .unreadableStoredState))
 
-            // Even if the server reports lock disabled, the client cannot verify it without knowing the disablement value.
             run.server.push(LockTesting.mapJSON(lock: LockTesting.tkaDisabled, #""Domain":"tail0001.ts.net""#))
             let still = try await run.latest("Delta") { $0.domain == "tail0001.ts.net" }
             #expect(still.peers.isEmpty && still.tailnetLock.mode == .unverified && still.tailnetLock.issue == .unreadableStoredState)
@@ -301,14 +275,11 @@ struct ControlClientLockTests {
         }
     }
 
-    // MARK: Synchronization
-
     @Test("Synchronizes even when only the server head changes, then filters the same netmap again with the new state")
     func synchronizeOnHeadChange() async throws {
         let world = try LockWorld()
         let second = LockTesting.Signer()
         let peerKey = LockTesting.newNodeKey()
-        // A peer signed by a signing device that is still untrusted.
         let peer = LockTesting.peerJSON(5, key: peerKey, signature: try second.signature(for: peerKey))
         try await withEnforcingClient(world, extraPeers: [peer]) { run, first in
             #expect(first.peers.map(\.id) == [2, 4])
@@ -335,7 +306,6 @@ struct ControlClientLockTests {
         }
     }
 
-    /// Ways synchronization can fail.
     enum SyncFault: String, CaseIterable, CustomTestStringConvertible {
         case offerServerError, unreadableHead, unreadableAncestor, forgedUpdate, undecodableUpdate, oversizedOffer, sendServerError
 
@@ -362,7 +332,6 @@ struct ControlClientLockTests {
             case .unreadableHead: reply = .json(offer(head.lowercased(), root, [update(advanced.aum)]))
             case .unreadableAncestor: reply = .json(offer(head, "AAAA", [update(advanced.aum)]))
             case .forgedUpdate:
-                // AddKey signed with an untrusted key, mimicking a server trying to establish trust in an unsigned node's key.
                 let forged = try LockTesting.addKey(second, after: world.head, signedBy: second)
                 reply = .json(offer(forged.hash.text, root, [update(forged)]))
             case .undecodableUpdate: reply = .json(offer(head, root, [update(advanced.aum), "AA=="]))
@@ -375,7 +344,6 @@ struct ControlClientLockTests {
 
             let stale = try await run.latest("Netmap after failure") { $0.domain == "first.example" }
             if fault == .sendServerError {
-                // The AUM was already accepted. Only notifying the server failed.
                 #expect(stale.tailnetLock.head == advanced.head.text)
             } else {
                 #expect(stale.peers.map(\.id) == [2, 4], "Published peers using unverified state")
@@ -384,7 +352,6 @@ struct ControlClientLockTests {
                 #expect(run.server.requests(to: Server.syncSendPath).isEmpty, "Issued the send RPC without accepting the AUM")
             }
 
-            // Once the server is fixed and the next netmap arrives, it catches up.
             run.server.updateLock { $0.faults = [:] }
             run.server.push(#"{"Domain":"second.example"}"#)
             let synced = try await run.latest("Netmap after catching up") { $0.domain == "second.example" }
@@ -433,7 +400,6 @@ struct ControlClientLockTests {
             ])
             #expect(run.server.lock.authority?.head == ahead.head)
 
-            // Both the stream request and state upload included the head from the first request.
             let heads = run.server.requests(to: "/machine/map").map { $0.object["TKAHead"] as? String }
             #expect(heads.count >= 2 && heads.allSatisfy { $0 == ahead.head.text })
         }
@@ -449,13 +415,11 @@ struct ControlClientLockTests {
             server.setMapResponse(try world.map())
         }) { run in
             let netmap = try await run.latest("First netmap") { _ in true }
-            // Only peers exempt from signature checks remain, and the self signature is also unverified.
             #expect(netmap.peers.map(\.id) == [4])
             #expect(netmap.tailnetLock.mode == .enforcing)
             #expect(netmap.tailnetLock.head == other.head.text)
             #expect(netmap.tailnetLock.filteredPeerCount == 2)
             #expect(netmap.tailnetLock.isLockedOut)
-            // The app knows that signing will not unlock the node (§5, TL-11b item 4).
             #expect(netmap.tailnetLock.issue == .storedStateDiverged)
             #expect(run.server.tkaPaths == [Server.syncOfferPath])
             #expect(try TailnetLockStore(directory: run.directory).load()?.head == other.head)
@@ -499,7 +463,6 @@ extension LockDisablementTests {
             }
             server.setMapResponse(try world.map())
         }) { run in
-            // The first state upload (empty head) finished when connecting. Hold only later uploads.
             try await eventually("Bootstrap request") { !run.server.requests(to: Server.bootstrapPath).isEmpty }
             run.server.updateLock { $0.faults[Server.mapPath] = .hold }
             run.server.release(Server.bootstrapPath)
@@ -523,7 +486,6 @@ extension LockDisablementTests {
     func disablementWithInvalidSecret() async throws {
         let world = try LockWorld()
         try await withEnforcingClient(world) { run, _ in
-            // The server reports `Disabled` and supplies `secret`. Returns the resulting netmap.
             var round = 0
             func disable(secret: [UInt8]) async throws -> Netmap {
                 round += 1
@@ -542,7 +504,6 @@ extension LockDisablementTests {
             #expect(netmap.tailnetLock == enforced)
             #expect(netmap.peers.map(\.id) == [2, 4])
             #expect(await run.client.disablementDerivationCount == 1)
-            // The local head differs from the head reported by the server (none), so synchronization continues to be attempted. On failure, still filters with the old state.
             #expect(run.server.tkaPaths.suffix(2) == [Server.bootstrapPath, Server.syncOfferPath])
 
             netmap = try await disable(secret: wrong)
@@ -559,7 +520,6 @@ extension LockDisablementTests {
             #expect(await run.client.disablementDerivationCount == 3)
             #expect(try TailnetLockStore(directory: run.directory).load()?.head == world.head)
 
-            // Remembering a rejection does not block the correct secret.
             netmap = try await disable(secret: LockTesting.disablementSecret)
             #expect(netmap.tailnetLock == TailnetLockStatus())
             #expect(netmap.peers.map(\.id) == [2, 3, 4])
@@ -567,8 +527,6 @@ extension LockDisablementTests {
         }
     }
 
-    /// Gate (a) 7 revealed that if the server changes only the disablement secret and resends an identical map, the unchanged netmap
-    /// prevented the procedure from running again. Go runs the procedure on every map response.
     @Test("Disablement reruns the procedure on identical map responses when work remains, and skips it on KeepAlive")
     func unchangedMapRetriesPendingProcedure() async throws {
         let world = try LockWorld()
@@ -583,12 +541,10 @@ extension LockDisablementTests {
             #expect(kept.tailnetLock.mode == .enforcing)
             let attempts = run.server.requests(to: Server.bootstrapPath).count
 
-            // KeepAlive is not a trigger.
             run.server.push(#"{"KeepAlive":true}"#)
             try await Task.sleep(for: .milliseconds(300))
             #expect(run.server.requests(to: Server.bootstrapPath).count == attempts)
 
-            // Only the secret changes to a correct one. The map stays the same.
             run.server.updateLock { $0.disablementSecret = LockTesting.disablementSecret }
             run.server.push(disabledMap)
             let open = try await run.latest("Netmap after retrying on the same map and disabling lock") { $0.tailnetLock.mode == .disabled }
@@ -606,7 +562,6 @@ extension LockDisablementTests {
             #expect(unchanged.tailnetLock == TailnetLockStatus(mode: .enforcing, head: world.head.text, filteredPeerCount: 1))
             #expect(run.server.tkaPaths == [Server.bootstrapPath, Server.syncOfferPath])
 
-            // The new map session has no TKAInfo from the start. The server supplies the wrong secret, so lock stays enabled.
             run.server.updateLock {
                 $0.authority = nil
                 $0.disablementSecret = [1, 2, 3]
@@ -618,7 +573,6 @@ extension LockDisablementTests {
             #expect(run.server.requests(to: Server.bootstrapPath).last?.object["Head"] as? String == world.head.text)
             #expect(await run.client.disablementDerivationCount == 1)
 
-            // The correct secret disables lock.
             run.server.updateLock { $0.disablementSecret = LockTesting.disablementSecret }
             run.server.setMapResponse(try world.map(lock: LockWorld.noTKAInfo, #""Domain":"third.example""#))
             run.server.dropConnections()
@@ -632,7 +586,6 @@ extension LockDisablementTests {
 }
 
 extension ControlClientLockTests {
-    // MARK: Restart and reconnect
 
     @Test("A restart filters with the same head from stored state without bootstrap and catches up by synchronizing any chain growth")
     func restart() async throws {
@@ -680,7 +633,6 @@ extension ControlClientLockTests {
             }
             server.setMapResponse(try world.map())
         }) { run in
-            // Disconnect while waiting for the bootstrap response.
             try await eventually("Bootstrap request") { run.server.requests(to: Server.bootstrapPath).count == 1 }
             run.server.updateLock { $0.faults = [:] }
             run.server.dropConnections()
@@ -689,7 +641,6 @@ extension ControlClientLockTests {
             #expect(run.server.requests(to: Server.bootstrapPath).count == 2)
             #expect(run.netmaps.count == 1)
 
-            // Disconnect while waiting for the sync response. Retain the in-memory state, and the new session synchronizes again.
             let advanced = try addSigner(LockTesting.Signer(), to: run.server, signedBy: world.signer)
             run.server.updateLock { $0.faults[Server.syncOfferPath] = .hold }
             let offers = run.server.requests(to: Server.syncOfferPath).count
@@ -706,8 +657,6 @@ extension ControlClientLockTests {
             #expect(try TailnetLockStore(directory: run.directory).load()?.head == advanced.head)
         }
     }
-
-    // MARK: Decisions matching Go
 
     @Test("Peer set decisions match Go (peerSets in tka-fixtures.json)", arguments: try GoPeerSetFile.load().peerSets)
     func goPeerSets(peerSet: GoPeerSetFile.PeerSet) async throws {

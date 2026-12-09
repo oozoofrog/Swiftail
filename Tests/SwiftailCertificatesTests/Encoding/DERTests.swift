@@ -1,5 +1,3 @@
-// Contract §7 test 4 (DER writing: length boundaries at 127, 128, 255, 256, and 65,535, INTEGER 0, and OID) and test 7 (leading 0x00 on a positive INTEGER).
-
 import CryptoKit
 import SwiftailBase
 import Testing
@@ -29,7 +27,6 @@ struct DERTests {
         #expect(DERValue.integer(magnitude: magnitude).encoded.hex == expected)
     }
 
-    /// The expected values were generated separately with `openssl asn1parse -genstr OID:<dotted notation>`.
     @Test("OID constants (X.690 8.19)", arguments: [
         (ASN1ObjectIdentifier.commonName, [2, 5, 4, 3], "0603550403"),
         (.subjectAltName, [2, 5, 29, 17], "0603551d11"),
@@ -71,10 +68,10 @@ struct DERTests {
 
     @Test("SET OF is written in order of encoded elements (X.690 11.6)")
     func setOfIsSorted() {
-        let a = DERValue.octetString([0x01, 0x02])   // 04 02 01 02
-        let b = DERValue.octetString([0x01, 0x01])   // 04 02 01 01
-        let c = DERValue.octetString([0x01])         // 04 01 01: the second byte 01 < 02
-        let d = DERValue.integer(magnitude: [0x09])  // 02 01 09: tag 02 < 04
+        let a = DERValue.octetString([0x01, 0x02])
+        let b = DERValue.octetString([0x01, 0x01])
+        let c = DERValue.octetString([0x01])
+        let d = DERValue.integer(magnitude: [0x09])
         #expect(DERValue.setOf([a, b, c, d]).encoded.hex == "310e" + "020109" + "040101" + "04020101" + "04020102")
         #expect(DERValue.setOf([]).encoded.hex == "3100")
     }
@@ -90,7 +87,6 @@ struct DERTests {
         #expect(DERValue.implicitlyTagged(number: 1, .implicitlyTagged(number: 5, .sequence([]))).encoded.hex == "a100")
     }
 
-    /// Signature r and s are positive INTEGERs prefixed with 0x00 when the first bit is 1 (RFC 3279 2.2.3). Compare with CryptoKit's DER signature.
     @Test("ECDSA-Sig-Value: the SEQUENCE encoded from raw r‖s matches CryptoKit derRepresentation")
     func signatureIntegersMatchCryptoKit() throws {
         let key = P256.Signing.PrivateKey()

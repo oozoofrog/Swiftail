@@ -1,7 +1,3 @@
-// Successful paths in contract §7 test 8: the twelve steps in note §4.3, an existing, missing, or already known account, an already valid authorization or two authorizations,
-// a challenge already processing, an order initially ready, valid, or processing, repeated processing, and the five finalize response statuses
-// and orderNotReady.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -25,32 +21,26 @@ struct ACMEOrderFlowPathTests {
         #expect(run.result == issued)
         #expect(run.unusedExchanges == 0)
 
-        // Account lookup uses onlyReturnExisting (RFC 8555 7.3.1), and the order has one dns identifier (7.4).
         #expect(run.requests(to: Fake.newAccountURL).first?.payloadObject?["onlyReturnExisting"] as? Bool == true)
         let identifiers = run.requests(to: Fake.newOrderURL).first?.payloadObject?["identifiers"] as? [[String: String]]
         #expect(identifiers == [["type": "dns", "value": Fake.domainName]])
 
-        // TXT name and value (note §3.5), then a `{}` challenge response (RFC 8555 7.5.1).
         let value = KeyAuthorization(token: Fake.token(1), accountKey: JWK(script.accountKey.publicKey)).dns01TXTValue
         #expect(run.published.map(\.name) == ["_acme-challenge." + Fake.domainName])
         #expect(run.published.map(\.value) == [value])
         #expect(run.requests(to: Fake.challengeURL(1)).map(\.payload) == [Array("{}".utf8)])
 
-        // POST-as-GET uses an empty payload (RFC 8555 6.3).
         for url in [Fake.authorizationURL(1), Fake.orderURL, Fake.certificateURL] {
             #expect(run.requests(to: url).allSatisfy { $0.payload.isEmpty })
         }
 
-        // The finalize CSR uses the certificate key.
         let csr = try #require(finalizedCSRs(run).first)
         #expect(csrInfoMatches(csr, key: script.certificateKey))
         #expect(!csrInfoMatches(csr, key: script.accountKey))
 
-        // Only the download carries Accept (contract C7).
         #expect(run.requests(to: Fake.certificateURL).map(\.request.accept) == ["application/pem-certificate-chain"])
         #expect(run.requests.filter { $0.request.url != Fake.certificateURL }.allSatisfy { $0.request.accept == nil })
 
-        // The first read follows the challenge response immediately. Later reads occur at 1-second intervals.
         #expect(run.waits == [Fake.start.addingTimeInterval(1), Fake.start.addingTimeInterval(2)])
     }
 
@@ -161,7 +151,6 @@ struct ACMEOrderFlowPathTests {
             Steps.download,
         ])
         #expect(run.result == issued)
-        // The certificate from the first order was not accepted because there is no corresponding private key (contract C5).
         #expect(run.requests(to: Fake.newOrderURL).count == 2)
         #expect(run.requests(to: Fake.certificateURL).count == 1)
     }
@@ -257,12 +246,10 @@ struct ACMEOrderFlowPathTests {
     }
 }
 
-/// The CSR DER values from finalize requests.
 func finalizedCSRs(_ run: ScriptRun) -> [[UInt8]] {
     run.requests(to: Fake.finalizeURL).compactMap { ($0.payloadObject?["csr"] as? String).flatMap(Base64URL.decode) }
 }
 
-/// Checks whether the CSR's `certificationRequestInfo` is for that key and name.
 func csrInfoMatches(_ der: [UInt8], key: P256.Signing.PrivateKey) -> Bool {
     let info = CertificateSigningRequest.certificationRequestInfo(domain: Fake.domain, publicKey: key.publicKey).encoded
     guard der.count > 2 else { return false }

@@ -4,7 +4,6 @@ import SwiftailBase
 
 @testable import SwiftailNetstack
 
-/// Parsing and serializing SACK-Permitted and SACK options (RFC 2018 2·3, contract behaviors W2·W3, X1). `RawPacket` builds input bytes independently of the implementation.
 @Suite("TCP segment SACK options")
 struct TCPSegmentSACKTests {
     private func parse(_ bytes: [UInt8]) throws(TCPSegment.ParseError) -> TCPSegment {
@@ -20,7 +19,6 @@ struct TCPSegmentSACKTests {
         }
     }
 
-    /// SACK option bytes: kind 5, length, and the left and right edges of each block.
     private func sackOption(_ blocks: [(UInt32, UInt32)]) -> [UInt8] {
         [5, UInt8(2 + 8 * blocks.count)] + blocks.flatMap { RawPacket.be32($0.0) + RawPacket.be32($0.1) }
     }
@@ -28,8 +26,6 @@ struct TCPSegmentSACKTests {
     private func block(_ left: UInt32, _ right: UInt32) -> TCPSegment.SACKBlock {
         TCPSegment.SACKBlock(leftEdge: SequenceNumber(left), rightEdge: SequenceNumber(right))
     }
-
-    // MARK: - Parsing SACK-Permitted
 
     @Test("Reads SACK-Permitted (kind 4, length 2) on SYN and reads the surrounding MSS and Window Scale options")
     func sackPermittedOnSYN() throws {
@@ -61,8 +57,6 @@ struct TCPSegmentSACKTests {
         #expect(!parsed.sackPermitted)
         #expect(parsed.maximumSegmentSize == 1240)
     }
-
-    // MARK: - Parsing SACK blocks
 
     @Test("Reads 1~4 SACK blocks in option order and preserves a block that wraps at the 32-bit boundary", arguments: 1...4)
     func sackBlocks(count: Int) throws {
@@ -96,7 +90,6 @@ struct TCPSegmentSACKTests {
     @Test("Skips a SACK by length without reading values when its length is not 2 + 8n (n ≥ 1)", arguments: [2, 3, 9, 17, 33])
     func sackWrongLengthSkipped(length: Int) throws {
         var option: [UInt8] = [5, UInt8(length)] + [UInt8](repeating: 0xAB, count: length - 2)
-        // Put Window Scale after it to check that parsing skips by exactly the length (as this is not a SYN, it does not retain the value, so check that there is no error).
         option += [1, 1, 1, 1]
         let parsed = try parse(RawPacket.ipv4(segment: RawPacket.segment(flags: 0x10, options: option)))
         #expect(parsed.sackBlocks.isEmpty)
@@ -111,19 +104,14 @@ struct TCPSegmentSACKTests {
 
     @Test("A SACK extending past the header, a SACK with blocks exceeding the option space (40 bytes), and a SACK with a truncated length field are malformed")
     func malformedSACK() {
-        // Declares one block (length 10), but the option area contains only 8 bytes.
         let outside = RawPacket.ipv4(segment: RawPacket.segment(flags: 0x10, options: [1, 1, 5, 10, 0, 0, 0, 1]))
         #expect(parseError(outside) == .malformed)
-        // Five blocks give length 42. They do not fit even with all 40 bytes of option space.
         let fiveBlocks = [5, 42] + [UInt8](repeating: 0, count: 38)
         let tooMany = RawPacket.ipv4(segment: RawPacket.segment(flags: 0x10, options: fiveBlocks))
         #expect(parseError(tooMany) == .malformed)
-        // The area's last byte is kind 5 with no length field.
         let truncated = RawPacket.ipv4(segment: RawPacket.segment(flags: 0x10, options: [1, 1, 1, 5]))
         #expect(parseError(truncated) == .malformed)
     }
-
-    // MARK: - Serialization
 
     @Test("SYN: 12 bytes in the order MSS, two NOPs and SACK-Permitted, then NOP and Window Scale (as in gVisor makeSynOptions)")
     func serializeSYNWithSACKPermitted() throws {

@@ -4,7 +4,6 @@ import SwiftailEngine
 import Testing
 @testable import Swiftail
 
-/// Tests when tunnel settings are published. Contract `docs/contracts/SwiftailTunnel.md` behavior E, test list 6.
 @Suite("Publishing tunnel settings")
 struct NetworkSettingsPublisherTests {
     private static func settings(_ addresses: [String] = ["100.64.0.1/32"]) throws -> TunnelNetworkSettings {
@@ -36,7 +35,6 @@ struct NetworkSettingsPublisherTests {
         _ = publisher.publish(base)
 
         var servers = base
-        // Change only the DNS server list (clear it if populated, add one server if empty).
         servers.dnsServers = base.dnsServers.isEmpty ? [try #require(IPAddress("100.100.100.100"))] : []
         #expect(publisher.publish(servers) == servers)
 
@@ -51,7 +49,6 @@ struct NetworkSettingsPublisherTests {
         let node = try TailnetNode(configuration: try NodeTestSupport.unusedConfiguration())
         await node.apply(try NodeTestSupport.netmap(addresses: ["100.64.0.1/32"]))
         await node.apply(try NodeTestSupport.netmap(addresses: ["100.64.0.7/32"]))
-        // An addressless netmap does not publish empty settings.
         await node.apply(try NodeTestSupport.netmap(addresses: []))
         await node.settingsContinuation.finish()
 

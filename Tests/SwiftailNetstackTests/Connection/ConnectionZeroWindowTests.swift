@@ -3,11 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Zero-window edge cases (M6 review A): the zero-window probe limit for a connection released by the application with `close`, the retransmission limit when the window shrinks with data in flight,
-/// and a data-free FIN when the receive window is zero. Contract behavior F8 and the material below it, T6.
 @Suite("Zero-window edge cases")
 struct ConnectionZeroWindowTests {
-    /// Runs timers in order and uses `answer` to feed the peer's replies. Stops and returns the output when an event occurs or `limit` is reached.
     private func runTimers(
         _ peer: inout ManualPeer, until limit: Duration,
         answer: (inout ManualPeer, [TCPConnection.Output]) -> Void
@@ -22,8 +19,6 @@ struct ConnectionZeroWindowTests {
         return []
     }
 
-    // MARK: Zero-window probes on released connections (behavior F8)
-
     @Test("A connection released with close sends RST and ends with .timedOut after 15 probes even if the peer replies with a zero window. It releases the send buffer")
     func releasedConnectionProbeLimit() throws {
         var peer = try ManualPeer.established(ackWindow: 0)
@@ -34,7 +29,6 @@ struct ConnectionZeroWindowTests {
         let final = runTimers(&peer, until: .seconds(30_000)) { peer, outputs in
             guard outputs.segments.contains(where: { $0.payload == [0] }) else { return }
             probes += 1
-            // The connection stays through the 15th probe.
             #expect(peer.connection.state == .established)
             _ = peer.receive(peer.segment(flags: [.ack], window: 0))
         }
@@ -74,7 +68,6 @@ struct ConnectionZeroWindowTests {
                 _ = peer.receive(peer.segment(flags: [.ack], window: 0))
                 return
             }
-            // Open the window on the 10th probe, receive data, then acknowledge it while closing the window back to 0.
             opened = true
             let sent = peer.receive(peer.segment(flags: [.ack], window: 4_960))
             #expect(sent.segments.map(\.payload.count).reduce(0, +) == 4_960)
@@ -84,9 +77,6 @@ struct ConnectionZeroWindowTests {
         #expect(final.events == [.closed(.timedOut)])
     }
 
-    // MARK: Retransmission in a shrunk window (below behavior F8, RFC 9293 3.8.6 SHLD-17·MUST-35)
-
-    /// A connection whose peer responded to 3,000 bytes sent with `ACK=SND.UNA` and a zero window.
     private func shrunkWindowPeer() throws -> ManualPeer {
         var peer = try ManualPeer.established()
         let (_, sent) = peer.connection.write(patternBytes(count: 3_000)[...], at: peer.now)
@@ -139,9 +129,6 @@ struct ConnectionZeroWindowTests {
         #expect(final.events == [.closed(.timedOut)])
     }
 
-    // MARK: FIN with a zero window (behavior T6)
-
-    /// Fill a connection that advertised 256KiB because of Window Scale in the peer's SYN with 256KiB to close its receive window. Returns the bytes sent.
     private func fillReceiveWindow(_ peer: inout ManualPeer) -> [UInt8] {
         var sent: [UInt8] = []
         for index in 0..<(256 * 1024 / 1_024) {
@@ -185,7 +172,6 @@ struct ConnectionZeroWindowTests {
         #expect(outputs.segments.first?.window == 0)
         #expect(peer.connection.state == .established)
         #expect(!peer.connection.hasReceivedEndOfStream)
-        // A FIN at a position other than RCV.NXT is also rejected.
         let ahead = peer.receive(peer.segment(sequence: peer.peerNext.advanced(by: 1), flags: [.fin, .ack]))
         #expect(ahead.events.isEmpty)
         #expect(!peer.connection.hasReceivedEndOfStream)

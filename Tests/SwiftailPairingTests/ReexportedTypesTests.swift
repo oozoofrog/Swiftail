@@ -1,6 +1,3 @@
-// Names types in the public pairing API using only `import Swiftail` and `import SwiftailPairing`. This file imports
-// no other modules. It uses the `Swiftail` alias for `SwiftailBase`'s `IPAddress`.
-
 import Foundation
 import Swiftail
 import SwiftailPairing

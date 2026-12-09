@@ -5,7 +5,6 @@ import SwiftailBase
 import SwiftailDERP
 import SwiftailIO
 
-/// The `SWIFTAIL_TAILNET` environment variable points to the tool built by `sh Scripts/build-interop-tools.sh tailnet`. Tests are skipped if it is absent.
 let tailnetBinary = ProcessInfo.processInfo.environment["SWIFTAIL_TAILNET"].flatMap { $0.isEmpty ? nil : $0 }
 
 struct ToolFailure: Error, CustomStringConvertible {
@@ -13,7 +12,6 @@ struct ToolFailure: Error, CustomStringConvertible {
     init(_ description: String) { self.description = description }
 }
 
-/// Looks for a `ready` line on the tool's standard output and retains only the tail of standard error for diagnostics.
 private final class TailnetOutput: Sendable {
     struct Ready: Decodable, Sendable {
         struct DERP: Decodable, Sendable {
@@ -57,7 +55,6 @@ private final class TailnetOutput: Sendable {
         }
     }
 
-    /// Keeps keys and user paths out of the report even if they appear in the tool's logs.
     var logText: String {
         var text = log.withLock { String(decoding: $0, as: UTF8.self) }
         for pattern in [#"(?:privkey|nodekey|discokey|mkey):[0-9a-fA-F]+"#, #"/Users/[^\s\"']+"#] {
@@ -67,10 +64,6 @@ private final class TailnetOutput: Sendable {
     }
 }
 
-/// A single `tailnet` tool process. The tool starts a Go DERP server on loopback with self-signed TLS.
-///
-/// Whether the body returns or throws, `run` always stops the tool. It writes `quit` to standard input and closes it, waits for a normal exit, and
-/// sends SIGKILL if the process does not exit within 3 seconds.
 actor TailnetProcess {
     private let process = Process()
     private let input = Pipe()
@@ -86,7 +79,6 @@ actor TailnetProcess {
         (exits, exitContinuation) = AsyncStream.makeStream(of: Void.self)
     }
 
-    /// Starts the tool and passes its connection information to `body` once the DERP server is ready.
     static func run<Result: Sendable>(
         binary: String, _ body: @Sendable (DERPServer) async throws -> Result
     ) async throws -> Result {
@@ -109,7 +101,6 @@ actor TailnetProcess {
         process.standardInput = input
         process.standardOutput = standardOutput
         process.standardError = standardError
-        // Keep a write to an exited tool from killing the test process with SIGPIPE.
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw ToolFailure("Could not set F_SETNOSIGPIPE on standard input (errno \(errno))")
         }

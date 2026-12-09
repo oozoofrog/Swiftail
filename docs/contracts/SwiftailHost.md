@@ -955,7 +955,7 @@ Other points: This repository has not run it inside App Sandbox. The first adopt
 - **Putting `NWProtocolFramer` below TLS** (H3 (c)): Verified outside the sandbox (behavior B, "Experimentally Verified," gate (a) 8–10). Not run inside App Sandbox (first adopter session's responsibility).
 - **Passing intermediates** (`sec_identity_create_with_certificates`) and verification with `SecTrust`: Verified only that they are public APIs.
 - **pebble and challtestsrv**: Downloaded modules (pebble `go 1.25.0`, challtestsrv `go 1.24`, both MPL-2.0) and read packages and function signatures (notes §8). At that point they had not been built into `Tools/interop`. It was unknown whether they could run in the same process as `testcontrol` or whether their dependencies conflicted with the pinned `tailscale.com` version.
-- **Bridge throughput** and CPU use in large transfers.
+- **Bridge throughput** and CPU use in large transfers: measured on 2026-12-09 (release build, 3 runs of 4 GiB one-way TLS download over `.inProcess` → `LoopbackBridge` → `MinimalHTTPServer` with `noDelay = true` → Go `tsnet` peer, `NetstackBenchmarkTests.loopbackBridge4GiB`): median **102.11 MiB/s** (40.11s, range 40.05–40.20s), Swift CPU **69.95s** (vs Go peer 133.99s), peak `phys_footprint` **17.56 MiB** (flat O(1), all 3 runs `bytes+sha256-ok`). Not a bottleneck on Wi-Fi/cellular paths.
 - **Current lifetime of certificates from Let's Encrypt** and issuance duration.
 - For first adopter Swift call sites (callers of `RDCoreBridge.swift`), only uses of function names were counted. The host app's use of state and events was read from the Go-side docs (`docs/protocol.md` §§9 and 10, `docs/protocol-addenda.md` A.5).
 

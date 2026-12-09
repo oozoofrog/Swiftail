@@ -1,10 +1,3 @@
-// Compares NL key (tailnet lock key) text representations against Go reference values. Contract `docs/contracts/SwiftailTailnetLock.md`, behavior R1, notes
-// `docs/protocol-notes/tailnet-lock.md` 3.8.
-//
-// The reference values come from the `text` array in `Tests/SwiftailTKATests/Fixtures/tka-fixtures.json` (go1.27.3, tailscale.com v1.104.6, `tkafixtures` tool).
-// The 14 `nlPublic.*` and `nlPrivate.*` cases are copied verbatim. That file is a resource in another test target, so it is not read here.
-// The keys are the tool's public, test-only values. Go rejected the input if the result (`output`) is nil.
-
 import CryptoKit
 import SwiftailBase
 import Testing
@@ -38,11 +31,8 @@ struct NLKeyTextTests {
         GoCase(name: "nlpriv-decode-wrong-public-half", kind: "nlPrivate.decode", input: "nlpriv:d132274d5c925219b42ed925e1b1c8aed8b70c35cd1ba669de00a9f56c9dd5ca0000000000000000000000000000000000000000000000000000000000000000", output: "nlpriv:d132274d5c925219b42ed925e1b1c8aed8b70c35cd1ba669de00a9f56c9dd5ca0000000000000000000000000000000000000000000000000000000000000000"),
     ]
 
-    /// Cases where Swiftail differs from Go, with the reasons. Go accepts both and Swiftail rejects both.
     static let intendedDifferences: [String: String] = [
-        // Behavior R1: The key is corrupt if its last 32 bytes differ from the public key derived from its seed.
         "nlpriv-decode-wrong-public-half": "R1",
-        // Swiftail reads NL public keys only from the wire (JSON), where the representation is `nlpub:`. It only writes `tlpub:`.
         "tlpub-decode": "No reader",
     ]
 

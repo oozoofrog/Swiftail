@@ -1,6 +1,3 @@
-// At least one test for each delta application rule (docs/protocol-notes/control-map.md §4.3).
-// The responses are handwritten JSON. The Go test server omits empty arrays, so it cannot represent the distinction between null, empty arrays, and omission (notes §6.2).
-
 import Foundation
 import SwiftailBase
 import SwiftailTKA
@@ -10,20 +7,16 @@ import Testing
 
 @Suite("Map session: Applying deltas")
 struct MapSessionTests {
-    /// A session with the first response containing the self node applied (extra begins with a comma, as in `,"Peers":[…]`).
     private func session(_ extra: String = "") throws -> MapSession {
         var session = MapSession()
         _ = try session.apply(mapResponse(#"{"Node":\#(selfNodeJSON)\#(extra)}"#), receivedAt: receivedAt)
         return session
     }
 
-    /// The netmap after applying the response. Returns current state even when the response changed nothing (in which case `apply` returns nil).
     private func apply(_ json: String, to session: inout MapSession) throws -> Netmap {
         _ = try session.apply(mapResponse(json), receivedAt: receivedAt)
         return try #require(session.netmap)
     }
-
-    // MARK: Session start and KeepAlive
 
     @Test("No Node in the first regular response yields missingSelfNode, and KeepAlive can arrive earlier")
     func missingSelfNode() throws {
@@ -31,7 +24,6 @@ struct MapSessionTests {
         #expect(try session.apply(mapResponse(#"{"KeepAlive":true}"#), receivedAt: receivedAt).netmap == nil)
         #expect(throws: MapError.missingSelfNode) { try session.apply(mapResponse(#"{"Peers":[\#(peerJSON(2))]}"#), receivedAt: receivedAt) }
 
-        // From the second response onward, retain the previous Node when it is absent.
         var started = try self.session()
         let netmap = try apply(#"{"Domain":"tail0001.ts.net"}"#, to: &started)
         #expect(netmap.selfNode.id == 1)
@@ -60,11 +52,9 @@ struct MapSessionTests {
         var session = try session()
         let netmap = try apply(#"{"Node":{"ID":1,"User":100,"Capabilities":["cap/a","cap/b"],"CapMap":{"cap/b":[1]}}}"#, to: &session)
         #expect(netmap.selfNode.capMap == ["cap/a": [], "cap/b": [.integer(1)]])
-        #expect(netmap.selfNode.machineAuthorized == false)  // Does not fill in from previous values
+        #expect(netmap.selfNode.machineAuthorized == false)
         #expect(netmap.selfNode.addresses.isEmpty)
     }
-
-    // MARK: Peers
 
     @Test("Nonempty Peers replaces the entire list and is sorted by ascending ID")
     func fullReplacement() throws {
@@ -105,7 +95,7 @@ struct MapSessionTests {
         let netmap = try apply(#"{"PeersChanged":[\#(peerJSON(3)),\#(peerJSON(2, #","Cap":148"#))]}"#, to: &session)
         #expect(netmap.peers.map(\.id) == [2, 3])
         #expect(netmap.peers[0].cap == 148)
-        #expect(netmap.peers[0].online == nil)   // Does not fill in from previous values
+        #expect(netmap.peers[0].online == nil)
         #expect(netmap.peers[0].tags.isEmpty)
     }
 
@@ -119,12 +109,10 @@ struct MapSessionTests {
 
     @Test("When one response removes and changes the same peer, removal wins for changes converted to patches, while other changes restore the peer")
     func removedAndChangedTogether() throws {
-        // Cap can be expressed as a patch. Go converts the change to a patch and applies it last, by which time the peer is gone.
         var session = try session(#","Peers":[\#(peerJSON(2))]"#)
         var netmap = try apply(#"{"PeersRemoved":[2],"PeersChanged":[\#(peerJSON(2, #","Cap":7"#))]}"#, to: &session)
         #expect(netmap.peers.isEmpty)
 
-        // Tags cannot be expressed as a patch. Full replacement applies after removal, so the peer remains.
         session = try self.session(#","Peers":[\#(peerJSON(2))]"#)
         netmap = try apply(#"{"PeersRemoved":[2],"PeersChanged":[\#(peerJSON(2, #","Tags":["tag:server"]"#))]}"#, to: &session)
         #expect(netmap.peers.map(\.tags) == [["tag:server"]])
@@ -146,17 +134,12 @@ struct MapSessionTests {
              "PeersChangedPatch":[{"NodeID":2,"Online":false},{"NodeID":4,"DERPRegion":5},{"NodeID":5,"LastSeen":"\#(seen)"},{"NodeID":6,"Cap":9}]}
             """#, to: &session)
         #expect(netmap.peers.map(\.id) == [2, 3, 4, 5, 6])
-        // 2: The patch follows OnlineChange.
         #expect(netmap.peers[0].online == false)
-        // 3: OnlineChange applies over the fully replaced node, which has no Online field.
         #expect(netmap.peers[1].tags == ["tag:new"])
         #expect(netmap.peers[1].online == true)
-        // 4: PeersChanged converted to a patch applies after the explicit patch and OnlineChange.
         #expect(netmap.peers[2].homeDERP == 3)
         #expect(netmap.peers[2].online == true)
-        // 5: The patch's LastSeen follows PeerSeenChange.
         #expect(netmap.peers[3].lastSeen == GoTime.parse(seen))
-        // 6: The last seen time, online state, and patch from the same response all apply to the node fully reinserted after removal.
         #expect(netmap.peers[4].tags == ["tag:back"])
         #expect(netmap.peers[4].lastSeen == nil)
         #expect(netmap.peers[4].online == true)
@@ -184,13 +167,10 @@ struct MapSessionTests {
         let earlier = "2026-01-01T00:00:00Z"
         var session = try session(#","Peers":[\#(peerJSON(2, #","LastSeen":"\#(earlier)""#)),\#(peerJSON(3))]"#)
 
-        // Uses the receipt time instead of the server's ControlTime, as the Go client does.
         let netmap = try apply(#"{"ControlTime":"2026-01-02T03:04:05Z","PeerSeenChange":{"2":false,"3":true,"99":false}}"#, to: &session)
         #expect(netmap.peers.map(\.id) == [2, 3])
         #expect(netmap.peers.map(\.lastSeen) == [nil, receivedAt])
     }
-
-    // MARK: PeersChangedPatch
 
     @Test("A patch changes each field only if it has a value")
     func patchFields() throws {
@@ -202,7 +182,6 @@ struct MapSessionTests {
         var session = try session(#","Peers":[\#(original)]"#)
         let before = try apply("{}", to: &session).peers[0]
 
-        // 0, null, and omission all mean "unchanged."
         var netmap = try apply(#"""
             {"PeersChangedPatch":[{"NodeID":2,"DERPRegion":0,"Cap":0,"Endpoints":null,"Key":null,"Online":null,"CapMap":null}]}
             """#, to: &session)
@@ -224,7 +203,6 @@ struct MapSessionTests {
         #expect(peer.keyExpiry == GoTime.parse("2028-01-01T00:00:00Z"))
         #expect(peer.keySignature == [4, 5])
         #expect(peer.capMap == ["cap/y": []])
-        // Fields untouched by the patch remain unchanged.
         #expect(peer.name == before.name && peer.addresses == before.addresses)
     }
 
@@ -255,8 +233,6 @@ struct MapSessionTests {
         #expect(netmap.peers[0].online == false)
     }
 
-    // MARK: DERPMap
-
     private let derpRegions = #"{"1":{"RegionID":1,"RegionCode":"r1","Nodes":[]},"2":{"RegionID":2,"RegionCode":"r2","Nodes":[]}}"#
 
     @Test("For DERPMap, nil leaves it unchanged, null Regions leaves regions and omitDefaultRegions unchanged, and {} means no regions")
@@ -270,7 +246,6 @@ struct MapSessionTests {
         #expect(netmap.derpMap?.omitDefaultRegions == true)
         #expect(netmap.derpMap?.homeParams?.regionScore == [1: 2.0])
 
-        // New Regions also sets a new omitDefaultRegions value (false if omitted). This does not patch by region ID.
         netmap = try apply(#"{"DERPMap":{"Regions":{"3":{"RegionID":3,"Nodes":[]}}}}"#, to: &session)
         #expect(netmap.derpMap?.regions?.keys.sorted() == [3])
         #expect(netmap.derpMap?.omitDefaultRegions == false)
@@ -301,8 +276,6 @@ struct MapSessionTests {
         #expect(netmap.derpMap?.regions?.keys.sorted() == [1, 2])
     }
 
-    // MARK: DNS, Domain, profiles, tailnet lock, and time
-
     @Test("DNSConfig is replaced in full and nil leaves it unchanged")
     func dnsConfig() throws {
         var session = MapSession()
@@ -328,16 +301,13 @@ struct MapSessionTests {
     @Test("UserProfiles accumulate, and the netmap includes only the owners and sharers of self and peers")
     func userProfiles() throws {
         func profile(_ id: Int64) -> String { #"{"ID":\#(id),"LoginName":"user\#(id)@example.com","DisplayName":"U\#(id)"}"# }
-        // 102 is a user with no peer yet. Only the profile arrives first.
         var session = try session(#","UserProfiles":[\#(profile(100)),\#(profile(102)),\#(profile(500))]"#)
         var netmap = try apply("{}", to: &session)
         #expect(netmap.userProfiles.keys.sorted() == [100])
 
-        // When peer 2 (user 102) arrives later, the previously received profile is used. Empty UserProfiles removes nothing.
         netmap = try apply(#"{"PeersChanged":[\#(peerJSON(2))],"UserProfiles":[]}"#, to: &session)
         #expect(netmap.userProfiles.keys.sorted() == [100, 102])
 
-        // The sharer's profile is also included. A profile update replaces the profile by ID.
         netmap = try apply(#"{"PeersChanged":[\#(peerJSON(3, #","Sharer":500"#))],"UserProfiles":[{"ID":102,"DisplayName":"new"}]}"#, to: &session)
         #expect(netmap.userProfiles.keys.sorted() == [100, 102, 500])
         #expect(netmap.userProfiles[102]?.displayName == "new")
@@ -353,7 +323,6 @@ struct MapSessionTests {
         let movedSelf = #"{"ID":1,"Name":"rd-mac-1a2b3c4d.tail0001.ts.net.","User":200,"Addresses":["100.64.0.1/32"]}"#
         #expect(try apply(#"{"Node":\#(movedSelf)}"#, to: &session).userProfiles.keys.sorted() == [102, 200])
 
-        // Switching back uses the earlier profile even if the server does not resend it (as in Go lastUserProfile).
         #expect(try apply(#"{"Node":\#(selfNodeJSON)}"#, to: &session).userProfiles.keys.sorted() == [100, 102])
     }
 
@@ -367,15 +336,11 @@ struct MapSessionTests {
         #expect(netmap.selfNode.capMap["cap/x"] == [.integer(9_007_199_254_740_993)])
     }
 
-    // MARK: Server-reported tailnet lock state (SwiftailTailnetLock contract behaviors N1 and O1, unit test 17)
-
-    /// The resulting `serverLock` after applying the response and whether the response changed the netmap.
     private func serverLock(_ json: String, in session: inout MapSession) throws -> (lock: ServerLockState, netmapChanged: Bool) {
         let update = try session.apply(mapResponse(json), receivedAt: receivedAt)
         return (update.serverLock, update.netmap != nil)
     }
 
-    /// Test head. The base32 text of a hash filled with one repeated byte.
     private func head(_ byte: UInt8) throws -> (hash: AUMHash, text: String) {
         let hash = try #require(AUMHash([UInt8](repeating: byte, count: 32)))
         return (hash, hash.text)
@@ -390,7 +355,6 @@ struct MapSessionTests {
         var enabled = MapSession()
         let started = try serverLock(#"{"Node":\#(selfNodeJSON),"TKAInfo":{"Head":"\#(first.text)"}}"#, in: &enabled)
         #expect(started.lock == ServerLockState(isEnabled: true, head: first.hash))
-        // A response that omits TKAInfo midstream means "no change," whether it changes other state, contains null, or is a KeepAlive.
         #expect(try serverLock(#"{"Domain":"tail0001.ts.net"}"#, in: &enabled).lock == started.lock)
         #expect(try serverLock(#"{"TKAInfo":null}"#, in: &enabled).lock == started.lock)
         #expect(try serverLock(#"{"KeepAlive":true}"#, in: &enabled).lock == started.lock)
@@ -398,7 +362,6 @@ struct MapSessionTests {
 
         let disabled = try serverLock(#"{"TKAInfo":{"Disabled":true}}"#, in: &enabled)
         #expect(disabled.lock.isEnabled == false)
-        // If a response reports disabled and carries a head, read that head (it determines whether to sync when the disablement secret is wrong).
         let both = try serverLock(#"{"TKAInfo":{"Head":"\#(first.text)","Disabled":true}}"#, in: &enabled)
         #expect(both.lock == ServerLockState(isEnabled: false, head: first.hash))
     }
@@ -428,7 +391,6 @@ struct MapSessionTests {
         let moved = try serverLock(#"{"TKAInfo":{"Head":"\#(second.text)"}}"#, in: &session)
         #expect(moved.lock == ServerLockState(isEnabled: true, head: second.hash))
         #expect(!moved.netmapChanged)
-        // Text with a different last character denotes the same head if its 32 bytes match.
         let sameBytes = String(second.text.dropLast()) + "B"
         #expect(sameBytes != second.text)
         #expect(try serverLock(#"{"TKAInfo":{"Head":"\#(sameBytes)"}}"#, in: &session).lock == moved.lock)
@@ -458,7 +420,6 @@ struct PacketFilterTests {
         return session
     }
 
-    /// The netmap after applying the response. Returns current state even when the response changed nothing (in which case `apply` returns nil).
     private func apply(_ json: String, to session: inout MapSession) throws -> Netmap {
         _ = try session.apply(mapResponse(json), receivedAt: receivedAt)
         return try #require(session.netmap)
@@ -477,11 +438,8 @@ struct PacketFilterTests {
         var session = try start(#","PacketFilter":[\#(rule("base"))],"PacketFilters":{"z":[\#(rule("z"))],"a":[\#(rule("a"))]}"#)
         #expect(sources(try apply("{}", to: &session)) == ["a", "base", "z"])
         #expect(sources(try apply(#"{"PacketFilters":{"a":null,"m":[\#(rule("m"))]}}"#, to: &session)) == ["base", "m", "z"])
-        // An empty array leaves that name present but empty.
         #expect(sources(try apply(#"{"PacketFilters":{"m":[]}}"#, to: &session)) == ["base", "z"])
-        // An empty base alone leaves rules under other names in place.
         #expect(sources(try apply(#"{"PacketFilter":[]}"#, to: &session)) == ["z"])
-        // An empty object changes nothing.
         #expect(sources(try apply(#"{"PacketFilters":{}}"#, to: &session)) == ["z"])
     }
 
@@ -489,7 +447,6 @@ struct PacketFilterTests {
     func wildcardReset() throws {
         var session = try start(#","PacketFilter":[\#(rule("base"))],"PacketFilters":{"a":[\#(rule("a"))]}"#)
         #expect(sources(try apply(#"{"PacketFilters":{"*":null,"b":[\#(rule("b"))]}}"#, to: &session)) == ["b"])
-        // PacketFilter in the same response is applied first and then removed as well.
         #expect(sources(try apply(#"{"PacketFilter":[\#(rule("base2"))],"PacketFilters":{"*":null}}"#, to: &session)).isEmpty)
     }
 

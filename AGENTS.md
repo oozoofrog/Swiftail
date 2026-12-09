@@ -1,6 +1,6 @@
 # Swiftail working rules
 
-Swiftail is a pure Swift tailnet node library (Swift 6, iOS 18+, macOS 15+; no `.swiftlint.yml`) intended to replace Tailscale's embedded Go node (tsnet). See `docs/plan.md`, `docs/protocol-notes/`, `docs/contracts/`, `llms.txt`, and `docs/ai-reference.md`.
+Swiftail is a pure Swift tailnet node library (Swift 6, iOS 18+, macOS 15+) intended to replace Tailscale's embedded Go node (tsnet). See `docs/plan.md`, `docs/protocol-notes/`, `docs/contracts/`, `llms.txt`, and `docs/ai-reference.md`.
 
 ## Layout
 
@@ -10,13 +10,16 @@ Swiftail is a pure Swift tailnet node library (Swift 6, iOS 18+, macOS 15+; no `
 
 ## Rules
 
-- Write docs, code comments, test names, human-readable strings, and commit messages in English. Keep identifiers and protocol terms as in the source. `docs/ko/` holds Korean reference copies of README.md, SECURITY.md, and docs/releasing.md for the owner; update the Korean copy in the same commit when changing those three originals. Reports from agent sessions to the lead are in English.
-- Use Swift 6 language mode with strict concurrency and zero warnings. Add documentation comments to public APIs. Write tests with swift-testing.
+- Write docs, test names, human-readable strings, and commit messages in English. Keep identifiers and protocol terms as in the source. `docs/ko/` holds Korean reference copies of README.md, SECURITY.md, and docs/releasing.md for the owner; update the Korean copy in the same commit when changing those three originals. Reports from agent sessions to the lead are in English.
+- Use Swift 6 language mode with strict concurrency and zero warnings. Write tests with swift-testing.
+- Comments are forbidden in Swift files (`Sources/`, `Tests/`, `Examples/PairingDemo/Sources/`, and `Package.swift` except line 1 `// swift-tools-version:`), enforced by `swiftlint lint --strict` (`.swiftlint.yml`). Record third-party source attributions and licenses in `THIRD-PARTY-NOTICES.md` instead of file headers.
+- UIKit and WebKit tests are forbidden in unit tests (`Tests/`), enforced by `swiftlint lint --strict` (`.swiftlint.yml`).
 - Write the entire library in Swift. Do not introduce C or other languages, or external Swift packages. The Go test tools in `Tools/` are the exception.
-- Follow [Code Standards in §5](docs/plan.md#code-standards): value-type state machines, I/O at the edges, typed errors, boundary input validation, Swift API Design Guidelines, documentation comments explaining what and why, and no unsafe constructs.
+- Follow [Code Standards in §5](docs/plan.md#code-standards): value-type state machines, I/O at the edges, typed errors, boundary input validation, Swift API Design Guidelines, and no unsafe constructs.
 - Keep implementations minimal. Do not add abstractions, options, wrappers, or speculative code unless requested. Preserve test vectors, interop tests, boundary validation, and security.
-- Verify protocol details in the Go source fetched by `Scripts/fetch-reference-sources.sh` or in `docs/protocol-notes/`. Do not rely on memory. Record origin and license in file headers when porting Go code.
+- Verify protocol details in the Go source fetched by `Scripts/fetch-reference-sources.sh` or in `docs/protocol-notes/`. Do not rely on memory. When porting Go code, record its source and license in `THIRD-PARTY-NOTICES.md`.
 - Build and test with `eyebuild` (never create `.build` in the repo; remove your purpose dir with `eyebuild rm <purpose>` when done). CI (Swift 6.4 / Xcode 27.2) runs:
+  - `swiftlint lint --strict`
   - `eyebuild swift <purpose> -- build --build-tests -Xswiftc -warnings-as-errors`
   - `eyebuild swift <purpose> -- test --skip-build --skip SwiftailControlTests`
   - `eyebuild swift <purpose> -- test --skip-build --filter SwiftailControlTests --no-parallel`

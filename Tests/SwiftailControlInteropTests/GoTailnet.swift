@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 
-/// Decodes only the needed fields of the tailnet JSON-line protocol (Tools/interop/README.md).
 actor GoTailnet {
     struct Event: Decodable, Sendable {
         struct DERP: Decodable, Sendable {
@@ -65,7 +64,6 @@ actor GoTailnet {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        // Prevents a command write during shutdown from killing the test process with SIGPIPE.
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw GateFailure("F_SETNOSIGPIPE failed on tailnet input (errno \(errno))")
         }
@@ -163,7 +161,6 @@ actor GoTailnet {
         if process.isRunning { try? write(.init(cmd: "quit")) }
         try? input.fileHandleForWriting.close()
         if process.isRunning {
-            // Finishes reaping the process in an independent cleanup Task even if the test Task is canceled.
             let exits = exits
             let pid = process.processIdentifier
             await Task.detached {
@@ -182,7 +179,6 @@ actor GoTailnet {
     }
 }
 
-/// Sends only deltas whose meaning survives re-encoding by the tool. Unit tests cover the distinction between null and empty arrays.
 struct MapInjection: Encodable, Sendable {
     struct Peer: Encodable, Sendable {
         let ID: Int64

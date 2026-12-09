@@ -4,19 +4,12 @@ import os
 import Swiftail
 import SwiftailBase
 
-/// A connection the joiner uses to exchange pairing messages. It can be an in-process node connection or an OS socket.
-///
-/// Does not distinguish failure kinds. The protocol only cares that the connection ended, and the state machine interprets that based on its stage.
 protocol PairingTransport: Sendable {
-    /// The received bytes. Returns nil if the peer closed, the connection failed, or the waiting Task was canceled.
     func receive() async -> [UInt8]?
-    /// Sends bytes. The next `receive()` reports failure.
     func send(_ bytes: [UInt8]) async
-    /// Closes the connection. Queued data goes out first.
     func close() async
 }
 
-/// A tailnet connection through an in-process node.
 struct TailnetPairingTransport: PairingTransport {
     let connection: TailnetConnection
 
@@ -33,12 +26,7 @@ struct TailnetPairingTransport: PairingTransport {
     }
 }
 
-/// A TCP connection through an OS socket (`NWConnection`). Used by an app whose node is in a tunnel extension. The tunnel carries bytes to the tailnet.
-///
-/// `NWConnection` reports through callbacks. Converts each callback to a single-value stream and waits on it. Canceling the waiting Task ends the stream
-/// and unblocks the wait. Late callback values are discarded (the canceled protocol closes the connection, so nothing is lost). Deallocation closes the connection.
 final class SocketPairingTransport: PairingTransport {
-    /// The amount read at a time. Every protocol message is smaller.
     private static let maximumReadLength = 4096
     static let log = Logger(subsystem: "Swiftail", category: "pairing")
 
@@ -48,18 +36,10 @@ final class SocketPairingTransport: PairingTransport {
         self.connection = connection
     }
 
-    /// A plaintext TCP connection dialed to `host:port`. The OS resolves names (MagicDNS when the tunnel is connected).
-    ///
-    /// Uses only address families for which the tunnel has supplied a local address.
     convenience init(host: String, port: NWEndpoint.Port, localAddresses: [SwiftailBase.IPAddress]) {
         self.init(NWConnection(host: NWEndpoint.Host(host), port: port, using: Self.parameters(for: localAddresses)))
     }
 
-    /// Restricts no interface types. Network.framework counts a path through a VPN as using the VPN's underlying interface
-    /// (`nw_path_uses_interface_type`: "routing through a tunnel that goes over a physical interface"), so prohibiting Wi-Fi and cellular
-    /// also prohibits the packet tunnel's path and the connection stays in `waiting` (contract J2, gate 13 status). Requiring `.other` is no restriction
-    /// at all (`nw_parameters_get_required_interface_type` returns `other` when none is set). The joiner instead checks the ready connection's
-    /// endpoints before sending anything (J2).
     static func parameters(for localAddresses: [SwiftailBase.IPAddress]) -> NWParameters {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
@@ -75,10 +55,6 @@ final class SocketPairingTransport: PairingTransport {
         connection.cancel()
     }
 
-    /// Starts the connection and waits for readiness. Returns true when ready.
-    ///
-    /// A waiting connection can recover on a path change. Retry it after one second as well, since a
-    /// listener or DNS record can become available without a path change. J1 bounds the entire dial.
     func open() async -> Bool {
         let (states, continuation) = AsyncStream.makeStream(of: NWConnection.State.self)
         let connection = connection
@@ -87,7 +63,6 @@ final class SocketPairingTransport: PairingTransport {
             Self.logState(state, path: connection?.currentPath)
             continuation.yield(state)
             if case .waiting = state {
-                // Network.framework ignores restart() unless this connection is still waiting.
                 queue.asyncAfter(deadline: .now() + .seconds(1)) { [weak connection] in connection?.restart() }
             }
         }
@@ -107,7 +82,6 @@ final class SocketPairingTransport: PairingTransport {
         return false
     }
 
-    /// The two endpoints of the ready connection (local, remote), or nil if they are not IP addresses.
     var endpoints: (local: IPEndpoint, remote: IPEndpoint)? {
         guard let path = connection.currentPath, let local = path.localEndpoint.flatMap(Self.endpoint),
               let remote = path.remoteEndpoint.flatMap(Self.endpoint)
@@ -140,11 +114,6 @@ final class SocketPairingTransport: PairingTransport {
         connection.cancel()
     }
 
-    /// Logs a dial state change to subsystem `Swiftail`, category `pairing` (contract J2, "Diagnostics").
-    ///
-    /// Intermediate states go to debug. `ready`, `waiting`, and `failed` go to info with the path: its status, unsatisfied reason, the interface
-    /// types it uses, and the available interfaces. State names, error codes, and interface types and names are public. Addresses stay private.
-    /// No pairing secret exists at this layer.
     private static func logState(_ state: NWConnection.State, path: NWPath?) {
         switch state {
         case .ready, .waiting, .failed:

@@ -2,13 +2,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Property tests (fixed seed) that recover the original bytes after inserting chunks in arbitrary order, sizes, overlaps, and duplicates, plus a transfer of more than 4GiB.
 @Suite("Buffer property tests")
 struct BufferPropertyTests {
-    /// Receive buffer: Recover the entire stream by inserting and reading arbitrary ranges of the stream inside and outside the window.
-    ///
-    /// The model independently tracks "which bytes have already arrived." Previously received and out-of-window bytes are sent with **incorrect values**, so
-    /// violating either rule (the first byte received wins, and out-of-window bytes are rejected) changes the recovered stream.
     @Test("The receive buffer produces the original stream for any chunking", arguments: Array(UInt64(1)...24))
     func receiveReassemblesStream(seed: UInt64) {
         var generator = BufferTestGenerator(seed: seed)
@@ -29,13 +24,12 @@ struct BufferPropertyTests {
                 Issue.record("seed \(seed): did not finish (\(output.count)/\(streamLength))")
                 return
             }
-            let nextOffset = output.count + buffer.readableCount  // Stream position of RCV.NXT
+            let nextOffset = output.count + buffer.readableCount
             if Int.random(in: 0..<10, using: &generator) < 3 {
                 output += buffer.read(upTo: Int.random(in: 0...capacity / 2 + 1, using: &generator))
                 continue
             }
 
-            // Pick an arbitrary position and length spanning the inside and outside of the window. Occasionally start exactly at RCV.NXT to ensure eventual progress.
             let windowEndOffset = nextOffset + buffer.windowSize
             var from = nextOffset + Int.random(in: -12...buffer.windowSize + 12, using: &generator)
             if Int.random(in: 0..<12, using: &generator) == 0 { from = nextOffset }
@@ -61,7 +55,6 @@ struct BufferPropertyTests {
                 }
             }
 
-            // Invariants
             #expect(buffer.windowEnd.distance(from: edgeBefore) >= 0, "seed \(seed): the window's right edge moved left")
             #expect(buffer.nextSequence.distance(from: nextBefore) == Int32(result.advancedCount))
             #expect(buffer.outOfOrderRangeCount <= ReceiveBuffer.maximumOutOfOrderRanges)
@@ -78,16 +71,11 @@ struct BufferPropertyTests {
         }
     }
 
-    /// Transfer spanning more than a full sequence number cycle: Both buffers work when the sequence number crosses 2³² and returns to 0. The total slightly exceeds 4GiB.
-    ///
-    /// Bytes written to the send buffer are taken out in segments and inserted in the receive buffer. When the app reads them, an ACK returns and clears the send buffer.
-    /// The bytes use a repeating pattern determined by stream position. Check the start, middle, and end of each received chunk against its position,
-    /// and compare entire chunks at regular intervals (checking all of them is too slow in a debug build. The property test above does the full comparison for each chunking).
     @Test("Both buffers work when sequence numbers wrap during a transfer of more than 4GiB")
     func transferBeyondFourGiB() {
         let capacity = 64 * 1024
-        let period = 65_521  // Period that does not align with the capacity
-        let pattern = patternBytes(0..<period) + patternBytes(0..<period)  // Repeat the period twice to take a single slice at any phase
+        let period = 65_521
+        let pattern = patternBytes(0..<period) + patternBytes(0..<period)
         func expectedByte(at position: Int) -> UInt8 { pattern[position % period] }
 
         let total = Int(UInt32.max) + 1 + 5 * capacity + 123
@@ -96,7 +84,7 @@ struct BufferPropertyTests {
         var receiver = ReceiveBuffer(initialSequence: isn, capacity: capacity)
 
         var written = 0
-        var sent = 0  // Number of bytes sent but not acknowledged, relative to sender.startSequence
+        var sent = 0
         var delivered = 0
         var chunkCount = 0
         var failures = 0
@@ -105,7 +93,6 @@ struct BufferPropertyTests {
             let phase = written % period
             written += sender.append(pattern[phase..<phase + length])
 
-            // Sender: Insert each segment in the receive buffer and return a cumulative ACK (the receive buffer's RCV.NXT) every two segments.
             var segmentIndex = 0
             while sent < sender.count {
                 let payload = sender.bytes(from: sent, upTo: 16_000)
@@ -121,7 +108,6 @@ struct BufferPropertyTests {
             sent -= sender.acknowledge(upTo: receiver.nextSequence)
             if sender.count != 0 || sent != 0 { failures += 1 }
 
-            // Reading app: Read the chunk in two parts (the ACK was sent on receipt. Reading only opens the window).
             for limit in [10_000, Int.max] {
                 let chunk = receiver.read(upTo: limit)
                 guard let first = chunk.first, let last = chunk.last else { continue }
@@ -141,7 +127,7 @@ struct BufferPropertyTests {
 
         #expect(failures == 0)
         #expect(delivered == total)
-        #expect(total > Int(UInt32.max))  // The sequence number wrapped once
+        #expect(total > Int(UInt32.max))
         #expect(receiver.nextSequence == isn.advanced(by: UInt32(truncatingIfNeeded: total)))
         #expect(sender.startSequence == receiver.nextSequence)
         #expect(sender.count == 0)

@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Item-level checks in contract §7 test 2 (behaviors D1, D2, and D9). TL-2 tests structure-level outcomes (key kinds, duplicates, and types).
 @Suite("CBOR reading")
 struct CBORDecodingTests {
     private func decode(_ hex: String) throws -> CBORValue {
@@ -18,8 +17,6 @@ struct CBORDecodingTests {
             return error
         }
     }
-
-    // MARK: Acceptance and value representation
 
     @Test("Non-shortest integers and lengths decode to the same values")
     func nonShortest() throws {
@@ -62,8 +59,6 @@ struct CBORDecodingTests {
         #expect(try decode("62c328") == .text([0xc3, 0x28]))
     }
 
-    // MARK: Item-level rejection
-
     @Test("Empty input and trailing bytes")
     func emptyAndTrailing() throws {
         #expect(try rejection("") == .truncated)
@@ -89,15 +84,12 @@ struct CBORDecodingTests {
     @Test("Malformed headers")
     func malformedHeads() throws {
         var hexes: [String] = []
-        // Reserved additional information 28–30 in all major types.
         for major in 0..<8 {
             for info in 28...30 {
                 hexes.append(CBORTesting.hex([UInt8(major << 5 | info)]))
             }
         }
-        // Value 31 in a major type without indefinite lengths, and an unmatched break.
         hexes += ["1f", "3f", "df", "ff", "81ff", "a1ff"]
-        // Simple values below 32 encoded in two bytes.
         hexes += (0..<32).map { "f8" + CBORTesting.hex([UInt8($0)]) }
         for hex in hexes {
             #expect(try rejection(hex) == .malformed, "\(hex)")
@@ -116,17 +108,13 @@ struct CBORDecodingTests {
         for hex in ["5bffffffffffffffff", "5b7fffffffffffffff00", "7bffffffffffffffff", "5affffffff00", "59ffff"] {
             #expect(try rejection(hex) == .truncated, "\(hex)")
         }
-        // Arrays and maps are rejected on element count before reading the elements.
         #expect(try rejection("9bffffffffffffffff") == .arrayTooLong)
         #expect(try rejection("9a00001001") == .arrayTooLong)
         #expect(try rejection("bbffffffffffffffff") == .mapTooLong)
         #expect(try rejection("b90401") == .mapTooLong)
-        // An in-limit count with missing elements is truncated.
         #expect(try rejection("991000") == .truncated)
         #expect(try rejection("b90400") == .truncated)
     }
-
-    // MARK: Limit boundaries (note §8.1: 16/17 levels, 4,096/4,097 elements, and 1,024/1,025 pairs)
 
     @Test("Accepts up to 16 nesting levels", arguments: [CBORNesting.arrays, .maps, .mixed])
     func nesting(kind: CBORNesting) throws {
@@ -168,8 +156,6 @@ struct CBORDecodingTests {
         #expect(throws: CBORError.mapTooLong) { try CBOR.decode(map(pairs: 1_025)) }
     }
 
-    // MARK: Crash resistance
-
     @Test("Rejects every proper prefix of a well-formed item as truncated")
     func everyPrefixIsTruncated() throws {
         let vectors = try CBORVectorFile.load().vectors.filter { $0.cbor == "accept" }
@@ -201,7 +187,6 @@ struct CBORDecodingTests {
     }
 }
 
-/// Nesting shapes for depth tests.
 enum CBORNesting: Sendable, CustomTestStringConvertible {
     case arrays, maps, mixed
 
@@ -213,7 +198,6 @@ enum CBORNesting: Sendable, CustomTestStringConvertible {
         }
     }
 
-    /// Arrays and maps nested `depth` levels. The innermost is empty, and each map puts the next layer in its value.
     func bytes(depth: Int) -> [UInt8] {
         var result: [UInt8] = []
         for level in 1...depth {

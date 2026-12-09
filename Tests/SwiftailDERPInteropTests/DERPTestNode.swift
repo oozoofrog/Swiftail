@@ -2,13 +2,11 @@ import CryptoKit
 import SwiftailBase
 import SwiftailDERP
 
-/// A test node with one key and one `DERPClient`.
 struct DERPTestNode: Sendable {
     let privateKey: Curve25519.KeyAgreement.PrivateKey
     let publicKey: NodePublicKey
     let client: DERPClient
 
-    /// Generates a new key if none is provided. Re-creating it with the same key represents restarting the same node.
     init(server: DERPServer, privateKey: Curve25519.KeyAgreement.PrivateKey = Curve25519.KeyAgreement.PrivateKey()) {
         self.privateKey = privateKey
         publicKey = NodePublicKey(privateKey.publicKey)
@@ -16,7 +14,6 @@ struct DERPTestNode: Sendable {
     }
 }
 
-/// Runs `client.run()` as a child Task while executing `body`. When `body` returns or throws, cancels `run()` and waits for it to finish.
 func running<Result: Sendable>(
     _ node: DERPTestNode, _ body: () async throws -> Result
 ) async throws -> Result {
@@ -31,7 +28,6 @@ struct WaitTimeout: Error, CustomStringConvertible {
     let description: String
 }
 
-/// Reads a client's events in order. Also counts events other than the one being awaited to check that the connection stayed open.
 struct DERPWatcher {
     private let stream: AsyncStream<DERPClient.Event>
     private(set) var connectedCount = 0
@@ -47,7 +43,6 @@ struct DERPWatcher {
         }
     }
 
-    /// Waits for a packet matching `expected` and returns the sender's key. Skips other packets.
     mutating func waitForPacket(_ expected: [UInt8], timeout: Duration = .seconds(20)) async throws -> NodePublicKey {
         try await wait("\(expected.count)-byte packet", timeout: timeout) { event in
             if case let .packet(bytes, from: sender) = event, bytes == expected { sender } else { nil }
@@ -77,7 +72,6 @@ struct DERPWatcher {
         }
     }
 
-    /// Races one event against a deadline. A timeout ends the test, so the stream closed by cancellation is not reused.
     private static func next(
         from stream: AsyncStream<DERPClient.Event>, waitingFor description: String, timeout: Duration
     ) async throws -> DERPClient.Event {
@@ -97,9 +91,6 @@ struct DERPWatcher {
     }
 }
 
-/// Packets sent before the server registers `receiver` are discarded (`connected` marks the point when ClientInfo was sent). Resend periodically
-/// until the first packet arrives, at which point both sides are registered. Previously sent probe packets may still arrive afterward, so subsequent waits
-/// filter by content.
 func establishPath(
     from sender: DERPTestNode, to receiver: DERPTestNode, receiverWatcher: inout DERPWatcher
 ) async throws {
@@ -116,7 +107,6 @@ func establishPath(
     }
 }
 
-/// A packet with recognizable content. Byte i is `i % 251`.
 func samplePacket(size: Int) -> [UInt8] {
     (0..<size).map { UInt8($0 % 251) }
 }

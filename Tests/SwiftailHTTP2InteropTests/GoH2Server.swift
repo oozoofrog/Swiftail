@@ -8,7 +8,6 @@ struct H2InteropFailure: Error, CustomStringConvertible, Sendable {
     init(_ description: String) { self.description = description }
 }
 
-/// A standalone Go server whose stdout is collected as JSON lines and stderr as diagnostics.
 actor GoH2Server {
     private struct Event: Decodable {
         let event: String
@@ -32,7 +31,6 @@ actor GoH2Server {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        // Prevent SIGPIPE from killing the test process if shutdown overlaps a command write.
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw H2InteropFailure("F_SETNOSIGPIPE failed on server input: \(errno)")
         }
@@ -54,11 +52,9 @@ actor GoH2Server {
         throw H2InteropFailure("Server exceeded the 15-second ready timeout")
     }
 
-    /// Moves Foundation callbacks into an AsyncStream that preserves their order, so state changes only in the actor.
     private static func read(_ handle: FileHandle) -> AsyncStream<Data> {
         AsyncStream { continuation in
             handle.readabilityHandler = { file in
-                // read(upToCount:) can wait for the buffer to fill even after a short ready line.
                 let data = file.availableData
                 if data.isEmpty {
                     file.readabilityHandler = nil
@@ -104,7 +100,6 @@ actor GoH2Server {
         try? input.fileHandleForWriting.close()
         let deadline = ContinuousClock.now + .seconds(2)
         while process.isRunning, ContinuousClock.now < deadline {
-            // Always finish reaping the process, even if the test is canceled.
             try? await Task.sleep(for: .milliseconds(10))
         }
         if process.isRunning { _ = kill(process.processIdentifier, SIGKILL) }

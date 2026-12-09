@@ -1,6 +1,3 @@
-// M9 pairing gate (a) (docs/contracts/SwiftailPairing.md §7, 9–11). Uses only the test control server and loopback, with no account.
-// This gate cannot verify expiry, single-use, or tag policy because the test control server's auth keys have none. Gate 11 bypasses name resolution and the tunnel.
-
 import Foundation
 import Network
 import Swiftail
@@ -13,10 +10,8 @@ import Testing
     "Skipping the M9 pairing gate because SWIFTAIL_TAILNET is missing"), .serialized, .timeLimit(.minutes(10)))
 struct PairingGateTests {
     private static let base = URL(string: "https://example.com/pair")
-    /// An obviously fake auth key. The test control server compares it to a single string.
     private static let authKey = "tskey-auth-EXAMPLE-0000"
 
-    /// Exports the offer as a link and reads it back, as when the app shares an offer via QR or a link.
     private static func throughLink(_ offer: PairingOffer) throws -> PairingOffer {
         try PairingOffer(link: offer.url(base: try #require(base)).absoluteString)
     }
@@ -32,7 +27,6 @@ struct PairingGateTests {
             let approver = Approver()
 
             try await gate.withHost(hostNode, approver: approver) { host in
-                // Approve.
                 let offer = try await host.openOffer()
                 #expect(offer.host == hostStatus.fqdn && offer.port == 4_747 && offer.authKey == nil)
                 #expect(offer.expires > Date().addingTimeInterval(295) && offer.expires <= Date().addingTimeInterval(300))
@@ -57,7 +51,6 @@ struct PairingGateTests {
                 #expect(first.peer == request.peer && first.deviceName == "Living Room iPad")
                 await gate.tool.checkpoint("M9 9 approval: 1 paired peer, SAS matches on both sides")
 
-                // For a connection after pairing, query the paired peer list using the connection's identity.
                 let listener = try await hostNode.node.listen(port: 9_300)
                 let accepted = Task { try await netstackAccept(listener) }
                 let client = try await netstackDeadline("App connection") {
@@ -67,20 +60,17 @@ struct PairingGateTests {
                 let caller = try #require(await hostNode.node.whoIs(inbound.remoteEndpoint.address))
                 #expect(await host.pairedPeer(withStableID: caller.stableID) == first)
                 #expect(await host.pairedPeer(withStableID: try #require(hostStatus.stableID)) == nil, "The host is not its own paired peer")
-                // The joiner also checks whether the remote is its paired peer.
                 #expect(await joinerNode.node.whoIs(client.remoteEndpoint.address)?.stableID == paired.stableID)
                 await client.abort()
                 await inbound.abort()
                 await listener.close()
                 await gate.tool.checkpoint("M9 9 connection after pairing: pairedPeer found the peer by the StableID from whoIs")
 
-                // An offer can be used only once.
                 let reused = await pairingFailure {
                     try await PairingJoiner.pair(with: offer, deviceName: "Living Room iPad", node: joinerNode.node)
                 }
                 #expect(reused == .rejected)
 
-                // Deny.
                 approver.set(.deny)
                 let refusedOffer = try await host.openOffer()
                 let denied = await pairingFailure {
@@ -90,7 +80,6 @@ struct PairingGateTests {
                 #expect(await host.pairedPeers == [first], "Denial leaves the list unchanged")
                 await gate.tool.checkpoint("M9 9 denial: denied, list unchanged")
 
-                // Reject the wrong secret and keep the offer.
                 approver.set(.approve)
                 let kept = try await host.openOffer()
                 var wrongSecret = kept.secret
@@ -103,7 +92,6 @@ struct PairingGateTests {
                 #expect(wrong == .rejected)
                 #expect(approver.requests.count == 2, "A wrong secret does not prompt the app")
 
-                // Pair again with the same offer and replace the entry.
                 let again = try await netstackDeadline("Re-pairing") {
                     try await PairingJoiner.pair(with: try Self.throughLink(kept), deviceName: "Renamed Device", node: joinerNode.node)
                 }
@@ -114,7 +102,6 @@ struct PairingGateTests {
                 #expect(replaced.pairedAt > first.pairedAt)
                 await gate.tool.checkpoint("M9 9 wrong secret: rejected, offer kept. Re-pairing replaces the entry")
 
-                // Expiry.
                 let brief = try await host.openOffer(lifetime: .seconds(1))
                 try await Task.sleep(for: .milliseconds(2_100))
                 let expired = await pairingFailure {
@@ -122,7 +109,6 @@ struct PairingGateTests {
                 }
                 #expect(expired == .rejected)
 
-                // Closed offer.
                 let closed = try await host.openOffer()
                 await host.closeOffer()
                 let afterClose = await pairingFailure {
@@ -132,7 +118,6 @@ struct PairingGateTests {
                 #expect(approver.requests.count == 3)
                 await gate.tool.checkpoint("M9 9 expired and closed: rejected")
 
-                // If the joiner stops while waiting for approval, the host's decision Task is canceled (P6, J7).
                 approver.set(.wait)
                 let pending = try await host.openOffer()
                 let waitingCodes = ConfirmationCodes()
@@ -151,7 +136,6 @@ struct PairingGateTests {
                 await gate.tool.checkpoint("M9 9 cancellation while waiting: joiner cancelled, host decision Task canceled")
             }
 
-            // The paired peer list persists on disk.
             let stored = try PairedPeerFile(directory: gate.root.appending(path: "store")).load()
             #expect(stored.peers.map(\.peer.stableID) == [joinerStableID])
         }
@@ -168,7 +152,6 @@ struct PairingGateTests {
                 let offer = try Self.throughLink(try await host.openOffer(authKey: Self.authKey))
                 #expect(offer.authKey == Self.authKey)
 
-                // On the device that received the link, start a node using the offer's key and pair immediately without waiting for registration.
                 let joinerNode = try gate.startNode("joiner", hostname: "rd-phone-5e6f7a8b", authKey: offer.authKey)
                 #expect(await joinerNode.node.status.state != .running)
                 let started = ContinuousClock.now
@@ -185,7 +168,6 @@ struct PairingGateTests {
                 await gate.tool.checkpoint("M9 10 paired after joining with an auth key: elapsed \(elapsed)")
             }
 
-            // Control: a node started without a key cannot register with this server, showing that the key enabled registration above.
             let stranger = try gate.startNode("stranger", hostname: "rd-pad-9c0d1e2f")
             try await Task.sleep(for: .seconds(3))
             #expect(await stranger.node.status.state != .running)
@@ -200,10 +182,8 @@ struct PairingSocketGateTests {
     func pairsOverLoopbackSocket() async throws {
         let host = try await LoopbackPairingHost.start()
         defer { host.close() }
-        // The loopback address acts as this device's tailnet address in the test. Disable only the address range checks.
         let loopback = try #require(IPAddress("127.0.0.1"))
 
-        // Approve.
         let offer = await host.openOffer()
         let codes = ConfirmationCodes()
         async let serving = host.serveNext(approving: true)
@@ -219,7 +199,6 @@ struct PairingSocketGateTests {
         #expect(served.ending == .paired && served.saved?.deviceName == "Living Room iPad")
         #expect(codes.all == [try #require(served.confirmationCode)], "Both sides see the same two connection endpoints, so their SAS matches")
 
-        // Reject an offer that has already been used.
         async let second = host.serveNext(approving: true)
         let reused = await pairingFailure {
             try await PairingJoiner.pair(
@@ -228,7 +207,6 @@ struct PairingSocketGateTests {
         #expect(reused == .rejected)
         #expect(try await second.ending == .noOffer)
 
-        // Deny.
         let refusedOffer = await host.openOffer()
         async let third = host.serveNext(approving: false)
         let denied = await pairingFailure {
@@ -238,7 +216,6 @@ struct PairingSocketGateTests {
         #expect(denied == .denied)
         #expect(try await third.ending == .denied)
 
-        // If the local endpoint differs from the address the app supplied, end without sending hello (J2). Do not redial.
         let guarded = await host.openOffer()
         async let fourth = host.serveNext(approving: true)
         let elsewhere = try #require(IPAddress("127.0.0.2"))
@@ -251,7 +228,6 @@ struct PairingSocketGateTests {
         #expect(untouched.receivedByteCount == 0 && untouched.ending == .disconnected)
         #expect(await host.hasOpenOffer)
 
-        // The public API (range checks on) connects over loopback, since it restricts no interface, and still sends nothing off the tailnet (J2).
         let offTailnet = await host.openOffer()
         async let fifth = host.serveNext(approving: true)
         let tailnetAddress = try #require(IPAddress("100.64.0.1"))

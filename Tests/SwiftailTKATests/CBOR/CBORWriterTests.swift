@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Contract §7 test 1: canonical writing (reference bytes for behaviors E1 and E4).
 @Suite("CBOR writing")
 struct CBORWriterTests {
     @Test(
@@ -24,7 +23,6 @@ struct CBORWriterTests {
         arguments: [(0, "00"), (23, "17"), (24, "1818"), (255, "18ff"), (256, "190100"), (65_535, "19ffff"), (65_536, "1a00010000")]
     )
     func shortestLengths(count: Int, argument: String) throws {
-        // Only the major type bits of the header byte differ. The argument has the same form as for integers.
         let first = try #require(UInt8(argument.prefix(2), radix: 16))
         func expected(_ major: UInt8) -> String {
             CBORTesting.hex([major << 5 | first]) + argument.dropFirst(2)
@@ -63,10 +61,8 @@ struct CBORWriterTests {
         #expect(writer.bytes == [0xf6])
     }
 
-    /// Reference bytes for behavior E4 (Go run in note §8.1). Writing the structure fields in the prescribed order must yield these bytes.
     @Test("Reference bytes for behavior E4")
     func referenceBytes() {
-        // UpdateKey{KeyID:[1], Votes:&0, Meta:{}}: omits empty Meta and retains Votes of 0.
         var updateKey = CBORWriter()
         updateKey.mapHeader(count: 4)
         updateKey.unsigned(1)
@@ -79,7 +75,6 @@ struct CBORWriterTests {
         updateKey.unsigned(0)
         #expect(CBORTesting.hex(updateKey.bytes) == "a4010402f60441010600")
 
-        // NoOp{PrevAUMHash: []byte{}}: a zero-length bstr is distinct from null.
         var noOp = CBORWriter()
         noOp.mapHeader(count: 2)
         noOp.unsigned(1)
@@ -88,7 +83,6 @@ struct CBORWriterTests {
         noOp.byteString([])
         #expect(CBORTesting.hex(noOp.bytes) == "a201030240")
 
-        // The State pair for StateID1=2^40.
         var stateID = CBORWriter()
         stateID.unsigned(4)
         stateID.unsigned(1 << 40)
@@ -97,7 +91,6 @@ struct CBORWriterTests {
 
     @Test("Writes text bytes as received")
     func textBytesVerbatim() {
-        // U+00E9 as one character (c3a9) and e + U+0301 (65cc81) are equal as String values and differ in bytes (behavior E3).
         var composed = CBORWriter()
         composed.textString(utf8: [0xc3, 0xa9])
         var decomposed = CBORWriter()

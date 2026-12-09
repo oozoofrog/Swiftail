@@ -4,7 +4,6 @@ import SwiftailBase
 
 @testable import SwiftailNetstack
 
-/// Segment serialization (behaviors W 3·4) and the serialize → parse round trip. `RawPacket` builds expected bytes independently of the implementation.
 @Suite("TCP segment serialization")
 struct TCPSegmentSerializingTests {
     private func segment(
@@ -17,8 +16,6 @@ struct TCPSegmentSerializingTests {
             sequenceNumber: SequenceNumber(sequence), acknowledgmentNumber: SequenceNumber(acknowledgment),
             flags: flags, window: window, maximumSegmentSize: mss, windowScale: windowScale, payload: payload)
     }
-
-    // MARK: - Bytes
 
     @Test("IPv4 SYN: matches independently constructed bytes (MSS 1240, NOP, Window Scale 3)")
     func ipv4SYNBytes() throws {
@@ -77,14 +74,12 @@ struct TCPSegmentSerializingTests {
         #expect(Int(made[2]) << 8 | Int(made[3]) == made.count)
         #expect(made.count == 20 + 20 + 100)
         #expect(made[4] == 0 && made[5] == 0)
-        #expect(made[6] == 0x40 && made[7] == 0)  // DF only
+        #expect(made[6] == 0x40 && made[7] == 0)
         #expect(made[8] == 64)
         #expect(made[9] == 6)
         #expect(Array(made[12..<16]) == WireHosts.v4a.bytes)
         #expect(Array(made[16..<20]) == WireHosts.v4b.bytes)
-        // The complement is 0 when the field is included in the sum.
         #expect(RawPacket.checksum(Array(made[..<20])) == 0)
-        // Data begins at the end of the TCP header.
         #expect(Array(made[40...]) == payload)
     }
 
@@ -104,7 +99,7 @@ struct TCPSegmentSerializingTests {
     func hopLimitArgument() throws {
         let v4 = try #require(segment(WireHosts.v4a, WireHosts.v4b, flags: .ack).ipPacket(hopLimit: 7))
         #expect(v4[8] == 7)
-        #expect(RawPacket.checksum(Array(v4[..<20])) == 0)  // The header checksum covers TTL
+        #expect(RawPacket.checksum(Array(v4[..<20])) == 0)
         let v6 = try #require(segment(WireHosts.v6a, WireHosts.v6b, flags: .ack).ipPacket(hopLimit: 7))
         #expect(v6[7] == 7)
         #expect(try TCPSegment(parsingIPPacket: v4).source.port == 40_000)
@@ -115,17 +110,15 @@ struct TCPSegmentSerializingTests {
         for (from, to) in [(WireHosts.v4a, WireHosts.v4b), (WireHosts.v6a, WireHosts.v6b)] {
             let made = try #require(segment(from, to, flags: [.fin, .ack], window: 0x1234, payload: [1]).ipPacket())
             let ip = from.isIPv4 ? 20 : 40
-            #expect(made[ip + 13] == 0x11)  // FIN | ACK. No CWR, ECE, or URG
-            #expect(made[ip + 12] == 0x50)  // data offset 5, reserved 0
+            #expect(made[ip + 13] == 0x11)
+            #expect(made[ip + 12] == 0x50)
             #expect(made[ip + 14] == 0x12 && made[ip + 15] == 0x34)
-            #expect(made[ip + 18] == 0 && made[ip + 19] == 0)  // urgent pointer
+            #expect(made[ip + 18] == 0 && made[ip + 19] == 0)
             #expect(made == (from.isIPv4
                 ? RawPacket.ipv4(segment: RawPacket.segment(flags: 0x11, window: 0x1234, payload: [1]))
                 : RawPacket.ipv6(segment: RawPacket.segment(flags: 0x11, window: 0x1234, payload: [1]))))
         }
     }
-
-    // MARK: - Size and rejection
 
     @Test("Maximum payload in one IP packet: 65,495 bytes for IPv4 and 65,515 bytes for IPv6")
     func largestPayloads() throws {
@@ -147,8 +140,6 @@ struct TCPSegmentSerializingTests {
         #expect(segment(WireHosts.v4a, WireHosts.v6b, flags: .ack).ipPacket() == nil)
         #expect(segment(WireHosts.v6a, WireHosts.v4b, flags: .ack).ipPacket() == nil)
     }
-
-    // MARK: - Round trip
 
     @Test("Serialize → parse round-trips across family × flags × options × payload length")
     func roundTrip() throws {

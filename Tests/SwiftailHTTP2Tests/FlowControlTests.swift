@@ -1,13 +1,9 @@
-// Contract test 3: Flow control. A body larger than the window waits for WINDOW_UPDATE.
-// SETTINGS_INITIAL_WINDOW_SIZE changes open stream windows. Send WINDOW_UPDATE for the amount of DATA received.
-
 import Testing
 
 @testable import SwiftailHTTP2
 
 private let post = HTTP2ClientConnection.Request(method: "POST", path: "/machine/register", authority: "tail0001")
 
-/// Total DATA bytes and whether END_STREAM is present in the sent frames.
 private func dataSent(_ frames: [Frame]) -> (bytes: Int, ended: Bool) {
     var total = 0
     var ended = false
@@ -28,11 +24,9 @@ struct SendFlowControlTests {
         #expect(sent.bytes == 65_535)
         #expect(!sent.ended)
 
-        // Opening only the connection window sends nothing because the stream window is 0.
         _ = try connection.receive(windowUpdateBytes(stream: 0, increment: 40_000))
         #expect(try connection.takeOutboundFrames().isEmpty)
 
-        // When the stream window also opens, the remaining 34,465 bytes go out with END_STREAM.
         _ = try connection.receive(windowUpdateBytes(stream: 1, increment: 40_000))
         sent = dataSent(try connection.takeOutboundFrames())
         #expect(sent.bytes == 34_465)
@@ -76,7 +70,6 @@ struct SendFlowControlTests {
         _ = try connection.startRequest(post, body: [UInt8](repeating: 1, count: 25))
         #expect(dataSent(try connection.takeOutboundFrames()).bytes == 10)
 
-        // 10 → 30: The open stream's window grows by +20, sending the remaining 15 bytes.
         _ = try connection.receive(settingsBytes([(4, 30)]))
         let frames = try connection.takeOutboundFrames()
         #expect(frames.first == .settingsAcknowledgement)
@@ -89,14 +82,14 @@ struct SendFlowControlTests {
     func windowCanGoNegative() throws {
         var connection = try HTTP2ClientConnection.established(serverSettings: [(4, 100)])
         let id = try connection.startRequest(post, body: [UInt8](repeating: 1, count: 150))
-        #expect(dataSent(try connection.takeOutboundFrames()).bytes == 100)  // Window 0
+        #expect(dataSent(try connection.takeOutboundFrames()).bytes == 100)
 
-        _ = try connection.receive(settingsBytes([(4, 50)]))  // Window -50
+        _ = try connection.receive(settingsBytes([(4, 50)]))
         _ = connection.takeOutboundBytes()
-        _ = try connection.receive(windowUpdateBytes(stream: 1, increment: 40))  // Window -10
+        _ = try connection.receive(windowUpdateBytes(stream: 1, increment: 40))
         #expect(dataSent(try connection.takeOutboundFrames()).bytes == 0)
 
-        _ = try connection.receive(windowUpdateBytes(stream: 1, increment: 60))  // Window 50
+        _ = try connection.receive(windowUpdateBytes(stream: 1, increment: 60))
         let sent = dataSent(try connection.takeOutboundFrames())
         #expect(sent.bytes == 50)
         #expect(sent.ended)
@@ -108,7 +101,6 @@ struct SendFlowControlTests {
         func connectionWithFullStreamWindow() throws -> HTTP2ClientConnection {
             var connection = try HTTP2ClientConnection.established()
             _ = try connection.startRequest(getRequest, body: nil)
-            // Increase the stream window from its initial value of 65,535 to 2^31-1.
             _ = try connection.receive(windowUpdateBytes(stream: 1, increment: UInt32(FlowControlWindow.maximum - 65_535)))
             _ = connection.takeOutboundBytes()
             return connection
@@ -118,7 +110,6 @@ struct SendFlowControlTests {
             try overflowing.receive(settingsBytes([(4, UInt32(FlowControlWindow.maximum)), (4, 65_535)]))
         }
 
-        // A single identical value (difference 0) is fine. The reverse order (decrease, then increase) also stays within the limit.
         var unchanged = try connectionWithFullStreamWindow()
         _ = try unchanged.receive(settingsBytes([(4, 65_535)]))
         var decreasing = try connectionWithFullStreamWindow()
@@ -132,7 +123,7 @@ struct SendFlowControlTests {
         _ = try connection.startRequest(post, body: [UInt8](repeating: 1, count: 50_000))
         _ = try connection.startRequest(post, body: [UInt8](repeating: 2, count: 50_000))
         let sent = dataSent(try connection.takeOutboundFrames())
-        #expect(sent.bytes == 65_535)  // Two streams share one connection window
+        #expect(sent.bytes == 65_535)
     }
 
     @Test("Increasing a window beyond 2^31-1 produces FLOW_CONTROL_ERROR for the connection window or RST_STREAM for a stream window")

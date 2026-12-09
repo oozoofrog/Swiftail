@@ -1,16 +1,10 @@
-// DNS test helpers for building query bytes and parsing response bytes.
-// Parse responses independently of the codec under test. The responder uses no name compression, so this parser does not handle pointers.
-
 import Testing
 
 import SwiftailBase
 
-/// DNS query bytes for tests.
 enum DNSWire {
-    /// Query flags with only RD set.
     static let recursionDesired: UInt16 = 0x0100
 
-    /// Encodes a dotted name in uncompressed wire format. The empty string and `.` represent the root.
     static func name(_ text: String) -> [UInt8] {
         var bytes: [UInt8] = []
         for label in text.split(separator: ".") {
@@ -20,12 +14,10 @@ enum DNSWire {
         return bytes + [0]
     }
 
-    /// Builds a single-question query with CLASS IN.
     static func query(_ name: String, type: UInt16, id: UInt16 = 0xBEEF, flags: UInt16 = recursionDesired) -> [UInt8] {
         header(id: id, flags: flags, questions: 1) + question(name, type: type)
     }
 
-    /// Builds a query with an optionless EDNS 0 OPT in the additional section (advertised size `udpPayloadSize`).
     static func query(_ name: String, type: UInt16, udpPayloadSize: UInt16) -> [UInt8] {
         header(id: 0xBEEF, flags: recursionDesired, questions: 1, additionals: 1)
             + question(name, type: type)
@@ -44,7 +36,6 @@ enum DNSWire {
         [UInt8(value >> 8), UInt8(value & 0xFF)]
     }
 
-    /// Builds a name whose presentation length, including the trailing dot, is `length`. Fills 63-byte labels from the start.
     static func nameText(presentationLength length: Int, letter: Character = "a") -> String {
         var labels: [String] = []
         var remaining = length
@@ -57,7 +48,6 @@ enum DNSWire {
     }
 }
 
-/// Response fields inspected by tests.
 struct DecodedResponse {
     struct Record {
         let name: String
@@ -135,7 +125,6 @@ struct DecodedResponse {
     }
 }
 
-/// Decodes a hex string into bytes for test vectors.
 func hexBytes(_ text: String) throws -> [UInt8] {
     try #require([UInt8](hex: text))
 }

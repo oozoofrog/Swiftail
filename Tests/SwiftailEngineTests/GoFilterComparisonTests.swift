@@ -32,7 +32,6 @@ struct GoFilterComparisonTests {
                 let bytes = try #require([UInt8](hex: raw), "\(context), expected valid hex, got \(raw)")
                 let expected = try expectation(step, context: context)
 
-                // Check the exact ParseError for intentional parsing differences instead of treating all of them as drop verdicts.
                 if let parseError = expected.parseError {
                     do {
                         _ = try IPPacket(parsing: bytes)
@@ -48,7 +47,6 @@ struct GoFilterComparisonTests {
                     packet = try IPPacket(parsing: bytes)
                 } catch {
                     if step.swiftailDiffers == nil && step.direction == "in" {
-                        // Compare parsing failures for unmarked inputs as drop verdicts, per the contract.
                         #expect(step.verdict == "drop", "\(context), expected Go \(step.verdict ?? "none"), got drop(\(error))")
                     } else {
                         Issue.record("\(context), expected successful parsing (\(expected.rawValue)), got \(error)")
@@ -62,7 +60,6 @@ struct GoFilterComparisonTests {
                 }
                 #expect(step.direction == "in", "\(context), expected in, got \(step.direction)")
                 if expected == .tsmp {
-                    // TailnetEngine.receive consumes TSMP. Consumption is separate from the filter verdict.
                     #expect(packet.transportProtocol == .tsmp,
                             "\(context), expected tsmp (for the engine to consume), got \(packet.transportProtocol)")
                     continue
@@ -118,7 +115,6 @@ struct GoFilterComparisonTests {
             let raw = try #require(step.swiftailExpected, "\(context), expected a Swiftail contract expectation, got none")
             return try #require(GoFilterExpectation(rawValue: raw), "\(context), expected a known contract behavior, got \(raw)")
         }
-        // For outbound packets, only record the flow and skip verdict comparison.
         if step.direction == "out" { return .accept }
         let raw = try #require(step.verdict, "\(context), expected a Go verdict, got none")
         return try #require(GoFilterExpectation(rawValue: raw), "\(context), expected accept/drop, got \(raw)")

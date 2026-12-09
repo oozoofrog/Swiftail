@@ -15,16 +15,13 @@ struct PairingDemoApp: App {
     }
 }
 
-/// The app's root model. Connects the node and the two roles.
 @MainActor @Observable
 final class AppModel {
-    /// Nil outside automation mode.
     let automation = Automation(arguments: ProcessInfo.processInfo.arguments)
     let log = EventLog()
     let node: NodeModel
     let host: HostModel
     let joiner: JoinerModel
-    /// The host's `PairingHost` runs only when this role is `.host` and a node exists.
     var role: Role {
         didSet { Task { await syncHost() } }
     }
@@ -36,7 +33,6 @@ final class AppModel {
         role = automation?.role ?? .platformDefault
     }
 
-    /// Called once at app launch. Connects the node without authentication if the device has registered before.
     func launch() async {
         if let automation {
             log.record(.app, "launch", "Automation mode")
@@ -60,7 +56,6 @@ final class AppModel {
         await node.stop()
     }
 
-    /// Handles a link delivered by the OS. Switches to the joiner role and shows the offer. Pairing waits for the user to confirm.
     func open(_ url: URL) {
         role = .joiner
         joiner.receive(link: url.absoluteString, source: "url")

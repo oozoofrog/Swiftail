@@ -1,10 +1,3 @@
-// Contract test 3 covers the per-peer path state machine. Passing times directly makes the tests deterministic.
-//
-// Expected values come from `docs/protocol-notes/disco-magicsock.md` §§4.4–4.8 and §5 and the Go implementation cited there.
-// Origin is tailscale.com v1.104.6 `wgengine/magicsock/endpoint.go` (`betterAddr`, `heartbeat`, `wantFullPingLocked`,
-// `sendDiscoPingsLocked`, `discoPingTimeout`, `handlePongConnLocked`, `handleCallMeMaybe`, `shouldDeleteLocked`).
-// Copyright (c) Tailscale Inc & AUTHORS. BSD-3-Clause.
-
 import Testing
 
 import SwiftailBase
@@ -12,7 +5,6 @@ import SwiftailBase
 
 @Suite("PeerPathState")
 struct PeerPathStateTests {
-    // MARK: Candidates
 
     @Test("Netmap candidates are IPv4 only, with IPv4-mapped addresses unwrapped and port 0 and duplicates discarded")
     func netmapCandidates() throws {
@@ -44,7 +36,6 @@ struct PeerPathStateTests {
         #expect(plan.actions.callMeMaybeCount == 1)
         #expect(state.lastSend == pathT0)
         #expect(state.path(at: pathT0) == .relayed(derpRegion: 7))
-        // The heartbeat is scheduled for 3 seconds later, before the Ping deadline (5 seconds).
         #expect(state.nextDeadline == pathTime(3000))
     }
 
@@ -65,7 +56,6 @@ struct PeerPathStateTests {
         let noRoute = empty.planSend(at: pathT0, using: &random)
         #expect(noRoute == .init(udp: nil, derpRegion: 0, actions: []))
 
-        // With no candidates, there are no Pings and therefore no CallMeMaybe even if there is a home DERP (notes §4.8 1).
         var noCandidates = PeerPathState(homeDERP: 3, endpoints: [])
         let derpOnly = noCandidates.planSend(at: pathT0, using: &random)
         #expect(derpOnly == .init(udp: nil, derpRegion: 3, actions: []))
@@ -83,7 +73,6 @@ struct PeerPathStateTests {
             state.receivePing(first, from: source, at: pathT0),
             state.receivePing(first, from: source, at: pathTime(100)),
             state.receivePing(second, from: source, at: pathTime(200)),
-            // It replies again if the same TxID was not the one immediately before (Go remembers only the last TxID).
             state.receivePing(first, from: source, at: pathTime(300)),
         ]
         #expect(answers == [true, false, true, true])
@@ -103,7 +92,6 @@ struct PeerPathStateTests {
         #expect(!fromPortZero)
         #expect(state.candidates.isEmpty)
 
-        // Unwrap IPv4-mapped addresses before adding them.
         let fromMapped = state.receivePing(txID, from: try pathEndpoint("[::ffff:10.0.0.1]:41641"), at: pathT0)
         #expect(fromMapped)
         #expect(state.candidates.map(\.address) == [try pathEndpoint("10.0.0.1:41641")])
@@ -126,7 +114,6 @@ struct PeerPathStateTests {
         var state = PeerPathState(homeDERP: 1, endpoints: [])
         var random = PathTestRandom(state: 1)
         _ = state.receivePing(TransactionID.random(using: &random), from: source, at: pathT0)
-        // Receiving another Ping at 40 seconds moves the reference time to 40 seconds.
         _ = state.receivePing(TransactionID.random(using: &random), from: source, at: pathTime(40_000))
 
         var atLimit = state
@@ -155,8 +142,6 @@ struct PeerPathStateTests {
         #expect(state.path(at: pathTime(2)) == .relayed(derpRegion: 2))
     }
 
-    // MARK: Pong and bestAddr
-
     @Test("A UDP Pong for a Ping to a candidate establishes bestAddr and sends use only UDP for 6.5 seconds")
     func pongEstablishesBestAddr() throws {
         let a = try pathEndpoint("192.168.1.10:41641")
@@ -170,7 +155,6 @@ struct PeerPathStateTests {
         #expect(state.path(at: pathTime(20)) == .direct(a))
         let plan = state.planSend(at: pathTime(1000), using: &random)
         #expect(plan == .init(udp: a, derpRegion: 0, actions: []))
-        // A second Pong with the same TxID is unrecognized.
         let duplicate = state.receivePong(txID, from: a, at: pathTime(30))
         #expect(!duplicate)
     }
@@ -232,10 +216,8 @@ struct PeerPathStateTests {
         #expect(!PeerPathState.isBetter(lan, than: loopback))
 
         #expect(PeerPathState.isBetter(try quality("169.254.1.1:41641", 1), than: try quality("10.0.0.1:41641", 1)))
-        // The boundary of 172.16.0.0/12. 172.31 is private and 172.32 is public.
         #expect(PeerPathState.isBetter(try quality("172.31.0.1:41641", 1), than: try quality("172.32.0.1:41641", 1)))
         #expect(!PeerPathState.isBetter(try quality("172.32.0.1:41641", 1), than: try quality("172.16.0.1:41641", 1)))
-        // A large latency difference outweighs address type points. LAN at 10 ms versus loopback at 1 ms scores 20 versus 90 + 50 points.
         #expect(!PeerPathState.isBetter(try quality("192.168.1.10:41641", 10), than: loopback))
     }
 
@@ -244,13 +226,10 @@ struct PeerPathStateTests {
         func quality(_ text: String, _ milliseconds: Int64) throws -> PeerPathState.AddressQuality {
             .init(address: try pathEndpoint(text), latency: .milliseconds(milliseconds))
         }
-        // 10 ms versus 20 ms. The faster address scores 100 − 1000/20 = 50 points.
         #expect(PeerPathState.isBetter(try quality("203.0.113.1:1", 10), than: try quality("198.51.100.1:1", 20)))
         #expect(!PeerPathState.isBetter(try quality("203.0.113.1:1", 20), than: try quality("198.51.100.1:1", 10)))
-        // 99 ms versus 100 ms. A 1-point advantage keeps the address. 98 ms gives 2 points and switches it.
         #expect(!PeerPathState.isBetter(try quality("203.0.113.1:1", 99), than: try quality("198.51.100.1:1", 100)))
         #expect(PeerPathState.isBetter(try quality("203.0.113.1:1", 98), than: try quality("198.51.100.1:1", 100)))
-        // Public addresses with all latencies at 0 do not trigger a switch.
         #expect(!PeerPathState.isBetter(try quality("203.0.113.1:1", 0), than: try quality("198.51.100.1:1", 0)))
     }
 
@@ -278,23 +257,17 @@ struct PeerPathStateTests {
         _ = state.receivePong(try first.txID(to: loopback), from: loopback, at: pathTime(1))
         _ = state.receivePong(try first.txID(to: publicAddress), from: publicAddress, at: pathTime(2))
         #expect(state.path(at: pathTime(2)) == .direct(loopback))
-        // A Pong from a worse address does not extend trust. It lasts through loopback Pong (1 ms) + 6.5 seconds.
         #expect(state.trustedUntil == pathTime(6501))
 
-        // At 7 seconds, trust has expired. Send over UDP + DERP and Ping both candidates again.
         let retry = state.planSend(at: pathTime(7000), using: &random)
         #expect(retry.udp == loopback)
         #expect(retry.derpRegion == 1)
         #expect(retry.actions.pingDestinations == [loopback, publicAddress])
-        // Trust has expired, so the first Pong, from the public address, makes that address bestAddr.
         _ = state.receivePong(try retry.actions.txID(to: publicAddress), from: publicAddress, at: pathTime(7001))
         #expect(state.path(at: pathTime(7001)) == .direct(publicAddress))
-        // With the same latency, loopback scores 50 points higher, so switch back.
         _ = state.receivePong(try retry.actions.txID(to: loopback), from: loopback, at: pathTime(7001))
         #expect(state.path(at: pathTime(7001)) == .direct(loopback))
     }
-
-    // MARK: Trust period
 
     @Test("Trust includes the exact time of the last Pong + 6.5 seconds")
     func trustBoundary() throws {
@@ -312,7 +285,6 @@ struct PeerPathStateTests {
         let atUntilPlan = atUntil.planSend(at: until, using: &random)
         #expect(atUntilPlan == .init(udp: a, derpRegion: 0, actions: []))
 
-        // Once trust expires, send to both bestAddr and DERP and Ping candidates whose 5 seconds have elapsed.
         var afterUntil = state
         let plan = afterUntil.planSend(at: until + .nanoseconds(1), using: &random)
         #expect(plan.udp == a)
@@ -326,7 +298,6 @@ struct PeerPathStateTests {
         let a = try pathEndpoint("192.168.1.10:41641")
         var state = PeerPathState(homeDERP: 1, endpoints: [a])
         var random = PathTestRandom(state: 1)
-        // When CallMeMaybe emits a Ping, there is no send history or heartbeat, so the only deadlines are Ping and trust.
         let txID = try state.receiveCallMeMaybe([], at: pathT0, using: &random).txID(to: a)
         _ = state.receivePong(txID, from: a, at: pathTime(10))
         let expiry = pathTime(6510) + .nanoseconds(1)
@@ -336,11 +307,8 @@ struct PeerPathStateTests {
         #expect(actions.isEmpty)
         #expect(state.path(at: expiry) == .relayed(derpRegion: 1))
         #expect(state.nextDeadline == nil)
-        // bestAddr remains, so it still sends over UDP as well.
         #expect(state.bestAddr?.address == a)
     }
-
-    // MARK: Ping interval and deadline
 
     @Test("A candidate is not Pinged again within 5 seconds unless an incoming CallMeMaybe lifts the limit")
     func perCandidatePingInterval() throws {
@@ -350,7 +318,6 @@ struct PeerPathStateTests {
         _ = state.planSend(at: pathT0, using: &random)
 
         var soon = state
-        // No Ping went out, so there is no CallMeMaybe either.
         let soonPlan = soon.planSend(at: pathTime(4999), using: &random)
         #expect(soonPlan.actions.isEmpty)
 
@@ -363,7 +330,6 @@ struct PeerPathStateTests {
         var called = state
         let callActions = called.receiveCallMeMaybe([c], at: pathTime(1000), using: &random)
         #expect(callActions.pingDestinations == [a, c])
-        // The full Ping sweep triggered by an incoming CallMeMaybe sends no CallMeMaybe back.
         #expect(callActions.callMeMaybeCount == 0)
     }
 
@@ -396,22 +362,18 @@ struct PeerPathStateTests {
         var harness = PathHarness(PeerPathState(homeDERP: 1, endpoints: [a]))
         harness.responders = [a: .milliseconds(1)]
         harness.send()
-        // The first Pong (1 ms) sets trust through 6.501 seconds. The 3-second heartbeat Ping and Pong extend it.
         harness.run(until: pathTime(3500))
         #expect(harness.state.trustedUntil == pathTime(9501))
 
-        // Drop the Ping for the 6-second heartbeat and receive the Pong for the 9-second heartbeat.
         harness.responders = [:]
         harness.run(until: pathTime(8000))
         harness.responders = [a: .milliseconds(1)]
         harness.run(until: pathTime(9500))
         #expect(harness.state.trustedUntil == pathTime(15_501))
-        // At the 6-second Ping's deadline (11 seconds), trust remains and bestAddr stays in place.
         harness.run(until: pathTime(11_000))
         #expect(harness.state.sentPings.isEmpty)
         #expect(harness.state.path(at: pathTime(11_000)) == .direct(a))
 
-        // Drop all from 12 seconds on. Trust expires at 15.501 seconds, and the 12-second Ping's deadline (17 seconds) clears bestAddr.
         harness.responders = [:]
         harness.run(until: pathTime(16_999))
         #expect(harness.state.path(at: pathTime(16_999)) == .relayed(derpRegion: 1))
@@ -420,21 +382,17 @@ struct PeerPathStateTests {
         #expect(harness.state.bestAddr == nil)
     }
 
-    // MARK: Heartbeat and full Ping sweeps
-
     @Test("Heartbeat runs every 3 seconds, stops more than 45 seconds after the last send, and restarts on the next send")
     func heartbeatStopsWhenIdle() throws {
         let a = try pathEndpoint("192.168.1.10:41641")
         var harness = PathHarness(PeerPathState(homeDERP: 1, endpoints: [a]))
         harness.send()
         harness.run(until: pathTime(45_000))
-        // The 45-second heartbeat still runs (it stops after "more than" 45 seconds).
         #expect(harness.state.heartbeatDeadline == pathTime(48_000))
         harness.run(until: pathTime(60_000))
         #expect(harness.state.heartbeatDeadline == nil)
         #expect(harness.state.nextDeadline == nil)
 
-        // The 5-second limit causes Pings to an unresponsive candidate every 6 seconds, each with a CallMeMaybe.
         let expected = [0, 6, 12, 18, 24, 30, 36, 42].map { pathTime(Int64($0) * 1000) }
         #expect(harness.pingTimes(to: a) == expected)
         #expect(harness.actions.filter { $0.action == .callMeMaybe }.map(\.time) == expected)
@@ -455,7 +413,6 @@ struct PeerPathStateTests {
         harness.run(until: pathTime(130_000))
 
         #expect(harness.pingTimes(to: lan) == [pathT0])
-        // Heartbeat Pings bestAddr every 3 seconds.
         #expect(harness.pingTimes(to: loopback).count == 1 + 43)
         #expect(harness.state.path(at: pathTime(130_000)) == .direct(loopback))
     }
@@ -482,7 +439,6 @@ struct PeerPathStateTests {
         harness.send()
         harness.sendRepeatedly(every: .seconds(1))
         harness.run(until: pathTime(30_500))
-        // The 30-second heartbeat's Pong (30.001 seconds) + 6.5 seconds.
         #expect(harness.state.trustedUntil == pathTime(36_501))
 
         harness.responders = [:]
@@ -492,14 +448,11 @@ struct PeerPathStateTests {
         #expect(harness.state.path(at: pathTime(36_501) + .nanoseconds(1)) == .relayed(derpRegion: 1))
 
         harness.run(until: pathTime(40_500))
-        // At 37 seconds, use both bestAddr and DERP. Skip candidates Pinged at 36 seconds due to the 5-second limit.
         #expect(try harness.plan(at: pathTime(37_000)) == .init(udp: a, derpRegion: 1, actions: []))
-        // At 38 seconds, the 33-second heartbeat Ping's deadline has cleared bestAddr because trust expired. Send only over DERP.
         #expect(try harness.plan(at: pathTime(38_000)) == .init(udp: nil, derpRegion: 1, actions: []))
 
         harness.responders = [a: .milliseconds(1)]
         harness.run(until: pathTime(41_000))
-        // On the send at 41 seconds, 5 seconds have passed since the last Ping (36 seconds), so Ping again and emit CallMeMaybe.
         let retry = try harness.plan(at: pathTime(41_000))
         #expect(retry.actions.pingDestinations == [a])
         #expect(retry.actions.last == .callMeMaybe)
@@ -507,8 +460,6 @@ struct PeerPathStateTests {
         harness.run(until: pathTime(41_001))
         #expect(harness.state.path(at: pathTime(41_001)) == .direct(a))
     }
-
-    // MARK: CallMeMaybe
 
     @Test("An incoming CallMeMaybe adds addresses as candidates. Addresses omitted from the next CallMeMaybe are removed regardless of source")
     func callMeMaybeReplacesPreviousAddresses() throws {
@@ -526,17 +477,13 @@ struct PeerPathStateTests {
         _ = state.receivePong(try first.txID(to: c), from: c, at: pathTime(1))
         #expect(state.path(at: pathTime(1)) == .direct(c))
 
-        // Removes both a, which also came from netmap, and c, which is bestAddr.
         _ = state.receiveCallMeMaybe([d], at: pathTime(1000), using: &random)
         #expect(state.candidates.map(\.address) == [d])
         #expect(state.bestAddr == nil)
 
-        // CallMeMaybe candidates persist even if removed from netmap and after 45 seconds.
         state.update(homeDERP: 1, endpoints: [a], at: pathTime(100_000))
         #expect(state.candidates.map(\.address) == [d, a])
     }
-
-    // MARK: Disco key changes
 
     @Test("A disco key change clears trust and pending Pings and retains the bestAddr address for immediate rediscovery")
     func resetForNewDiscoKey() throws {
@@ -555,21 +502,17 @@ struct PeerPathStateTests {
         let acceptedOldPong = state.receivePong(pendingPing, from: a, at: pathTime(3002))
         #expect(!acceptedOldPong)
 
-        // If there are no sends, the next heartbeat stops.
         var idle = state
         let idleActions = idle.advance(to: pathTime(6000), using: &random)
         #expect(idleActions.isEmpty)
         #expect(idle.heartbeatDeadline == nil)
 
-        // The next send uses UDP + DERP and immediately Pings even candidates that were Pinged 3 seconds ago.
         let plan = state.planSend(at: pathTime(3100), using: &random)
         #expect(plan.udp == a)
         #expect(plan.derpRegion == 1)
         #expect(plan.actions.pingDestinations == [a])
         #expect(plan.actions.last == .callMeMaybe)
     }
-
-    // MARK: Limits
 
     @Test("Candidates are capped at 128, and excess incoming Pings do not evict an existing bestAddr")
     func candidateLimitKeepsBestAddr() throws {
@@ -584,15 +527,12 @@ struct PeerPathStateTests {
             let source = IPEndpoint(
                 address: try #require(IPAddress(bytes: [10, 1, UInt8(index / 256), UInt8(index % 256)])),
                 port: 41641)
-            // Still send a Pong if the candidate cannot be added.
             let answered = state.receivePing(TransactionID.random(using: &random), from: source, at: pathTime(2))
             #expect(answered)
         }
         #expect(state.candidates.count == PeerPathState.maxCandidates)
         #expect(state.path(at: pathTime(2)) == .direct(a))
 
-        // When a new netmap candidate arrives and the table is full, it displaces a candidate learned only from a Ping. Once Ping-learned candidates exceed 45 seconds of age,
-        // they are removed.
         state.update(homeDERP: 1, endpoints: [a, late], at: pathTime(3))
         #expect(state.candidates.contains { $0.address == late })
         #expect(state.candidates.count == PeerPathState.maxCandidates)
@@ -601,7 +541,6 @@ struct PeerPathStateTests {
         #expect(state.candidates.map(\.address) == [a, late])
     }
 
-    /// 10.1.x.y:41641. Used as a source when replaying captured Pings.
     private func replaySource(_ index: Int) throws -> IPEndpoint {
         IPEndpoint(
             address: try #require(IPAddress(bytes: [10, 1, UInt8(index / 256), UInt8(index % 256)])), port: 41641)
@@ -611,7 +550,6 @@ struct PeerPathStateTests {
     func fullTableAdmitsNewPingSource() throws {
         var state = PeerPathState(homeDERP: 1, endpoints: [])
         var random = PathTestRandom(state: 1)
-        // Repeating one Ping creates only one candidate (`knownPingFromNewSourceIsNotCandidate`).
         for index in 0..<PeerPathState.maxCandidates {
             let captured = TransactionID.random(using: &random)
             #expect(state.receivePing(captured, from: try replaySource(index), at: pathTime(Int64(index))) == true)
@@ -622,7 +560,6 @@ struct PeerPathStateTests {
         #expect(state.receivePing(TransactionID.random(using: &random), from: real, at: pathTime(1_000)) == true)
         #expect(state.candidates.contains { $0.address == real })
         #expect(state.candidates.count == PeerPathState.maxCandidates)
-        // The evicted candidate is the one whose last Ping was received longest ago.
         #expect(!state.candidates.contains { $0.address == (try? replaySource(0)) })
         #expect(state.candidates.contains { $0.address == (try? replaySource(1)) })
     }
@@ -634,7 +571,6 @@ struct PeerPathStateTests {
         let best = try pathEndpoint("192.168.1.12:41641")
         var state = PeerPathState(homeDERP: 1, endpoints: [fromNetmap])
         var random = PathTestRandom(state: 1)
-        // `best` was learned from a Ping and confirmed by a Pong. It was learned first, so its Ping was received longest ago.
         #expect(state.receivePing(TransactionID.random(using: &random), from: best, at: pathT0) == true)
         let actions = state.receiveCallMeMaybe([called], at: pathTime(1), using: &random)
         #expect(state.receivePong(try actions.txID(to: best), from: best, at: pathTime(2)) == true)
@@ -647,7 +583,6 @@ struct PeerPathStateTests {
         #expect(Array(state.candidates.map(\.address).prefix(3)) == [fromNetmap, best, called])
         #expect(state.path(at: pathTime(3)) == .direct(best))
 
-        // If the table is filled with netmap candidates only, nothing can be evicted. Reply to the Ping without adding a candidate.
         var endpoints: [IPEndpoint] = []
         for index in 0..<PeerPathState.maxCandidates {
             endpoints.append(IPEndpoint(
@@ -691,11 +626,9 @@ struct PeerPathStateTests {
         var state = PeerPathState(homeDERP: 1, endpoints: [])
         #expect(state.receivePing(first, from: source, at: pathT0) == true)
         #expect(state.receivePing(second, from: source, at: pathTime(1_000)) == true)
-        // Replay the two Pings in alternating order every 10 seconds. Each TxID differs from the immediately preceding one.
         for (round, txID) in [first, second, first, second].enumerated() {
             _ = state.receivePing(txID, from: source, at: pathTime(Int64(round + 1) * 10_000))
         }
-        // The last new TxID arrived at 1 second.
         state.update(homeDERP: 1, endpoints: [], at: pathTime(46_000))
         #expect(state.candidates.map(\.address) == [source])
         state.update(homeDERP: 1, endpoints: [], at: pathTime(46_000) + .nanoseconds(1))
@@ -713,11 +646,9 @@ struct PeerPathStateTests {
         _ = state.receivePing(seen, from: elsewhere, at: pathTime(1_000))
         #expect(state.candidates.map(\.address) == [source])
 
-        // A new TxID from any source still creates a candidate as before.
         #expect(state.receivePing(TransactionID.random(using: &random), from: elsewhere, at: pathTime(2_000)) == true)
         #expect(state.candidates.map(\.address) == [source, elsewhere])
 
-        // A Ping under the new disco key is never compared with TxIDs seen under the old key.
         var rekeyed = PeerPathState(homeDERP: 1, endpoints: [])
         #expect(rekeyed.receivePing(seen, from: source, at: pathT0) == true)
         rekeyed.resetForNewDiscoKey()
@@ -785,8 +716,6 @@ struct PeerPathStateTests {
         #expect(afterTimeout.count == PeerPathState.maxSentPings)
     }
 
-    // MARK: Arbitrary input sequences
-
     @Test("Arbitrary sequences (including backward time, duplicate and unknown TxIDs, port 0, and IPv6) do not crash, preserve invariants, and are deterministic")
     func randomInputSequences() throws {
         let first = try runRandomSequence(seed: 0x5EED)
@@ -795,7 +724,6 @@ struct PeerPathStateTests {
         #expect(first != (try runRandomSequence(seed: 0x5EED + 1)))
     }
 
-    /// Runs 5,000 steps with a fixed seed and records all outputs. Checks invariants at each step.
     private func runRandomSequence(seed: UInt64) throws -> [String] {
         var random = PathTestRandom(state: seed)
         var pool: [IPEndpoint] = try [

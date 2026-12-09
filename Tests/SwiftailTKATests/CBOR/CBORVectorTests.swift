@@ -3,17 +3,13 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// `Fixtures/cbor-vectors.json` (decoder tables in note §8.1). See `Fixtures/README.md` for field meanings and origin.
 struct CBORVectorFile: Decodable {
     struct Vector: Decodable {
         let name: String
         let section: String
         let hex: String
-        /// The `CBOR.decode` outcome: `accept` or the `CBORError` case name.
         let cbor: String
-        /// The Go `AUM` decode outcome documented in the note: `accept` or `reject`. This expectation is for the structure level (TL-2).
         let aum: String
-        /// Bytes from writing an accepted value canonically. Absent if there is an unwritable value (negative integer, simple value, or float).
         let canonical: String?
 
         func input() throws -> [UInt8] {
@@ -49,7 +45,6 @@ struct CBORVectorTests {
             case .failure(let error):
                 #expect(vector.cbor == "\(error)", "\(vector.name): \(error)")
             }
-            // Go also rejects inputs that are rejected at the item level.
             if vector.cbor != "accept" {
                 #expect(vector.aum == "reject", "\(vector.name)")
             }
@@ -64,7 +59,6 @@ struct CBORVectorTests {
         #expect(CBORTesting.canonical(try CBOR.decode(input)) == input)
     }
 
-    /// Examples from RFC 8949 Appendix A. The expected values are from the appendix's diagnostic notation.
     @Test(
         "RFC 8949 Appendix A: accepted examples",
         arguments: [
@@ -109,13 +103,11 @@ struct CBORVectorTests {
         let input = try #require(CBORTesting.bytes(hex: hex))
         let value = try CBOR.decode(input)
         #expect(value == expected)
-        // The appendix examples are canonical, so writable values rewrite to the same bytes. Only undefined is written as null (f6).
         if let canonical = CBORTesting.canonical(value) {
             #expect(canonical == (input == [0xf7] ? [0xf6] : input))
         }
     }
 
-    /// Accepts floats without retaining their values (unknown field values, note §6.2).
     @Test(
         "RFC 8949 Appendix A: floats",
         arguments: [

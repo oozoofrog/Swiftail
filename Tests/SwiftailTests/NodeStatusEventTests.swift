@@ -1,6 +1,3 @@
-// `NodeEvent.statusChanged` is emitted only when `status` actually changes. It comes last in an update and does not evict other events
-// from the event buffer.
-
 import Foundation
 import Testing
 @testable import Swiftail
@@ -11,7 +8,6 @@ struct NodeStatusEventTests {
         try TailnetNode(configuration: try NodeTestSupport.unusedConfiguration())
     }
 
-    /// Reads all remaining events from a finished stream.
     private static func remaining(_ events: inout AsyncStream<NodeEvent>.Iterator) async -> [NodeEvent] {
         var rest: [NodeEvent] = []
         while let event = await events.next() { rest.append(event) }
@@ -72,8 +68,6 @@ struct NodeStatusEventTests {
         node.eventQueue.finish()
         #expect(await NodeTestSupport.drain(node.events) == [.stateChanged(.needsLogin(url)), .statusChanged])
     }
-
-    // MARK: Buffer
 
     @Test("Keeps only one unread statusChanged at the back")
     func coalescesToEnd() async {
@@ -158,7 +152,6 @@ extension NodeStatusEventTests {
     func cancelledWaiterDoesNotSwallowEvents() async {
         let queue = NodeEventQueue()
         let cancelled = Task { await queue.next() }
-        // An external observer cannot tell when a consumer begins waiting. The outcome must be the same whether cancellation occurs before the wait starts or during it.
         await Task.yield()
         cancelled.cancel()
         #expect(await cancelled.value == nil)
@@ -186,12 +179,10 @@ extension NodeStatusEventTests {
 }
 
 private extension TailnetNode {
-    /// Updates the state machine as if the home DERP connection came up (`.running` after the netmap).
     func markHomeConnectedForStatusTesting() {
         announce(stateMachine.connected())
     }
 
-    /// Updates the state machine as if the control server supplied a login URL.
     func requireLoginForStatusTesting(_ url: URL) {
         announce(stateMachine.loginRequired(url))
     }

@@ -5,7 +5,6 @@ import SwiftailBase
 
 @testable import SwiftailIO
 
-/// Tests the UDP socket wrapper (`DatagramSocket` in the contract's "Internal API"). Two sockets exchange datagrams over loopback.
 @Suite("UDP sockets")
 struct DatagramSocketTests {
     private static let loopback = IPAddress("127.0.0.1")!
@@ -14,7 +13,6 @@ struct DatagramSocketTests {
         IPEndpoint(address: loopback, port: socket.localPort)
     }
 
-    /// Waits for one datagram from the stream. Returns nil if none arrives by the deadline.
     private static func next(
         from socket: DatagramSocket,
         within duration: Duration = .seconds(5)
@@ -54,8 +52,6 @@ struct DatagramSocketTests {
         #expect(received.source == IPEndpoint(address: Self.loopback, port: sender.localPort))
     }
 
-    /// The macOS UDP send limit (`net.inet.udp.maxdgram` 9216) is the socket send buffer size. Larger datagrams yield
-    /// `EMSGSIZE`. Verify that the receive buffer (65,535 bytes) does not truncate data using a test socket with a larger send buffer.
     @Test("Receives the largest IPv4 datagram (65,507 bytes) without truncation")
     func receivesLargestDatagram() async throws {
         let receiver = try DatagramSocket()
@@ -100,14 +96,12 @@ struct DatagramSocketTests {
         #expect(received.bytes == [9])
     }
 
-    // MARK: Closing
-
     @Test("Closing ends the stream, and sending afterward yields sendFailed(EBADF)")
     func closeEndsStream() async throws {
         let socket = try DatagramSocket()
         let stream = socket.datagrams
         socket.close()
-        socket.close()  // Calling it more than once is allowed
+        socket.close()
         let ended = try await withTimeout(.seconds(5)) {
             var iterator = stream.makeAsyncIterator()
             return await iterator.next() == nil
@@ -134,8 +128,6 @@ struct DatagramSocketTests {
 
     @Test("A closed socket leaves another socket alone if it gets the same descriptor number")
     func closedSocketDoesNotTouchReusedDescriptor() async throws {
-        // Another socket immediately gets the file descriptor number released by the closed socket. If `send` or `close` after closure reaches it,
-        // the new socket breaks. Repeat the closure and verify that the new socket remains usable.
         let peer = try DatagramSocket()
         for round in 0..<20 {
             let old = try DatagramSocket()
@@ -159,7 +151,6 @@ struct DatagramSocketTests {
             port = socket.localPort
             stream = socket.datagrams
         }
-        // The read source's cancellation handler finishes closing. Wait until the port can be bound again.
         var rebound: DatagramSocket?
         for _ in 0..<100 where rebound == nil {
             rebound = try? DatagramSocket(port: port)
@@ -174,8 +165,6 @@ struct DatagramSocketTests {
         #expect(ended)
     }
 
-    // MARK: Cancellation and slow consumers
-
     @Test("Canceling the waiting Task ends the read")
     func cancellationEndsWaitingRead() async throws {
         let socket = try DatagramSocket()
@@ -188,7 +177,6 @@ struct DatagramSocketTests {
         waiter.cancel()
         let ended = try await withTimeout(.seconds(5)) { await waiter.value }
         #expect(ended)
-        // The socket stays open and can send.
         try socket.send([1], to: IPEndpoint(address: Self.loopback, port: 9))
     }
 
@@ -212,7 +200,6 @@ struct DatagramSocketTests {
         let sender = try DatagramSocket()
         let total = 1000
         for number in 0..<total {
-            // Encodes the number in 2 bytes. If the send buffer fills, waits briefly and retries.
             let payload = [UInt8(number >> 8), UInt8(number & 0xff)]
             while true {
                 do {
@@ -223,7 +210,6 @@ struct DatagramSocketTests {
                 }
             }
         }
-        // Start consuming only after the last datagram enters the stream.
         try await Task.sleep(for: .milliseconds(500))
         let marker: [UInt8] = [0xff, 0xff]
         try sender.send(marker, to: Self.destination(receiver))
@@ -234,10 +220,8 @@ struct DatagramSocketTests {
             if datagram.bytes == marker { break }
             numbers.append(Int(datagram.bytes[0]) << 8 | Int(datagram.bytes[1]))
         }
-        // The marker displaced one more oldest datagram, leaving at most 255. The kernel may also have dropped some.
         #expect(numbers.count <= 255)
         #expect(!numbers.isEmpty)
-        // The remaining datagrams are the most recent arrivals and stay in order.
         #expect(numbers == numbers.sorted())
         #expect(numbers.last == total - 1)
         #expect(try #require(numbers.first) >= total - 256)
@@ -247,15 +231,12 @@ struct DatagramSocketTests {
     func slowConsumerKeepsNewestWithinByteLimit() async throws {
         let receiver = try DatagramSocket()
         let sender = try DatagramSocket()
-        // 8,000 bytes × 400 datagrams = 3.2MB. The count limit (256) alone would hold 2MB, so the byte limit (1MiB) applies first.
         let size = 8000
         let total = 400
         for number in 0..<total {
             var payload = [UInt8](repeating: 0xab, count: size)
             payload[0] = UInt8(number >> 8)
             payload[1] = UInt8(number & 0xff)
-            // Give the receiver time to drain the kernel buffer. Sending everything at once under load caused the kernel to drop the last datagrams,
-            // making "the last one remains" flaky. Send the last datagram after all earlier ones have entered the stream.
             if number % 16 == 15 { try await Task.sleep(for: .milliseconds(1)) }
             if number == total - 1 { try await Task.sleep(for: .milliseconds(200)) }
             while true {
@@ -267,7 +248,6 @@ struct DatagramSocketTests {
                 }
             }
         }
-        // Start consuming only after the last datagram enters the stream.
         try await Task.sleep(for: .milliseconds(500))
 
         var numbers: [Int] = []
@@ -277,14 +257,11 @@ struct DatagramSocketTests {
             numbers.append(Int(datagram.bytes[0]) << 8 | Int(datagram.bytes[1]))
         }
         #expect(byteTotal <= 1 << 20)
-        // Keeps data up to near the limit (it may fall short by the space needed for one datagram, and the kernel may have dropped some).
         #expect(byteTotal > (1 << 20) / 2)
         #expect(numbers == numbers.sorted())
         #expect(numbers.last == total - 1)
         #expect(try #require(numbers.first) > total - 256)
     }
-
-    // MARK: Send queue
 
     @Test("Sends enqueued datagrams in insertion order")
     func enqueueSendsInOrder() async throws {
@@ -305,7 +282,6 @@ struct DatagramSocketTests {
         let receiver = try DatagramSocket()
         let sender = try DatagramSocket()
         let total = 1000
-        // Enqueue in one batch so the limit applies before the sender dequeues anything.
         sender.enqueue((0..<total).map { ([UInt8($0 >> 8), UInt8($0 & 0xff)], Self.destination(receiver)) })
         var numbers: [Int] = []
         while let datagram = await Self.next(from: receiver, within: .seconds(1)) {
@@ -321,7 +297,6 @@ struct DatagramSocketTests {
     func sendQueueKeepsNewestWithinByteLimit() async throws {
         let receiver = try DatagramSocket()
         let sender = try DatagramSocket()
-        // 8,000 bytes × 200 datagrams = 1.6MB. This is within the count limit (256), so the byte limit drops earlier datagrams. 1MiB holds 131.
         let total = 200
         sender.enqueue((0..<total).map { number in
             var payload = [UInt8](repeating: 0xab, count: 8000)
@@ -332,7 +307,6 @@ struct DatagramSocketTests {
         while let datagram = await Self.next(from: receiver, within: .seconds(1)) {
             numbers.append(Int(datagram.bytes[0]))
         }
-        // The kernel may have dropped some datagrams, so only check that those that should have been dropped did not arrive.
         #expect(!numbers.isEmpty)
         #expect(numbers == numbers.sorted())
         #expect(try #require(numbers.first) >= total - (1 << 20) / 8000)
@@ -342,7 +316,6 @@ struct DatagramSocketTests {
     func enqueueDropsOversizedDatagram() async throws {
         let receiver = try DatagramSocket()
         let sender = try DatagramSocket()
-        // A single 2MiB datagram exceeds the byte limit (1MiB) and would leave the queue over the limit if enqueued.
         sender.enqueue([([UInt8](repeating: 0, count: 2 << 20), Self.destination(receiver)), ([7], Self.destination(receiver))])
         #expect(await Self.next(from: receiver)?.bytes == [7])
     }
@@ -358,8 +331,6 @@ struct DatagramSocketTests {
 
     @Test("The send queue of a closed socket does not drain through a new socket that gets the same descriptor number")
     func closedSendQueueDoesNotUseReusedDescriptor() async throws {
-        // Fill a socket's send queue, close it immediately, and open a new socket (likely to get the closed descriptor number). Any datagram from the old socket
-        // must come from the old socket's port. A datagram from the new socket's port means a write used the closed descriptor number.
         let peer = try DatagramSocket()
         for round in 0..<20 {
             let old = try DatagramSocket()
@@ -377,7 +348,6 @@ struct DatagramSocketTests {
                 #expect(datagram.source.port == oldPort)
             }
             fresh.close()
-            // Drain late arrivals from the previous round.
             while await Self.next(from: peer, within: .milliseconds(50)) != nil {}
         }
     }
@@ -409,15 +379,12 @@ struct DatagramSocketTests {
         for number in 0..<30 {
             try sender.send([UInt8(number)], to: Self.destination(receiver))
         }
-        // After receiving one datagram from the stream, wait for the rest to build up in the queue before dequeuing them.
         let first = try #require(await Self.next(from: receiver))
         try await Task.sleep(for: .milliseconds(200))
         let rest = receiver.takeQueuedDatagrams()
         #expect(first.bytes + rest.flatMap(\.bytes) == (0..<30).map(UInt8.init))
         #expect(receiver.takeQueuedDatagrams().isEmpty)
     }
-
-    // MARK: Interface binding
 
     @Test("Two sockets bound to the loopback interface exchange datagrams over loopback")
     func boundToLoopbackInterfaceExchangesDatagrams() async throws {
@@ -445,7 +412,6 @@ struct DatagramSocketTests {
 
     @Test("An interface index that does not exist throws bindFailed and leaves the port free")
     func unknownInterfaceIndexFails() async throws {
-        // No device has the large index. The socket must be gone after the throw, so binding the same port again must succeed.
         let holder = try DatagramSocket()
         let port = holder.localPort
         holder.close()
@@ -467,8 +433,6 @@ struct DatagramSocketTests {
         #expect(rebound != nil)
     }
 
-    /// An observation that node integration relies on is that a socket bound to a physical interface can also exchange datagrams with a loopback destination (`IP_BOUND_IF` allows it).
-    /// The contract still specifies leaving sockets for loopback destinations unbound (the same rule as Go `isLocalhost`).
     @Test("A socket bound to en0 can also send to a loopback destination and receive from loopback", .enabled(if: if_nametoindex("en0") != 0))
     func physicalInterfaceBoundSocketExchangesOnLoopback() async throws {
         let bound = try DatagramSocket(interfaceIndex: if_nametoindex("en0"))
@@ -482,7 +446,6 @@ struct DatagramSocketTests {
     @Test("Sending from a socket bound to lo0 to a non-loopback destination yields sendFailed(ENETUNREACH)")
     func loopbackBoundSocketCannotReachNonLoopback() throws {
         let socket = try DatagramSocket(interfaceIndex: if_nametoindex("lo0"))
-        // 192.0.2.1 is a documentation address (TEST-NET-1). It goes nowhere.
         let destination = IPEndpoint(address: try #require(IPAddress("192.0.2.1")), port: 9)
         #expect(throws: SocketError.sendFailed("ENETUNREACH")) {
             try socket.send([1], to: destination)
@@ -490,8 +453,6 @@ struct DatagramSocketTests {
     }
 }
 
-/// A test UDP sender with a larger send buffer. `DatagramSocket` leaves the send buffer alone, so use this sender for
-/// datagrams above the default limit (9216 bytes). Keep POSIX pointers in this test function only.
 private enum TestUDPSender {
     struct Failure: Error { var step: String }
 

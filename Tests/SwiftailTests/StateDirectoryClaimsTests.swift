@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import Swiftail
 
-/// Rejects duplicate state directory claims. Contract `docs/contracts/SwiftailTunnel.md` behaviors P 3·C 4, test list 8.
 @Suite("State directory claims table")
 struct StateDirectoryClaimsTests {
     @Test("Rejects the second claim for the same path even if spelled differently, and allows it after the first is released. Other paths remain available")
@@ -29,7 +28,6 @@ struct StateDirectoryClaimsTests {
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
             let claims = StateDirectoryClaims()
 
-            // Before creation: claiming through the symlink creates the directory and recognizes the direct path as the same.
             let throughLink = link.appending(path: "state")
             let direct = real.appending(path: "state")
             let first = try claims.claimCreating(throughLink)
@@ -39,12 +37,10 @@ struct StateDirectoryClaimsTests {
                 #expect(claims.claim(same) == nil)
             }
 
-            // After release (the directory now exists): claiming the direct path still recognizes the symlink path as the same.
             claims.release(first)
             let second = try claims.claimCreating(direct)
             #expect(claims.claim(throughLink) == nil)
 
-            // Even if the link points elsewhere after the claim, releasing with the returned key releases the claim held.
             try FileManager.default.removeItem(at: link)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: directory.appending(path: "elsewhere"))
             claims.release(second)
@@ -59,7 +55,6 @@ struct StateDirectoryClaimsTests {
             let link = directory.appending(path: "link")
             try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
             try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
-            // The first node holds a claim to a directory that does not yet exist through a symlink.
             let claim = try StateDirectoryClaims.shared.claimCreating(link.appending(path: "state"))
             defer { StateDirectoryClaims.shared.release(claim) }
 

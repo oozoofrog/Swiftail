@@ -15,7 +15,6 @@ struct IPPrefixTests {
         let v6 = try #require(IPPrefix("fd7a:115c:a1e0:ab12:4843:cd96:6258:b240/48"))
         #expect(v6.description == "fd7a:115c:a1e0::/48")
 
-        // A length that does not fall on a byte boundary.
         #expect(IPPrefix("10.255.255.255/13")?.address == IPAddress("10.248.0.0"))
     }
 
@@ -50,7 +49,6 @@ struct IPPrefixTests {
         #expect(prefix.contains(try #require(IPAddress("100.127.255.255"))))
         #expect(!prefix.contains(try #require(IPAddress("100.128.0.0"))))
         #expect(!prefix.contains(try #require(IPAddress("100.63.255.255"))))
-        // IPv4-mapped IPv6 does not belong to an IPv4 prefix.
         #expect(!prefix.contains(try #require(IPAddress("::ffff:100.64.0.1"))))
     }
 

@@ -1,11 +1,3 @@
-// BLAKE2b (RFC 7693) tests.
-//
-// Origin
-// - RFC 7693 Appendix A gives BLAKE2b-512("abc").
-// - RFC 7693 Appendix E gives the self-test module's "hash of hashes" (output lengths 20, 32, 48, 64, input lengths 0, 3, 128, 129, 255, 1024, keyed and unkeyed).
-// - Official BLAKE2 KAT (`Vectors/blake2b-kat.json`, origin in `Vectors/README.md`) has 256 unkeyed vectors and 256 with a 64-byte key.
-// - Values labeled "cross-check" come from Python hashlib.blake2b. `pattern(_:_:_:)` defines the input bytes.
-
 import Foundation
 import Testing
 
@@ -15,12 +7,10 @@ private func hexString(_ bytes: [UInt8]) -> String {
     bytes.map { String(format: "%02x", $0) }.joined()
 }
 
-/// Generates input for cross-checks, with byte i equal to (i·mul + add) mod 256.
 private func pattern(_ count: Int, _ mul: Int, _ add: Int) -> [UInt8] {
     (0..<count).map { UInt8(truncatingIfNeeded: $0 * mul + add) }
 }
 
-/// Generates `selftest_seq` from RFC 7693 Appendix E (the top 8 bits of the Fibonacci sequence).
 private func selfTestSequence(_ count: Int, seed: UInt32) -> [UInt8] {
     var a = 0xDEAD_4BAD &* seed
     var b: UInt32 = 1

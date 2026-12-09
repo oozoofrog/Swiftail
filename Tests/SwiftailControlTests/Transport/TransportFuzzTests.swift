@@ -1,9 +1,4 @@
-// Contract unit test 2: No byte sequence sent by the server causes a trap.
-//
-// Generates input with a fixed random seed so each run uses the same inputs. Most fully random bytes are
-// rejected at the first check, so include inputs with valid message prefixes or one changed byte to reach deeper branches.
-// Checks only that the call returns without trapping, whether it returns a value or throws an error.
-
+import SwiftailBase
 import Testing
 
 @testable import SwiftailControl
@@ -20,7 +15,6 @@ struct TransportFuzzTests {
         for _ in 0..<Self.iterations {
             var parser = UpgradeResponseParser()
             for chunk in random.chunks(of: random.input(near: valid)) {
-                // Keep feeding bytes on incomplete input (nil) or errors, and stop once the header is complete.
                 guard (try? parser.receive(chunk)) == nil else { break }
             }
         }
@@ -66,7 +60,6 @@ struct TransportFuzzTests {
     }
 }
 
-/// Deterministic pseudorandom generator for tests (SplitMix64).
 private struct SplitMix64: RandomNumberGenerator {
     private var state: UInt64
 
@@ -86,7 +79,6 @@ private struct SplitMix64: RandomNumberGenerator {
         (0..<count).map { _ in UInt8.random(in: .min ... .max, using: &self) }
     }
 
-    /// Random bytes, a valid input prefix plus a random tail, or valid input with one changed byte.
     mutating func input(near valid: [UInt8]) -> [UInt8] {
         switch Int.random(in: 0..<3, using: &self) {
         case 0:
@@ -100,7 +92,6 @@ private struct SplitMix64: RandomNumberGenerator {
         }
     }
 
-    /// Splits input into randomly sized chunks, including empty chunks.
     mutating func chunks(of input: [UInt8]) -> [[UInt8]] {
         var result: [[UInt8]] = []
         var start = 0

@@ -2,14 +2,11 @@ import Foundation
 import Testing
 @testable import SwiftailPairing
 
-/// Tests offer links (contract `docs/contracts/SwiftailPairing.md` §3, behaviors O1–O4, §7 test 1).
 @Suite("Offer links")
 struct OfferLinkTests {
-    /// The text encoding of `Sample.secret` (0x5A × 32).
     private static let secretText = "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo"
     private static let fragment = "v=1&h=rd-mac-1a2b3c4d.tail0001.ts.net&p=4747&s=\(secretText)&e=1900000300"
 
-    /// Returns a link with the value of `key` in a valid fragment replaced by `value`. A nil `value` removes the key.
     private static func link(replacing key: String, with value: String?, authKey: String? = nil) -> String {
         var pairs = fragment.split(separator: "&").map(String.init)
         if let authKey { pairs.append("k=\(authKey)") }
@@ -28,8 +25,6 @@ struct OfferLinkTests {
             return error
         }
     }
-
-    // MARK: Writing and round trips (O1)
 
     @Test("The link carries all values in the fragment and has a fixed format")
     func writesFragment() throws {
@@ -66,8 +61,6 @@ struct OfferLinkTests {
         #expect(offer.fragment.hasSuffix("&e=1900000300"))
     }
 
-    // MARK: Reading (O2–O4)
-
     @Test("Ignores the base and reads only what follows the first #", arguments: ["", "myapp://pair", "https://example.com/pair?h=other.example.com"])
     func ignoresBase(base: String) throws {
         let offer = try PairingOffer(link: base + "#" + Self.fragment)
@@ -88,19 +81,19 @@ struct OfferLinkTests {
     }
 
     private static let nonOffers: [String] = [
-        "myapp://pair",                                   // Missing fragment
-        "myapp://pair#",                                  // Empty fragment
+        "myapp://pair",
+        "myapp://pair#",
         "#" + fragment.replacingOccurrences(of: "v=1", with: "v=2"),
         "#" + fragment.replacingOccurrences(of: "v=1", with: "v=01"),
         "#" + fragment.replacingOccurrences(of: "v=1&", with: ""),
-        "#" + fragment + "&x=1",                          // Unknown key
-        "#" + fragment + "&V=1",                          // Keys must be lowercase
-        "#" + fragment + "&p=4747",                       // Duplicate key
+        "#" + fragment + "&x=1",
+        "#" + fragment + "&V=1",
+        "#" + fragment + "&p=4747",
         "#" + fragment + "&v=1",
-        "#" + fragment + "&",                             // Empty group
+        "#" + fragment + "&",
         "#&" + fragment,
-        "#" + fragment + "&k",                            // Missing `=`
-        "#" + fragment.replacingOccurrences(of: "ts.net", with: "ts%2Enet"),   // `%`
+        "#" + fragment + "&k",
+        "#" + fragment.replacingOccurrences(of: "ts.net", with: "ts%2Enet"),
         "#" + fragment + "&k=tskey-auth-EXAMPLE%2D0000",
         "#" + fragment.replacingOccurrences(of: "rd-mac-1a2b3c4d", with: String(repeating: "a", count: 2048)),
     ]
@@ -122,7 +115,6 @@ struct OfferLinkTests {
         nil, "", "localhost", "RD-MAC.tail0001.ts.net", "rd_mac.tail0001.ts.net", "-rd.tail0001.ts.net",
         "rd-.tail0001.ts.net", "rd..ts.net", ".ts.net", "rd.ts.net.", "rd mac.ts.net", "100.64.0.1:80",
         String(repeating: "a", count: 64) + ".ts.net",
-        // 254 characters: four 63-character labels give 255 characters, so shorten the last label to 62 characters.
         [63, 63, 63, 62].map { String(repeating: "a", count: $0) }.joined(separator: "."),
         "rd-mac.tail0001.ts.net#x",
     ]
@@ -136,7 +128,6 @@ struct OfferLinkTests {
         "host: if the final label starts with a nonletter, it has the form of an IP address (decimal or hexadecimal)",
         arguments: [
             "192.168.1.1", "127.0.0.1", "1.2", "100.64.0.1", "rd-mac-1a2b3c4d.tail0001.0",
-            // The OS also reads a final label of `0x…` as an IPv4 address.
             "192.168.1.0x1", "1.0x7f", "0x7f.0.0.0x1", "1.0x", "1a.2b", "rd-mac-1a2b3c4d.tail0001.-a",
         ])
     func rejectsAddressShapedHosts(value: String) {
@@ -167,14 +158,14 @@ struct OfferLinkTests {
 
     private static let badSecrets: [String?] = [
         nil, "",
-        String(secretText.dropLast()),            // 42 characters
-        secretText + "A",                         // 44 characters
-        secretText + "=",                         // Padding
+        String(secretText.dropLast()),
+        secretText + "A",
+        secretText + "=",
         String(secretText.dropLast()) + "=",
-        "+" + secretText.dropFirst(),             // Standard base64 characters
+        "+" + secretText.dropFirst(),
         "/" + secretText.dropFirst(),
         " " + secretText.dropFirst(),
-        String(secretText.dropLast()) + "p",      // Nonzero trailing bits (the character after o)
+        String(secretText.dropLast()) + "p",
         String(secretText.dropLast()) + "_",
     ]
 
@@ -210,7 +201,7 @@ struct OfferLinkTests {
     private static let badAuthKeys: [String] = [
         "", "tskey-client-EXAMPLE", "TSKEY-AUTH-EXAMPLE", "tskey-auth", "tskey-auth-EXAMPLE_0000",
         "tskey-auth-EXAMPLE.0000", "tskey-auth-EXAMPLE 0000", "tskey-auth-EXAMPLE=", "tskey-auth-EXAMPLE#",
-        "tskey-auth-" + String(repeating: "a", count: 246),   // 257 bytes
+        "tskey-auth-" + String(repeating: "a", count: 246),
     ]
 
     @Test("authKey: starts with tskey-auth-, uses only A-Za-z0-9-, and is at most 256 bytes", arguments: badAuthKeys)
@@ -226,7 +217,7 @@ struct OfferLinkTests {
 
     private static let wrappedAuthKeys: [String] = [
         "tskey-auth-EXAMPLE-0000--TLEXAMPLE-EXAMPLE",
-        "tskey-auth-EXAMPLE-0000--TLab+cd/ef-gh+ij/kl",   // The tail uses standard base64, so the character check also rejects it, but this is the reason.
+        "tskey-auth-EXAMPLE-0000--TLab+cd/ef-gh+ij/kl",
         "--TL",
     ]
 
@@ -234,8 +225,6 @@ struct OfferLinkTests {
     func rejectsWrappedAuthKeys(value: String) {
         #expect(Self.parseError(Self.link(replacing: "k", with: value, authKey: "")) == .wrappedAuthKey)
     }
-
-    // MARK: Redaction
 
     @Test("description and dump omit the secret and auth key")
     func redactsSecrets() {

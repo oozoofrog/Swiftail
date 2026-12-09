@@ -4,7 +4,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// NKS verification (contract behavior S, unit test 10, note §4.4). Uses 51 `signatures` cases from running Go `NodeKeyAuthorizedWithDetails` as the reference.
 @Suite("NKS verification")
 struct AuthorizationTests {
     @Test("All 51 signatures match Go's outcomes and history (PrevNodeKeys order and first signature's kind and WrappingPubkey)")
@@ -18,7 +17,6 @@ struct AuthorizationTests {
         }
     }
 
-    /// The fixtures cover contract §7 test 10 and Go's outcomes match the contract. The test above compares Swift's outcomes.
     @Test("The reference fixtures cover test 10")
     func contractItemsPresent() throws {
         let verdicts = Dictionary(uniqueKeysWithValues: try SignatureFixtureFile.load().signatures.map { ($0.name, $0.authorized) })
@@ -28,7 +26,6 @@ struct AuthorizationTests {
             "rotation-no-rotation-key": false, "direct-other-node-key": false, "direct-untrusted-key": false,
             "direct-key-after-removal": false, "direct-with-nested": false, "direct-31-byte-trusted-key": false,
             "rotation-inner-pubkey-not-np": false, "credential-with-garbage-pubkey": false,
-            // A signature with an order-2 point added to R: direct passes ZIP-215, and the outer rotation fails standard verification (note §8.1).
             "direct-zip215-only-signature": true, "rotation-outer-zip215-only-signature": false,
         ]
         for (name, authorized) in expected {
@@ -42,7 +39,6 @@ struct AuthorizationTests {
         let rotationKey = Curve25519.Signing.PrivateKey()
         let state = SignatureTesting.state(trusting: [lockKey])
         let nodeKeys = (0...16).map { _ in SignatureTesting.randomNodeKey() }
-        // Intermediate rotations omit `WrappingPubkey`. The rotation key comes from the innermost direct signature.
         var signature = try SignatureTesting.direct(nodeKeys[0], by: lockKey, wrapping: rotationKey.publicKey)
         for level in 1...15 {
             signature = try SignatureTesting.rotation(nodeKeys[level], nesting: signature, by: rotationKey)
@@ -68,8 +64,6 @@ struct AuthorizationTests {
         }
     }
 
-    /// Go decodes an inner non-credential `Pubkey` with `NodePublic.UnmarshalBinary` and rejects an empty value as well (`tka/sig.go:283-290`).
-    /// History skips empty `Pubkey`, so only this check catches it. The fixture omits this outcome.
     @Test("Rejects an empty Pubkey in direct inside rotation")
     func emptyInnerPublicKey() throws {
         let lockKey = Curve25519.Signing.PrivateKey()
@@ -85,8 +79,6 @@ struct AuthorizationTests {
         #expect(throws: TKAError.unauthorized) { try state.authorize(new, keySignature: empty.serialized()) }
     }
 
-    /// Go `State.GetKey` stops at a key whose `Key.ID()` fails (a key other than `Key25519`, `tka/state.go:56-69`).
-    /// Static validation leaves no such key in state, so this outcome is absent from the fixture.
     @Test("Trusted key lookup stops at a key other than Key25519")
     func keyLookupStopsAtUnknownKind() throws {
         let lockKey = Curve25519.Signing.PrivateKey()
@@ -108,7 +100,6 @@ struct AuthorizationTests {
         let nodeKey = try SignatureTesting.nodeKey(direct.nodeKey)
         let original = ModelTesting.bytes(direct.nks)
         #expect(original.first == 0xa5)
-        // a5 → a6, then add {7: bstr} at the end. Rewritten bytes (SigHash) omit unknown fields.
         func padded(to total: Int) -> [UInt8] {
             let count = total - original.count - 4
             return [0xa6] + original.dropFirst() + [0x07, 0x59, UInt8(count >> 8), UInt8(count & 0xff)]

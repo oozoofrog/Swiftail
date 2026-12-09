@@ -1,8 +1,3 @@
-// Checks that values holding keys do not leak them through `print`, `debugPrint`, or `dump`.
-//
-// `CustomStringConvertible` alone cannot hide values from `dump`, which uses Mirror to inspect stored properties.
-// Public types that hold keys therefore hide their children with `CustomReflectable`.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -13,7 +8,6 @@ import Testing
 struct SecretReflectionTests {
     private typealias V = TransportVectors
 
-    /// Concatenates the output of `String(describing:)`, `String(reflecting:)`, and `dump`.
     private func renderings(of value: Any) -> String {
         var dumped = ""
         dump(value, to: &dumped)
@@ -23,7 +17,6 @@ struct SecretReflectionTests {
     @Test("Handshake state does not expose key material")
     func handshake() throws {
         let output = renderings(of: try V.handshake())
-        // Array elements and key bytes are not printed one per line.
         #expect(!output.contains("chainingKey"))
         #expect(!output.contains("machineKey"))
         #expect(!output.contains("ephemeral"))

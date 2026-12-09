@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// The three arrays for data formats (`aumHash.*` in `text`, `encodings`, and `cbor`) from `Fixtures/tka-fixtures.json` (outcomes from running Go `tka`,
-/// the `tkafixtures` section of `Tools/interop/README.md`). The formal comparison tests (`GoComparisonTests.swift`) are separate.
 struct ModelFixtureFile: Decodable {
     struct Text: Decodable {
         let name: String
@@ -88,7 +86,6 @@ struct ModelFixtureTests {
                 #expect(AUMHash(ModelTesting.bytes(item.input))?.text == item.output, "\(item.name)")
             } else {
                 let hash = AUMHash(text: item.input)
-                // Go accepts text with line breaks as a truncated hash, and Swiftail rejects it (contract behavior D10).
                 if item.input.contains(where: \.isNewline) {
                     #expect(hash == nil, "\(item.name)")
                     continue
@@ -99,7 +96,6 @@ struct ModelFixtureTests {
         }
     }
 
-    /// Swiftail stores a Go nil (null) array in `State` as an empty array and writes it as `80` (behavior E6).
     @Test("Canonical Key and State bytes")
     func encodings() throws {
         let encodings = try ModelFixtureFile.load().encodings
@@ -141,7 +137,6 @@ struct ModelFixtureTests {
                 #expect(accepted == item.accepted, "\(item.name)")
                 guard let aum, item.decoded else { continue }
                 if item.accepted {
-                    // An accepted AUM must match Go's bytes, hash, and SigHash (behavior E5).
                     #expect(ModelTesting.hex(aum.serialized()) == item.reencoded, "\(item.name)")
                     #expect(ModelTesting.hex(aum.hash.bytes) == item.hash, "\(item.name)")
                     #expect(ModelTesting.hex(aum.signatureHash) == item.sigHash, "\(item.name)")
@@ -156,10 +151,7 @@ struct ModelFixtureTests {
                 #expect(ModelTesting.hex(signature.signatureHash) == item.sigHash, "\(item.name)")
             }
         }
-        // Only behavior D8 differs in decoding (non-null `LastAUMHash` in checkpoint state). Both ultimately reject it.
         #expect(decodeDifferences == ["accept/checkpoint-last-aum-hash-2-bytes", "value/checkpoint-last-aum-hash"])
-        // Rewritten bytes for AUMs that fail static validation differ only in Go nil (null) versus empty values (behavior E6):
-        // signature KeyID and Signature, and the two arrays in `State`.
         #expect(
             bytesDifferences == [
                 "probe/signatures-null-element", "probe/signature-fields-null", "probe/checkpoint-state-arrays-null",

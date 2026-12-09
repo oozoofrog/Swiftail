@@ -3,7 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// All closing orders, RST, TIME-WAIT, FIN-WAIT-2 linger, and keep-alive. Contract behaviors T6·T7·T8 and test 3.
 @Suite("Closing")
 struct ConnectionClosingTests {
     @Test("One side closes first: FIN-WAIT-1 → FIN-WAIT-2 → TIME-WAIT for 60 seconds, while the peer goes through CLOSE-WAIT → LAST-ACK → closed")
@@ -77,7 +76,6 @@ struct ConnectionClosingTests {
         #expect(outputs.segments.first?.acknowledgmentNumber == base)
         #expect(peer.connection.state == .established)
         #expect(!peer.connection.hasReceivedEndOfStream)
-        // Filling the gap continues through the recorded FIN (RFC 9293 3.10.7.4 SHLD-31). The FIN sequence number is base + 150.
         let filled = peer.receive(peer.segment(sequence: base, flags: [.ack], payload: patternBytes(count: 100)))
         #expect(filled.events.contains(.endOfStream))
         #expect(peer.connection.hasReceivedEndOfStream)
@@ -136,7 +134,6 @@ struct ConnectionClosingTests {
         #expect(pair.serverEvents.last == .closed(.reset))
         #expect(pair.server.readableByteCount == 0)
         #expect(pair.server.nextDeadline == nil)
-        // A closed connection emits nothing.
         #expect(pair.client.abort().isEmpty)
         #expect(pair.client.write(patternBytes(count: 1)[...], at: pair.now).accepted == 0)
     }
@@ -229,18 +226,15 @@ struct ConnectionClosingTests {
         try pair.run(for: .seconds(7_200) - .milliseconds(1))
         #expect(pair.clientSent.count == 2)
         try pair.run(for: .milliseconds(1))
-        // The peer's probe also arrives at the same time (its reply is an ACK with SEQ=SND.NXT), so the first segment at this time is the probe.
         let probe = try #require(pair.clientSent.first { $0.at == start + .seconds(7_200) }?.segment)
         #expect(probe.flags == [.ack])
         #expect(probe.payload.isEmpty)
         #expect(probe.sequenceNumber == pair.client.sendNext.advanced(by: .max))
         #expect(pair.client.state == .established)
 
-        // A responding peer leaves the connection intact.
         try pair.run(for: .seconds(3_600))
         #expect(pair.client.state == .established)
 
-        // A peer that does not respond.
         var silent = try ConnectionPair.established()
         silent.drop = { side, _ in side == .server }
         let silentStart = silent.now

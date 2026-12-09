@@ -40,7 +40,6 @@ struct HPACKFixtureTests {
             var decoder = HPACKDecoder()
             for (index, block) in fixture.blocks.enumerated() {
                 let decoded = try decoder.decode(bytes(block.hex))
-                // The API does not relay headers and does not expose sensitive. Check never indexed against the original bytes as well.
                 #expect(decoded == block.fields, "\(fixture.name), block \(index)")
             }
         }
@@ -57,8 +56,6 @@ struct HPACKFixtureTests {
                 var payload = try bytes(block.hex)
                 let status = block.headers.first { $0.name == ":status" }
                 if status == nil {
-                    // Add a static :status=200 to fixtures with only regular fields to make a response.
-                    // Table size updates must stay at the very beginning, and a static index leaves the dynamic table unchanged (7541 §4.2).
                     var prefix = 0
                     while prefix < payload.count, payload[prefix] & 0xe0 == 0x20 {
                         let extended = payload[prefix] & 0x1f == 0x1f

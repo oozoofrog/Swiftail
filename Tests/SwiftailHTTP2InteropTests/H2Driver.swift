@@ -2,7 +2,6 @@ import Foundation
 import Network
 import SwiftailHTTP2
 
-/// Access the state machine only through its public API. The TCP receive callback schedules the next receive after processing to preserve order.
 actor H2Driver {
     struct Response: Sendable {
         var status: Int?
@@ -23,7 +22,6 @@ actor H2Driver {
         }
     }
 
-    /// The diagnostic parser neither interprets frames nor changes the bytes passed to the implementation.
     private struct Recorder {
         var pending: [UInt8] = []
         var frames: [RecordedFrame] = []
@@ -104,7 +102,6 @@ actor H2Driver {
     private func flush() {
         let bytes = connection.takeOutboundBytes()
         guard !bytes.isEmpty, !stopped else { return }
-        // The 24-byte preface prepared by init is not a frame.
         record(sentPreface ? bytes : Array(bytes.dropFirst(24)), incoming: false)
         sentPreface = true
         socket.send(content: Data(bytes), completion: .contentProcessed { [weak self] error in
@@ -118,7 +115,6 @@ actor H2Driver {
 
     private func readNext() {
         guard !stopped, !eof else { return }
-        // The minimal boundary for moving Network callbacks into the actor. The next read starts only after this chunk is processed.
         socket.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, complete, error in
             Task { await self?.received(data, complete: complete, error: error) }
         }
@@ -223,7 +219,6 @@ actor H2Driver {
     }
 }
 
-/// Closes the socket and child process on success, failure, and cancellation, and attaches the Go log and frame sequence on failure.
 func withH2Server(fragmentSize: Int? = nil, _ operation: @Sendable (H2Driver, GoH2Server) async throws -> Void) async throws {
     let server = GoH2Server()
     var driver: H2Driver?

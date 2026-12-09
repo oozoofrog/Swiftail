@@ -207,7 +207,6 @@ struct FakeACMEServerTests {
         #expect(invalid.status == 200)
         let object = try #require(JSONSerialization.jsonObject(with: Data(invalid.body)) as? [String: Any])
         #expect(object["status"] as? String == "invalid")
-        // Publishing the correct TXT after failure must not revive an already invalid challenge.
         let token = try #require(object["token"] as? String)
         scenario.dns.publish(
             "_acme-challenge." + FakeACMEServer.domain,
@@ -224,7 +223,6 @@ struct FakeACMEServerTests {
     }
 }
 
-/// A client for server self-tests. It uses neither the library's JWS generator nor its CSR generator.
 private struct HandACMEClient {
     let server: FakeACMEServer
     let key: P256.Signing.PrivateKey
@@ -253,7 +251,6 @@ private struct HandACMEClient {
     }
 }
 
-/// A valid PKCS#10 with CN only. RFC 8555 7.4 allows either CN or SAN, so the server does not require SAN.
 private func handCSR(_ key: P256.Signing.PrivateKey, name: String) throws -> Data {
     func tlv(_ tag: UInt8, _ content: Data) -> Data {
         var length = content.count

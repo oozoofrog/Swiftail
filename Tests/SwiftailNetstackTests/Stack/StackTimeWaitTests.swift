@@ -3,11 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// TIME-WAIT records: ACK and restart the timer for retransmitted FIN, ignore RST, send a challenge ACK for SYN, and retain the record until its deadline.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S6, T6, and test 11.
 @Suite("Stack TIME-WAIT records")
 struct StackTimeWaitTests {
-    /// Returns a pair in which the client closed first and left one TIME-WAIT record, and the record itself.
     func pairWithRecord() throws -> (pair: StackPair, tuple: FourTuple, record: TimeWaitRecord) {
         var pair = StackPair()
         let listener = try pair.server.listen(on: 443)
@@ -72,7 +69,6 @@ struct StackTimeWaitTests {
         #expect(reply.first?.acknowledgmentNumber == record.receiveNext)
         #expect(pair.client.connections.isEmpty)
         #expect(pair.client.halfOpenCount == 0)
-        // Responds with ACK to a segment carrying data as well.
         let data = peerSegment(
             from: tuple.remote, to: tuple.local, sequence: record.receiveNext.rawValue, acknowledgment: record.sendNext,
             flags: [.ack], payload: [1, 2])

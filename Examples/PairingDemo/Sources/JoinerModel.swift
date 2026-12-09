@@ -3,28 +3,21 @@ import Observation
 import Swiftail
 import SwiftailPairing
 
-/// Acts as the joiner. Reads the offer, asks the user to confirm it, pairs, and tries connecting to the paired host.
 @MainActor @Observable
 final class JoinerModel {
     enum Phase: Equatable {
         case idle
-        /// Waits for the node to join the tailnet and reach the host.
         case connecting
-        /// The host has been verified. Compare this number with the number on the host screen.
         case awaitingApproval(confirmationCode: String)
         case paired
         case failed(String)
     }
 
-    /// The name of this device as shown on the host's approval screen. The peer receives it unchanged.
     var deviceName = JoinerModel.defaultDeviceName
-    /// An offer that has been read but has yet to be confirmed by the user. Links can come from anywhere, so show `host` and ask for confirmation (contract §3).
     private(set) var pendingOffer: PairingOffer?
     private(set) var phase = Phase.idle
     private(set) var pairedHost: PairedHost?
-    /// The result of the most recent "Check Connection" action.
     private(set) var connectionCheck: String?
-    /// Guidance for a link that could not be read.
     private(set) var linkMessage: String?
 
     private let node: NodeModel
@@ -41,11 +34,6 @@ final class JoinerModel {
         }
     }
 
-    // MARK: Receiving an Offer
-
-    /// Reads an offer from a scanned QR code, pasted text, or a URL. The string is omitted from the log.
-    ///
-    /// - Parameter source: How the offer arrived (`qr`, `paste`, `url`). This value is logged.
     func receive(link: String, source: String) {
         do throws(PairingOfferError) {
             pendingOffer = try PairingOffer(link: link.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -61,9 +49,6 @@ final class JoinerModel {
         pendingOffer = nil
     }
 
-    // MARK: Pairing
-
-    /// The user has seen the host in the offer and chosen to proceed.
     func confirmOffer() {
         guard let offer = pendingOffer, pairing == nil else { return }
         pendingOffer = nil
@@ -80,10 +65,8 @@ final class JoinerModel {
     private func pair(with offer: PairingOffer) async {
         phase = .connecting
         connectionCheck = nil
-        // A node already on the tailnet skips the offer's auth key. The key is passed to the node once and is never stored (contract §3).
         if node.node == nil { node.start(authKey: offer.authKey) }
         guard let running = await node.waitUntilRunning() else {
-            // If registration failed, the key may still be unused. Restore the offer so it can be retried.
             pendingOffer = offer
             phase = .failed(node.failure ?? "The node stopped before connecting to the tailnet.")
             log.record(.joiner, "pair", "Failed: node did not connect")
@@ -93,7 +76,6 @@ final class JoinerModel {
         do throws(PairingError) {
             let paired = try await PairingJoiner.pair(with: offer, deviceName: deviceName, node: running) { code in
                 Task { @MainActor in
-                    // Keep the approval if it arrived first.
                     guard self.phase == .connecting else { return }
                     self.phase = .awaitingApproval(confirmationCode: code)
                     self.log.record(.joiner, "awaiting-approval", logsCode ? "SAS \(code)" : "Waiting for the host's approval")
@@ -104,17 +86,12 @@ final class JoinerModel {
             phase = .paired
             log.record(.joiner, "pair", saved ? "Paired" : "Paired (could not save)")
         } catch {
-            // An offer that ended before reaching the host was unused. The same offer can be retried after the locked node is signed.
-            // The host has already used an offer that reached the SAS stage, so leave that offer consumed.
             if phase == .connecting, error == .unreachable || error == .cancelled { pendingOffer = offer }
             phase = .failed(error.guidance)
             log.record(.joiner, "pair", "Failed: \(error)")
         }
     }
 
-    // MARK: Connection After Pairing
-
-    /// Connects to the host's greeting port and receives one line. Uses the `StableID` from `whoIs` to verify that the remote peer is paired.
     func checkConnection() async {
         guard let pairedHost else { return }
         guard let running = node.node else {

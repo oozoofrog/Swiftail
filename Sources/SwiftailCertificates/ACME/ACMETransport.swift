@@ -1,25 +1,18 @@
-/// An HTTP round trip to the ACME server. The edge (`URLSession`) and tests (fake servers) implement it.
-///
-/// The order flow (`ACMEOrderFlow`) is unaware of this protocol. The driver (`issueCertificate`) sends requests emitted by
-/// the flow through this protocol and passes responses back to the flow. It returns 3xx responses unchanged without following redirects (contract behavior X1).
+import Foundation
+import SwiftailIO
+
 protocol ACMETransport: Sendable {
     func send(_ request: ACMEHTTPRequest) async throws(ACMETransportError) -> ACMEHTTPResponse
 }
 
-/// An HTTP request to the ACME server.
 struct ACMEHTTPRequest: Sendable, Equatable {
     enum Method: Sendable, Equatable { case get, head, post }
     var method: Method
-    /// The URL string exactly as supplied by the server (RFC 8555 6.4). For POST, it matches the JWS `url` header.
     var url: String
-    /// The body for POST requests only. Content-Type is `application/jose+json` (RFC 8555 6.2). GET and HEAD use an empty array.
     var body: [UInt8]
-    /// The `Accept` header, omitted if nil. Only certificate downloads carry `application/pem-certificate-chain`
-    /// (RFC 8555 7.4.2, contract behavior C7).
     var accept: String? = nil
 }
 
-/// An HTTP response from the ACME server.
 struct ACMEHTTPResponse: Sendable, Equatable {
     struct Header: Sendable, Equatable {
         var name: String
@@ -27,25 +20,89 @@ struct ACMEHTTPResponse: Sendable, Equatable {
     }
 
     var status: Int
-    /// Headers in received order. Name comparisons are case-insensitive. A name can appear more than once (Link).
     var headers: [Header]
-    /// The response body up to the size limit. The transport throws an error if the body exceeds it.
     var body: [UInt8]
 
-    /// The first header value for the given name. The name is case-insensitive (RFC 7230 3.2).
     func firstHeader(named name: String) -> String? {
         headers.first { $0.name.lowercased() == name.lowercased() }?.value
     }
 }
 
-/// The reason the transport received no response. There are no associated values, keeping URLs and bodies out of errors (contract behaviors K2 and K3).
 enum ACMETransportError: Error, Sendable, Equatable {
-    /// The connection could not be established or dropped mid-request. This includes TLS server verification failures.
     case network
-    /// The per-request deadline (30 seconds, contract behavior C10) elapsed.
     case timedOut
-    /// The response body exceeded the transport limit.
     case responseTooLarge
-    /// The URL could not be parsed or used a scheme the transport does not allow.
     case invalidURL
+}
+
+final class URLSessionACMETransport: ACMETransport {
+    static let userAgent = "Swiftail/0.1.3"
+    static let requestTimeout: TimeInterval = 30
+
+    private let session: EphemeralHTTPSession
+    private let allowsLoopbackHTTP: Bool
+
+    convenience init() {
+        self.init(trustAnchors: nil)
+    }
+
+    init(
+        trustAnchors: [[UInt8]]?,
+        allowsLoopbackHTTP: Bool = false,
+        requestTimeout: TimeInterval = URLSessionACMETransport.requestTimeout,
+        maximumBodyByteCount: Int = ACMEInputRules.maximumCertificateChainByteCount
+    ) {
+        session = EphemeralHTTPSession(
+            requestTimeout: requestTimeout,
+            maximumBodyByteCount: maximumBodyByteCount,
+            trustAnchors: trustAnchors
+        )
+        self.allowsLoopbackHTTP = allowsLoopbackHTTP
+    }
+
+    func send(_ request: ACMEHTTPRequest) async throws(ACMETransportError) -> ACMEHTTPResponse {
+        guard let url = URL(string: request.url), isAllowed(url) else { throw .invalidURL }
+        var urlRequest = URLRequest(url: url)
+        urlRequest.httpMethod = switch request.method {
+        case .get: "GET"
+        case .head: "HEAD"
+        case .post: "POST"
+        }
+        urlRequest.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
+        if request.method == .post {
+            urlRequest.setValue("application/jose+json", forHTTPHeaderField: "Content-Type")
+            urlRequest.httpBody = Data(request.body)
+        }
+        if let accept = request.accept {
+            urlRequest.setValue(accept, forHTTPHeaderField: "Accept")
+        }
+
+        do {
+            let (http, body) = try await session.send(urlRequest)
+            return ACMEHTTPResponse(status: http.statusCode, headers: Self.headers(of: http), body: body)
+        } catch {
+            switch error {
+            case .responseTooLarge: throw .responseTooLarge
+            case .timedOut: throw .timedOut
+            case .cancelled, .network: throw .network
+            }
+        }
+    }
+
+    private func isAllowed(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "https": url.host?.isEmpty == false
+        case "http": allowsLoopbackHTTP && ["127.0.0.1", "::1", "localhost"].contains(url.host?.lowercased() ?? "")
+        default: false
+        }
+    }
+
+    private static func headers(of response: HTTPURLResponse) -> [ACMEHTTPResponse.Header] {
+        response.allHeaderFields
+            .compactMap { name, value -> ACMEHTTPResponse.Header? in
+                guard let name = name as? String, let value = value as? String else { return nil }
+                return ACMEHTTPResponse.Header(name: name, value: value)
+            }
+            .sorted { $0.name.lowercased() < $1.name.lowercased() }
+    }
 }
