@@ -268,6 +268,7 @@ struct NewRenoCongestionControl: Sendable, Equatable {
     private(set) var recover: SequenceNumber
 
     private var lastTimeoutSegment: SequenceNumber?
+    private var limitedTransmitByteCount = 0
     private let initialWindow: Int
 
     init(maximumSegmentSize: Int, initialSequenceNumber: SequenceNumber) {
@@ -283,6 +284,10 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         return min(10 * size, max(2 * size, 14_600))
     }
 
+    var permitsLimitedTransmit: Bool {
+        !isInFastRecovery && duplicateACKCount > 0 && duplicateACKCount < Self.duplicateACKThreshold
+    }
+
     func sendableBytes(peerWindow: Int, flightSize: Int) -> Int {
         max(0, min(congestionWindow, max(0, peerWindow)) - max(0, flightSize))
     }
@@ -290,6 +295,7 @@ struct NewRenoCongestionControl: Sendable, Equatable {
     mutating func acknowledgeNewData(bytes: Int, ackNumber: SequenceNumber, sendNext: SequenceNumber) -> Instruction {
         guard bytes > 0 else { return .none }
         duplicateACKCount = 0
+        limitedTransmitByteCount = 0
         lastTimeoutSegment = nil
         var instruction = Instruction.none
         if isInFastRecovery {
@@ -313,14 +319,26 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         return instruction
     }
 
-    mutating func receiveDuplicateACK(ackNumber: SequenceNumber, sendNext: SequenceNumber) -> Instruction {
+    mutating func receiveDuplicateACK(
+        ackNumber: SequenceNumber, sendNext: SequenceNumber, sackScoreboard: SACKScoreboard? = nil
+    ) -> Instruction {
         if duplicateACKCount < Int.max { duplicateACKCount += 1 }
         if isInFastRecovery {
             grow(by: maximumSegmentSize)
             return .none
         }
-        guard duplicateACKCount == Self.duplicateACKThreshold, recover.precedes(ackNumber) else { return .none }
-        slowStartThreshold = lossThreshold(flightSize: Self.flightSize(from: ackNumber, to: sendNext))
+        let detectsLoss: Bool
+        if let sackScoreboard {
+            detectsLoss = recover.precedesOrEquals(ackNumber)
+                && (duplicateACKCount >= Self.duplicateACKThreshold
+                    || sackScoreboard.isFirstUnacknowledgedLost(smss: maximumSegmentSize))
+        } else {
+            detectsLoss = duplicateACKCount == Self.duplicateACKThreshold && recover.precedes(ackNumber)
+        }
+        guard detectsLoss else { return .none }
+        let flightSize = Self.flightSize(from: ackNumber, to: sendNext) - limitedTransmitByteCount
+        slowStartThreshold = lossThreshold(flightSize: flightSize)
+        limitedTransmitByteCount = 0
         recover = sendNext
         congestionWindow = min(slowStartThreshold + 3 * maximumSegmentSize, Self.maximumWindow)
         isInFastRecovery = true
@@ -334,8 +352,13 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         lastTimeoutSegment = sendUnacknowledged
         congestionWindow = maximumSegmentSize
         duplicateACKCount = 0
+        limitedTransmitByteCount = 0
         isInFastRecovery = false
         recover = sendNext
+    }
+
+    mutating func recordLimitedTransmit(bytes: Int) {
+        limitedTransmitByteCount += bytes
     }
 
     mutating func restartAfterIdle(idleDuration: Duration, retransmissionTimeout: Duration) {

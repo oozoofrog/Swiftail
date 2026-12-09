@@ -2,6 +2,8 @@ extension TCPConnection {
     mutating func transmit(
         at now: ContinuousClock.Instant, overridingSillyWindowAvoidance: Bool = false, into outputs: inout [Output]
     ) {
+        var permitsLimitedTransmit = isLimitedTransmitPending
+        isLimitedTransmitPending = false
         switch state {
         case .established, .closeWait, .finWait1, .closing, .lastAck: break
         default: return
@@ -29,7 +31,12 @@ extension TCPConnection {
                 length = min(length, windowRoom)
             }
             let flight = Int(transmitNext.distance(from: sendUnacknowledged))
-            if length > 0, congestionControl.congestionWindow - flight < length { break }
+            if length > 0, congestionControl.congestionWindow - flight < length {
+                let limitedTransmitWindow = congestionControl.congestionWindow + 2 * sendMaximumSegmentSize
+                guard permitsLimitedTransmit, !isRetransmission, flight + length <= limitedTransmitWindow else { break }
+                permitsLimitedTransmit = false
+                congestionControl.recordLimitedTransmit(bytes: length)
+            }
 
             let segmentEnd = transmitNext.advanced(by: UInt32(length))
             let fin = finRequested && segmentEnd == finSequence && (finSequence.precedes(sendNext) || windowRoom > length)

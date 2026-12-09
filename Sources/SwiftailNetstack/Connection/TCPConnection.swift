@@ -107,8 +107,10 @@ package struct TCPConnection: Sendable {
 
     var retransmissionEstimator = RTOEstimator()
     var congestionControl: NewRenoCongestionControl
+    var sackScoreboard = SACKScoreboard()
     var retransmissionCount = 0
     var isFastRetransmitPending = false
+    var isLimitedTransmitPending = false
     var hasDuplicateAcknowledgmentSignal = false
     var acknowledgedSinceRetransmissionTimeout = false
     var roundTripSample: RoundTripSample?
@@ -183,12 +185,14 @@ package struct TCPConnection: Sendable {
     var finSent: Bool { finRequested && sendNext == finSequence.advanced(by: 1) }
     var finAcknowledged: Bool { finRequested && sendUnacknowledged == finSequence.advanced(by: 1) }
     var hasOutstandingData: Bool { sendUnacknowledged != sendNext }
+    var dataSendNext: SequenceNumber { finSequence.precedes(sendNext) ? finSequence : sendNext }
     var sendWindowEnd: SequenceNumber { sendUnacknowledged.advanced(by: UInt32(clamping: sendWindow)) }
 
     mutating func terminate(_ reason: CloseReason, into outputs: inout [Output]) {
         state = .closed
         timers.removeAll()
         roundTripSample = nil
+        sackScoreboard.clear()
         if reason != .finished {
             receiveBuffer = ReceiveBuffer(initialSequence: receiveBuffer.nextSequence)
         }
