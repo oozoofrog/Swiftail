@@ -980,7 +980,7 @@ Measured with the opt-in release A/B harness (`Tests/SwiftailInteropTests/Netsta
 | Direct 100 MiB one-way (`swift-to-go`) | 91.61 MiB/s (1.092s, Swift CPU 1.99s) | 100.09 MiB/s (0.999s, Swift CPU 1.72s) | 72.88 MiB/s (1.372s) |
 | Direct 100 MiB one-way (`go-to-swift`) | 93.87 MiB/s (1.065s) | 96.70 MiB/s (1.034s) | 72.88 MiB/s |
 | Direct 100 MiB × 2 bidirectional (`swift-go-bidir`) | 97.61 MiB/s (2.049s) | 106.12 MiB/s (1.885s, range 1.855–1.901s) | 107.80 MiB/s (1.855s, range 1.808–1.905s) |
-| DERP-only 100 MiB one-way (`swift-to-go`) | 38.01 MiB/s (2.631s, Swift CPU 6.86s) | 44.49 MiB/s (2.248s, Swift CPU 6.01s) | 109.52 MiB/s (0.913s) |
+| DERP-only 100 MiB one-way (`swift-to-go`) | 38.01 MiB/s (2.631s, Swift CPU 6.86s) | 44.49 MiB/s (`BinaryCoding`) → **104.50 MiB/s** (0.957s, range 0.947–0.961s, Swift CPU **1.99s**, after DERP send/receive batching) | 107.52 MiB/s (0.930s, Go CPU 6.94s) |
 | 25 ms RTT, 1% loss 10 MiB (`swift-to-go`) | 0.27 MiB/s (37.14s); 17 RTOs (8 dupACK, 5 tail), 41 SACK-excluded | 0.31 MiB/s (32.02s); median 2 RTOs (0–4), 0 dupACK, 0 SACK-excluded | 0.41 MiB/s (24.22s); `go-to-swift` 0.40 MiB/s |
 | 25 ms RTT, 5% loss 2 MiB (`swift-to-go`) | 0.06 MiB/s (34.24s); 64 RTOs (34 tail, 19 dupACK), 36 SACK-excluded | 0.10 MiB/s (20.81s); median 21 RTOs (8 tail, 1 dupACK), 0 SACK-excluded | 0.12 MiB/s (16.29s); `go-to-swift` 0.09 MiB/s (21.36s) |
 
