@@ -2,7 +2,6 @@ import SwiftailBase
 import Testing
 @testable import Swiftail
 
-/// Tests how default interface notifications are evaluated. Contract `docs/contracts/SwiftailTunnel.md` behavior N 1·2, test list 7.
 @Suite("Default interface change decisions")
 struct DefaultLinkTests {
     private static func link(_ name: String = "en0", index: Int = 4, addresses: [String] = ["192.168.0.10"]) -> DefaultLink {

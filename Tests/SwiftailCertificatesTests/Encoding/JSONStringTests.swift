@@ -1,5 +1,3 @@
-// Checks that JWS protected header strings match Go `json.Marshal` byte for byte using the Go `encoding/json` `appendString` rules.
-
 import Foundation
 import Testing
 
@@ -8,13 +6,13 @@ import Testing
 @Suite("JSON strings")
 struct JSONStringTests {
     @Test("Escapes like Go json.Marshal", arguments: [
-        ("https://example.com/acme/acct/1", #""https://example.com/acme/acct/1""#),  // Leaves `/` unchanged
+        ("https://example.com/acme/acct/1", #""https://example.com/acme/acct/1""#),
         ("a\"b\\c", #""a\"b\\c""#),
         ("\u{08}\u{0C}\n\r\t", #""\b\f\n\r\t""#),
         ("\u{00}\u{01}\u{1F}", #""\u0000\u0001\u001f""#),
         ("<a>&", #""\u003ca\u003e\u0026""#),
         ("\u{2028}\u{2029}", #""\u2028\u2029""#),
-        ("é😀\u{7F}", "\"é😀\u{7F}\""),  // Leaves other characters unchanged
+        ("é😀\u{7F}", "\"é😀\u{7F}\""),
         ("", #""""#),
     ])
     func goEscaping(value: String, expected: String) {
@@ -36,3 +34,4 @@ struct JSONStringTests {
         }
     }
 }
+

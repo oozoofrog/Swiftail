@@ -4,13 +4,9 @@ import Synchronization
 import Testing
 @testable import SwiftailPairing
 
-/// Tests the joiner edge (`PairingJoiner.join`): retries (J1), cancellation (J7), SAS notification, and host verification (J6).
-/// The in-memory connection is wired to the host state machine (contract §7 test 4, cancellation).
 @Suite("Joiner driver", .timeLimit(.minutes(1)))
 struct JoinerDriverTests {
-    /// A fake connection that uses the host state machine to respond.
     final class RehearsedHost: PairingTransport {
-        /// The host app's response. A nil value sends no response and leaves approval pending.
         let decision: Bool?
         private let machine: Mutex<PairingHostMachine>
         private let replies: AsyncStream<[UInt8]>
@@ -31,7 +27,6 @@ struct JoinerDriverTests {
 
         var isClosed: Bool { closed.withLock { $0 } }
         var receivedByteCount: Int { received.withLock { $0 } }
-        /// The SAS that the host showed the app.
         var confirmationCode: String? { requested.withLock { $0 } }
 
         func send(_ bytes: [UInt8]) async {
@@ -66,14 +61,12 @@ struct JoinerDriverTests {
         }
     }
 
-    /// A connection that closes immediately on acceptance, as when the host does not yet know this node and closes without reading.
     struct ClosedAtOnce: PairingTransport {
         func receive() async -> [UInt8]? { nil }
         func send(_ bytes: [UInt8]) async {}
         func close() async {}
     }
 
-    /// The dial results to return in order.
     final class Dialer: Sendable {
         private let results: Mutex<[PairingJoiner.Dialed]>
         private let calls = Mutex(0)
@@ -155,10 +148,8 @@ struct JoinerDriverTests {
         let localAddress = try #require(IPAddress("100.64.0.2"))
         let endpoints = try Sample.endpoints(host: "192.0.2.1:4747")
         try #require(endpoints.joiner.address == localAddress)
-        // An expired offer makes an incorrectly admitted dial end immediately after hello.
         let peer = try RehearsedHost(offer: Sample.offer(expires: Sample.wallClock))
 
-        // The OS socket dial has no endpoint injection seam. Apply its endpoint check at the driver's injected dial boundary.
         let error = await pairingError {
             try await PairingJoiner.join(Sample.offer(), deviceName: "rd-phone-5e6f7a8b", awaitingApproval: { _ in }) {
                 guard endpoints.isOnTailnet(localAddresses: [localAddress]) else { return .failed(.notOnTailnet) }
@@ -171,7 +162,7 @@ struct JoinerDriverTests {
 
     @Test("Failure after receiving challenge never retries")
     func doesNotRedialAfterChallenge() async throws {
-        let closedOffer = try RehearsedHost(offer: Sample.offer(expires: Sample.wallClock))   // Expired: status 1
+        let closedOffer = try RehearsedHost(offer: Sample.offer(expires: Sample.wallClock))
         let dialer = Dialer([.connected(closedOffer, try Sample.endpoints())])
         #expect(await pairingError { try await Self.join(dialer) } == .rejected)
         #expect(dialer.callCount == 1 && closedOffer.isClosed)

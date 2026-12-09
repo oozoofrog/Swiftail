@@ -5,8 +5,6 @@ import SwiftailBase
 
 @testable import SwiftailMagicsock
 
-/// The disco section of `magicsock-vectors.json`. `Tools/interop/cmd/magicsockvectors` generates it with Go's `disco` and `key` packages.
-/// See the magicsockvectors section of `Tools/interop/README.md` to regenerate it. It contains no current timestamps or production keys.
 enum DiscoVectors {
     struct File: Decodable {
         let keys: [Key]
@@ -33,7 +31,6 @@ enum DiscoVectors {
         let parse: [ParseCase]
     }
 
-    /// A message sealed by Go, including the plaintext and the entire outer format.
     struct Sealed: Decodable {
         let name: String
         let sender: String
@@ -44,7 +41,6 @@ enum DiscoVectors {
         let packet: String
     }
 
-    /// The result of passing plaintext to `disco.Parse`. Success has `result` and failure has `error` (the Go error message).
     struct ParseCase: Decodable {
         let name: String
         let plaintext: String
@@ -52,7 +48,6 @@ enum DiscoVectors {
         let error: String?
     }
 
-    /// The human-readable form of a parsed message. A `kind` of `relay` is a type only Go parses.
     struct Described: Decodable {
         let kind: String
         let txID: String?
@@ -61,7 +56,6 @@ enum DiscoVectors {
         let src: String?
         let endpoints: [String]?
 
-        /// The message Swiftail parses. `relay` yields nil.
         func message() throws -> DiscoMessage? {
             switch kind {
             case "ping":
@@ -113,7 +107,6 @@ struct DiscoMessageTests {
         try #require(IPEndpoint(text))
     }
 
-    /// Builds plaintext from the header (type and version) and body.
     private func plaintext(type: UInt8, version: UInt8 = 0, body: [UInt8]) -> [UInt8] {
         [type, version] + body
     }
@@ -122,12 +115,9 @@ struct DiscoMessageTests {
         [UInt8](repeating: 0, count: count)
     }
 
-    /// An 18-byte wire address for IPv4-mapped `192.0.2.<last>:<port>`.
     private func mappedWire(last: UInt8, port: UInt16) -> [UInt8] {
         zeros(10) + [0xFF, 0xFF, 192, 0, 2, last, UInt8(port >> 8), UInt8(port & 0xFF)]
     }
-
-    // MARK: Encoding and round trips
 
     @Test("Ping plaintext contains type 1, version 0, TxID, and NodeKey in that order")
     func pingLayout() {
@@ -176,8 +166,6 @@ struct DiscoMessageTests {
         #expect(try DiscoMessage(parsing: message.plaintext) == .ping(txID, nodeKey: nil))
     }
 
-    // MARK: Boundaries
-
     @Test("Plaintext shorter than 2 bytes yields a format error", arguments: [0, 1])
     func tooShortPlaintext(_ count: Int) {
         #expect(throws: DiscoError.malformed) { try DiscoMessage(parsing: [UInt8](repeating: 0x01, count: count)) }
@@ -189,7 +177,6 @@ struct DiscoMessageTests {
         #expect(try DiscoMessage(parsing: plaintext(type: 1, body: txID.bytes)) == .ping(txID, nodeKey: nil))
         #expect(try DiscoMessage(parsing: plaintext(type: 1, body: txID.bytes + key)) == .ping(txID, nodeKey: nodeKey))
         #expect(try DiscoMessage(parsing: plaintext(type: 1, body: txID.bytes + key + [0])) == .ping(txID, nodeKey: nodeKey))
-        // If fewer than 32 bytes are available for NodeKey, all of them are padding.
         #expect(try DiscoMessage(parsing: plaintext(type: 1, body: txID.bytes + key.prefix(31))) == .ping(txID, nodeKey: nil))
         #expect(try DiscoMessage(parsing: plaintext(type: 1, body: txID.bytes + zeros(5))) == .ping(txID, nodeKey: nil))
     }
@@ -234,7 +221,6 @@ struct DiscoMessageTests {
         }
         let mapped = zeros(10) + [0xFF, 0xFF, 10, 1, 2, 3]
         #expect(try pong(ip: mapped) == .pong(txID, source: try endpoint("10.1.2.3:80")))
-        // IPv4-compatible (::a.b.c.d) and addresses with a prefix containing bytes other than 0 before ::ffff are not mapped.
         let compatible = zeros(12) + [10, 1, 2, 3]
         #expect(try pong(ip: compatible) == .pong(txID, source: IPEndpoint(address: try #require(IPAddress(bytes: compatible)), port: 80)))
         var notMapped = mapped
@@ -266,11 +252,8 @@ struct DiscoMessageTests {
 
     @Test("Types outside 0x01–0x03 yield unknownType, including peer relay types 0x04–0x09", arguments: [0x00, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x7F, 0xFF] as [UInt8])
     func unknownTypes(_ type: UInt8) {
-        // Fill the body to the length Go parses so the type is the sole reason for rejection.
         #expect(throws: DiscoError.unknownType(type)) { try DiscoMessage(parsing: plaintext(type: type, body: zeros(200))) }
     }
-
-    // MARK: Go reference values
 
     @Test("Produces the same plaintext bytes as Go and parses them as the same message")
     func goPlaintextVectors() throws {
@@ -278,7 +261,6 @@ struct DiscoMessageTests {
             let described = try sealed.message.message()
             let message = try #require(described, "\(sealed.name)")
             let goPlaintext = try DiscoVectors.bytes(sealed.plaintext)
-            // Ping padding is discarded on read, so padded plaintext does not round-trip byte for byte.
             if sealed.message.padding ?? 0 == 0 {
                 #expect(message.plaintext == goPlaintext, "\(sealed.name): encoding")
             }
@@ -296,7 +278,6 @@ struct DiscoMessageTests {
                 if let expected = try result.message() {
                     #expect(try DiscoMessage(parsing: bytes) == expected, "\(entry.name)")
                 } else {
-                    // Swiftail returns unknownType based solely on the type for peer relay types only Go parses.
                     #expect(throws: DiscoError.unknownType(bytes[0]), "\(entry.name)") { try DiscoMessage(parsing: bytes) }
                 }
             } else if entry.error?.hasPrefix("unknown message type") == true {
@@ -307,9 +288,6 @@ struct DiscoMessageTests {
         }
     }
 
-    // MARK: Arbitrary input
-
-    /// Generates the same bytes from the same seed. For tests only.
     private struct CountingGenerator: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {
@@ -328,7 +306,6 @@ struct DiscoMessageTests {
         for round in 0..<3_000 {
             let length = Int.random(in: 0...200, using: &generator)
             var bytes = (0..<length).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
-            // Set a known type on half the inputs to reach body parsing.
             if round.isMultiple(of: 2), length >= 2 {
                 bytes[0] = UInt8.random(in: 1...3, using: &generator)
                 bytes[1] = round.isMultiple(of: 4) ? 0 : bytes[1]

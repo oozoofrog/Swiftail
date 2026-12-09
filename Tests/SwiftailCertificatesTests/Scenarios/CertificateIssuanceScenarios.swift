@@ -191,7 +191,6 @@ struct CertificateIssuanceScenarios {
         let finalizations = records.filter { $0.endpoint == .finalize }
         if [.ready, .pending, .orderNotReady, .repeatedReady, .repeatedPending].contains(kind) {
             #expect(finalizations.count == 2)
-            // Check whether the CSR body is preserved, disregarding the bytes of the new signature.
             #expect(finalizations.first?.payload == finalizations.last?.payload)
         }
         if expected != nil { #expect(records.allSatisfy { $0.endpoint != .certificate }) }
@@ -446,7 +445,6 @@ struct CertificateIssuanceScenarios {
             } + [key.pemRepresentation]
             return secrets.allSatisfy { !reflection.contains($0) }
         }
-        // Do not pass keys or reflection strings as arguments to failure diagnostics.
         #expect(redacted)
     }
 }
@@ -457,7 +455,6 @@ func expectFailure(_ result: ACMEIssuanceResult, _ expected: CertificateFailure,
     #expect(retryNotBefore == retry)
 }
 
-/// Connects the issuance step that returns the chain bytes to the storage boundary that verifies the chain.
 private func verified(
     _ result: ACMEIssuanceResult, in scenario: CertificateScenario, key: P256.Signing.PrivateKey?
 ) async throws -> VerifiedCertificate {

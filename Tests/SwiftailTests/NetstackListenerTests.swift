@@ -3,7 +3,6 @@ import SwiftailBase
 import Testing
 @testable import Swiftail
 
-/// Listener coverage: `listen` before `run()`, duplicate ports, limits, closing, and the queue (contract `docs/contracts/SwiftailNetstack.md` behaviors A1·S3·S5).
 @Suite("Node TCP listeners", .timeLimit(.minutes(1)))
 struct NetstackListenerTests {
     private typealias Support = NetstackTestSupport

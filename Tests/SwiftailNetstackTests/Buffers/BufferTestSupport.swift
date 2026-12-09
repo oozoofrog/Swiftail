@@ -1,6 +1,3 @@
-/// Fixed-seed random numbers and byte sequences shared by the buffer tests. Used only inside the test target.
-
-/// SplitMix64 generates the same sequence from the same seed. If a test fails, the seed reproduces the case.
 struct BufferTestGenerator: RandomNumberGenerator {
     private var state: UInt64
 
@@ -17,7 +14,6 @@ struct BufferTestGenerator: RandomNumberGenerator {
     }
 }
 
-/// Deterministic bytes whose values vary by position. Returns `count` bytes starting at 0.
 func patternBytes(_ range: Range<Int>) -> [UInt8] {
     range.map { patternByte(at: $0) }
 }

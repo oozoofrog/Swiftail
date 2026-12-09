@@ -1,6 +1,3 @@
-// Contract §7 test 7: CSR. Subject, SAN, and algorithm structure (fixed key), `certificationRequestInfo` bytes, CN encoded as
-// `PrintableString` (0x13), and signature verification with CryptoKit and system openssl.
-
 import CryptoKit
 import Foundation
 import SwiftailBase
@@ -16,23 +13,21 @@ struct CertificateSigningRequestTests {
         try #require(CertificateDomain(name))
     }
 
-    /// Hand-encoded `certificationRequestInfo` using the RFC 7515 A.3 key and `rd-mac-1a2b3c4d.tail0001.ts.net` (31 characters = 0x1f).
-    /// The coordinates are the RFC 7515 A.3 x and y values decoded to hex.
     private static var expectedInfo: String {
         let n = Array(name.utf8).hex
         let x = "7fcdce2770f6c45d4183cbee6fdb4b7b580733357be9ef13bacf6e3c7bd15445"
         let y = "c7f144cd1bbd9b7e872cdfedb9eeb9f4b3695d6ea90b24ad8a4623288588e5ad"
-        return "3081c9"                                             // SEQUENCE, 201 bytes (long form)
-            + "020100"                                              // version 0
-            + "302a" + "3128" + "3026"                              // Name → RDN SET → AttributeTypeAndValue
-            + "0603550403" + "131f" + n                             // commonName, PrintableString
-            + "3059" + "3013"                                       // SubjectPublicKeyInfo → AlgorithmIdentifier
-            + "06072a8648ce3d0201" + "06082a8648ce3d030107"         // id-ecPublicKey, secp256r1
-            + "0342" + "00" + "04" + x + y                          // BIT STRING (0 unused bits), uncompressed point
-            + "a03d" + "303b"                                       // attributes [0] → Attribute
-            + "06092a864886f70d01090e" + "312e"                     // extensionRequest, SET
-            + "302c" + "302a" + "0603551d11"                        // Extensions → Extension, subjectAltName
-            + "0423" + "3021" + "821f" + n                          // OCTET STRING → GeneralNames → [2] dNSName
+        return "3081c9"
+            + "020100"
+            + "302a" + "3128" + "3026"
+            + "0603550403" + "131f" + n
+            + "3059" + "3013"
+            + "06072a8648ce3d0201" + "06082a8648ce3d030107"
+            + "0342" + "00" + "04" + x + y
+            + "a03d" + "303b"
+            + "06092a864886f70d01090e" + "312e"
+            + "302c" + "302a" + "0603551d11"
+            + "0423" + "3021" + "821f" + n
     }
 
     @Test("certificationRequestInfo bytes match the hand-calculated value (fixed key)")
@@ -66,7 +61,7 @@ struct CertificateSigningRequestTests {
         let signature = try elements.read()
         #expect(elements.isAtEnd)
         #expect(info.whole == csr.certificationRequestInfo)
-        #expect(algorithm.whole.hex == "300a06082a8648ce3d040302")  // ecdsa-with-SHA256, no parameters (RFC 5758 3.2)
+        #expect(algorithm.whole.hex == "300a06082a8648ce3d040302")
         #expect(signature.tag == 0x03 && signature.content.first == 0x00)
         let der = Array(signature.content.dropFirst())
         let ecdsa = try P256.Signing.ECDSASignature(derRepresentation: der)
@@ -75,7 +70,6 @@ struct CertificateSigningRequestTests {
     }
 
     #if os(macOS)
-    /// Runs only when `SWIFTAIL_TEST_SCRATCH` (a temporary location under the build directory) and `/usr/bin/openssl` are available.
     private static let scratch = ProcessInfo.processInfo.environment["SWIFTAIL_TEST_SCRATCH"]
     private static let openssl = "/usr/bin/openssl"
 
@@ -117,7 +111,6 @@ struct CertificateSigningRequestTests {
     #endif
 }
 
-/// Minimal DER reader for inspecting the CSR in tests (single-byte tags and canonical lengths only). The library has no DER reader.
 private struct TLVReader {
     struct Element {
         var tag: UInt8

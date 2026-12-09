@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// The stack survives arbitrary inputs and stays within limits. Cost with 256 connections and 1,024 TIME-WAIT records.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors X1·X7·X8, M, and test 11.
 @Suite("Stack arbitrary input and cost")
 struct StackRobustnessTests {
     @Test("A mix of arbitrary packets, SYN floods, application calls, and times does not crash and leaves the tables consistent and within limits", arguments: [1, 2, 3] as [UInt64])
@@ -91,7 +89,6 @@ struct StackRobustnessTests {
             case 8:
                 outputs = (try? stack.connect(to: remote, at: now).outputs) ?? []
             default:
-                // Mix in address owner changes infrequently (if frequent, they clear the flood before it reaches the limit).
                 if Int.random(in: 0..<20, using: &random) == 0 {
                     outputs = stack.removeConnections(toRemoteAddress: remote.address)
                 }
@@ -102,10 +99,8 @@ struct StackRobustnessTests {
             if step % 200 == 0 { expectStackInvariants(stack) }
         }
         expectStackInvariants(stack)
-        // Also check that a limit actually applied (the flood reached the limit).
         let limits: [TCPStack.Limit] = drops.compactMap { if case .limitReached(let limit) = $0 { limit } else { nil } }
         print("Arbitrary input (seed \(seed)): dropped \(limits.count) SYNs at a limit, types \(Set(limits.map { "\($0)" }).sorted())")
-        // With only three remote addresses, per-address limits apply (16 opening, 64 connections. Check the 64-connection limit first).
         #expect(limits.contains(.halfOpenConnectionsPerAddress) || limits.contains(.connectionsPerAddress))
         #expect(drops.contains(.malformed) || drops.contains(.badChecksum))
     }
@@ -114,7 +109,6 @@ struct StackRobustnessTests {
     func costAtLimits() throws {
         let start = ContinuousClock.now
         var stack = StackHosts.makeStack(addresses: StackHosts.clientAddresses, now: start)
-        // Spread over multiple addresses because each remote address allows up to 64 connections and 64 records (M6 review A).
         for index in 0..<256 {
             let remote = IPEndpoint(address: StackHosts.peer(UInt8(1 + index / 64)), port: UInt16(1_000 + index))
             _ = try stack.connect(to: remote, at: start)
@@ -134,7 +128,6 @@ struct StackRobustnessTests {
 
         let iterations = 2_000
         let clock = ContinuousClock()
-        // A segment that gets no answer (RST without ACK) on a SYN-SENT connection: lookup and processing for one connection.
         let target = try #require(stack.connections.values.first?.connection)
         let ignored = peerSegment(
             from: target.remoteEndpoint, to: target.localEndpoint, sequence: 1, flags: [.rst]
@@ -153,7 +146,6 @@ struct StackRobustnessTests {
         print(
             "Stack cost (256 connections, 1,024 records, average): receive \(receiveTime / iterations), "
                 + "nextDeadline \(deadlineTime / iterations), advance (no deadline) \(advanceTime / iterations)")
-        // At most 1ms per packet even in a debug build (a loose limit that catches only pathological cases).
         #expect(receiveTime / iterations < .milliseconds(1))
         #expect(deadlineTime / iterations < .milliseconds(1))
         #expect(advanceTime / iterations < .milliseconds(1))

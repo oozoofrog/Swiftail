@@ -1,7 +1,3 @@
-// Failure paths in contract §7 test 8: invalid and unknown finalize statuses and excess retries, invalid orders and authorizations,
-// deactivated, expired, and revoked statuses, badNonce once, three times, and four times, Retry-After (seconds, date, past date, unparseable, 5-minute deadline, and 7 days),
-// rateLimited, problem documents, identifier, wildcard, count, URL, size, and nonce boundaries, transport and TXT failures, and deadlines.
-
 import Foundation
 import Testing
 
@@ -10,8 +6,6 @@ import Testing
 @Suite("ACME order flow: failure paths")
 struct ACMEOrderFlowFailureTests {
     private let issued = ACMEIssuanceResult.issued(certificateChainPEM: Fake.chainPEM, accountURL: Fake.accountURL)
-
-    // MARK: Order and authorization status
 
     @Test("An invalid finalize response and an invalid authorization return validationFailed")
     func finalizeInvalidWithInvalidAuthorization() {
@@ -140,8 +134,6 @@ struct ACMEOrderFlowFailureTests {
         #expect(run.failure == .unexpectedResponse)
     }
 
-    // MARK: Identifiers and counts
-
     @Test("An authorization for a name other than the requested name returns unexpectedResponse")
     func mismatchedAuthorizations() {
         let identifiers: [([String: String], Bool?)] = [
@@ -201,8 +193,6 @@ struct ACMEOrderFlowFailureTests {
         #expect(rejected.failure == .unexpectedResponse)
     }
 
-    // MARK: URLs and sizes
-
     @Test("A URL without https or over 2,048 bytes returns unexpectedResponse")
     func unacceptableURLs() {
         let long = "https://acme.invalid/" + String(repeating: "a", count: 2048 - 21 + 1)
@@ -228,7 +218,6 @@ struct ACMEOrderFlowFailureTests {
         #expect(directory.failure == .unexpectedResponse)
     }
 
-    /// Do not follow a server-provided URL to send a request signed with the account key to another host, including loopback.
     @Test("A URL from an origin different from the directory returns unexpectedResponse without a request", arguments: [
         "https://other.invalid/order/1/finalize", "https://127.0.0.1:8443/finalize", "https://acme.invalid:8443/finalize",
     ])
@@ -282,8 +271,6 @@ struct ACMEOrderFlowFailureTests {
         let run = ACMEScript().run(Steps.accountFound + [.post(Fake.newOrderURL, 200, Body.order("ready"), location: Fake.orderURL)])
         #expect(run.failure == .unexpectedResponse)
     }
-
-    // MARK: nonce
 
     @Test("After a response without a nonce, obtain one with HEAD newNonce")
     func missingNonceFetchesNew() {
@@ -340,8 +327,6 @@ struct ACMEOrderFlowFailureTests {
                                                          badFinalize, badFinalize, badFinalize, Steps.finalizeValid, Steps.download])
         #expect(run.result == issued)
     }
-
-    // MARK: Retry-After
 
     @Test("Order polling honors Retry-After in seconds")
     func retryAfterSeconds() {
@@ -432,8 +417,6 @@ struct ACMEOrderFlowFailureTests {
         #expect(run.requests.dropFirst(2).allSatisfy { $0.time >= Fake.start.addingTimeInterval(30) })
     }
 
-    // MARK: Problem documents
-
     @Test("Represents an error response's problem document by its full type string")
     func problemDocuments() {
         let long = "https://acme.invalid/problems/" + String(repeating: "가", count: 100)
@@ -457,7 +440,6 @@ struct ACMEOrderFlowFailureTests {
                 Exchange.post(Fake.newOrderURL, 403, body).header("Content-Type", "application/problem+json"),
             ])
             #expect(run.failure == .acme(status: 403, type: type))
-            // A suffix that mimics badNonce does not cause a resend.
             #expect(run.requests(to: Fake.newOrderURL).count == 1)
         }
         #expect(String(long.prefix(105)).utf8.count == 30 + 225)
@@ -470,8 +452,6 @@ struct ACMEOrderFlowFailureTests {
         ])
         #expect(run.failure == .acme(status: 302, type: ""))
     }
-
-    // MARK: Transport, TXT, and deadlines
 
     @Test("A transport failure ends with that failure type")
     func transportFailures() {

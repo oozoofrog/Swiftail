@@ -1,7 +1,3 @@
-/// Reads a byte sequence from the start. Returns `nil` without reading when too few bytes remain.
-///
-/// Lengths supplied by the peer in frame payloads and HPACK blocks are untrusted, so centralize bounds checking in the reader
-/// to prevent out-of-bounds reads on any input. All integers are big-endian.
 struct ByteReader {
     private let bytes: ArraySlice<UInt8>
     private var offset: Int
@@ -18,7 +14,6 @@ struct ByteReader {
     var remainingCount: Int { bytes.endIndex - offset }
     var isAtEnd: Bool { remainingCount == 0 }
 
-    /// Peeks at the next byte without consuming it.
     func peek() -> UInt8? {
         isAtEnd ? nil : bytes[offset]
     }
@@ -45,7 +40,6 @@ struct ByteReader {
         return bytes[offset..<offset + count]
     }
 
-    /// All remaining bytes.
     mutating func rest() -> ArraySlice<UInt8> {
         defer { offset = bytes.endIndex }
         return bytes[offset...]

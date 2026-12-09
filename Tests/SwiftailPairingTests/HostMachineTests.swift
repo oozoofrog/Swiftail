@@ -3,32 +3,27 @@ import Swiftail
 import Testing
 @testable import SwiftailPairing
 
-/// Tests the host state machine (contract behaviors P1–P9, §7 test 3). Passes time and random values directly for deterministic execution.
 @Suite("Host state machine")
 struct HostMachineTests {
     private typealias Rehearsal = PairingRehearsal
     private static let id = PairingRehearsal.sessionID
 
-    /// Builds a `hello` with the bytes of `name` copied directly into the name field, bypassing validation.
     private static func rawHello(name: [UInt8], prefix: [UInt8] = Array("SWPR".utf8) + [3]) -> [UInt8] {
         prefix + PairingTranscript.commitment(toJoinerNonce: Sample.joinerNonce)
             + [UInt8(truncatingIfNeeded: name.count)] + name
     }
 
-    /// A joining node that differs only in `stableID`.
     private static func joiner(_ stableID: String) -> PeerIdentity {
         var identity = Sample.joinerIdentity
         identity.stableID = stableID
         return identity
     }
 
-    /// Builds a `proof` that opens the `nonce` for a party that knows the offer secret. The HMAC of P built with that nonce is valid.
     private static func proof(opening nonce: [UInt8], offer: PairingOffer = Sample.offer()) throws -> [UInt8] {
         let transcript = try Sample.proofTranscript(joinerNonce: nonce, offer: offer)
         return PairingMessage.Proof(nonce: nonce, code: transcript.proof(secret: offer.secret)).encoded
     }
 
-    /// Accepts connection `id` on a machine with an open offer and completes the exchange through a valid `proof`. Returns the decision request action.
     private static func prove(
         _ machine: inout PairingHostMachine, id: PairingHostMachine.SessionID, offer: PairingOffer,
         at now: ContinuousClock.Instant
@@ -42,8 +37,6 @@ struct HostMachineTests {
         let proof = joiner.receive(challenge.sentBytes, at: now)
         return machine.receive(proof.sentBytes, on: id, wallClock: Sample.wallClock, now: now)
     }
-
-    // MARK: Successful path
 
     @Test("Successful path: hello → challenge → proof → accepted and decision request → storage → approval")
     func pairs() throws {
@@ -114,15 +107,13 @@ struct HostMachineTests {
         var rehearsal = try Rehearsal()
         _ = try rehearsal.reachDecision()
         var host = Sample.hostIdentity
-        host.computedName = String(repeating: "표", count: 30)   // 90 bytes
+        host.computedName = String(repeating: "표", count: 30)
         _ = rehearsal.machine.decided(
             Self.id, approved: true, currentPeer: Sample.joinerIdentity, host: host, at: Sample.wallClock)
         let saved = rehearsal.machine.saved(Self.id, succeeded: true)
         let approval = PairingJoinerSession.Approval(stableID: "nEXAMPLEHOST", name: String(repeating: "표", count: 21))
         #expect(rehearsal.toJoiner(saved.sentBytes).result == .success(approval))
     }
-
-    // MARK: Admission (P1, P8)
 
     @Test("Peers with unknown identities are not admitted (P1)")
     func refusesUnknownPeer() throws {
@@ -166,14 +157,11 @@ struct HostMachineTests {
         #expect(machine.sessionCount == 2)
         #expect(machine.receive([1], on: 2, wallClock: Sample.wallClock, now: .now).isEmpty, "The rejected connection was not admitted")
 
-        // The other node still connects and completes pairing.
         #expect(try Self.prove(&machine, id: 6, offer: Sample.offer(), at: .now).count == 2)
 
         #expect(HostStep.steps(machine.connectionEnded(0)) == [.finish(.disconnected)])
         #expect(machine.accept(7, from: greedy, endpoints: endpoints, nonce: Sample.hostNonce, at: .now).isEmpty)
     }
-
-    // MARK: Offer (P2–P4, P9)
 
     @Test("With no open offer, the host reads hello, sends status 1, and closes (P2)")
     func reportsNoOffer() throws {
@@ -217,7 +205,7 @@ struct HostMachineTests {
     @Test("A proof that opens a different nonce than committed closes the connection even with a valid HMAC. The offer remains available to the next connection (P3)")
     func rejectsNonceThatBreaksCommitment() throws {
         var rehearsal = try Rehearsal()
-        _ = rehearsal.toHost(rehearsal.joiner.hello)   // The committed value is Sample.joinerNonce
+        _ = rehearsal.toHost(rehearsal.joiner.hello)
         var other = Sample.joinerNonce
         other[31] ^= 1
         #expect(HostStep.steps(rehearsal.toHost(try Self.proof(opening: other))) == [.finish(.malformed)])
@@ -229,8 +217,6 @@ struct HostMachineTests {
 
     @Test("nonceJ is fixed after hello and challenge. Every attempt to open another nonce to choose the SAS closes the connection")
     func commitmentFixesConfirmationCode() throws {
-        // The joiner knows the secret and tries different nonces after seeing `challenge` to choose the SAS.
-        // All candidates differ from the committed nonce (filled with 0x11).
         let candidates = (UInt8(0x80)...0xBF).map { [UInt8](repeating: $0, count: 32) }
         let codes = try candidates.map { nonce in
             try Sample.transcript(joinerNonce: nonce).confirmationCode(secret: Sample.secret)
@@ -238,7 +224,6 @@ struct HostMachineTests {
         #expect(Set(codes).count > 32, "Choosing the nonce would allow choosing the SAS")
 
         for nonce in candidates {
-            // On each connection, `hello` commits to Sample.joinerNonce. The host committed to its own nonce without knowing that value.
             var rehearsal = try Rehearsal()
             let challenge = rehearsal.toHost(rehearsal.joiner.hello)
             #expect(challenge.sentBytes == [0] + Sample.hostCommitment)
@@ -247,7 +232,6 @@ struct HostMachineTests {
             #expect(rehearsal.machine.hasOpenOffer)
         }
 
-        // The host accepts the committed nonce when opened, and the SAS uses the nonce already fixed by the commitment.
         var honest = try Rehearsal()
         _ = honest.toHost(honest.joiner.hello)
         let accepted = HostStep.steps(honest.toHost(try Self.proof(opening: Sample.joinerNonce)))
@@ -265,7 +249,6 @@ struct HostMachineTests {
         let now = ContinuousClock.now
         let hello = try Rehearsal().joiner.hello
 
-        // The party that knows the secret repeatedly connects, receives only `challenge`, and disconnects. The host's nonce differs on each connection.
         var codes: Set<String> = []
         for attempt in UInt8(0)..<16 {
             let hostNonce = [UInt8](repeating: 0xA0 + attempt, count: 32)
@@ -273,13 +256,11 @@ struct HostMachineTests {
             _ = machine.accept(
                 id, from: Sample.joinerIdentity, endpoints: try Sample.endpoints(), nonce: hostNonce, at: now)
             let challenge = machine.receive(hello, on: id, wallClock: Sample.wallClock, now: now).sentBytes
-            // The response contains only the status and commitment. It never contains the nonce.
             #expect(challenge == [0] + PairingTranscript.commitment(toHostNonce: hostNonce))
             #expect(challenge.firstRange(of: hostNonce) == nil)
             #expect(HostStep.steps(machine.connectionEnded(id)) == [.finish(.disconnected)], "Nothing is sent on disconnect")
             #expect(machine.hasOpenOffer, "The disconnected attempt leaves the offer unused")
 
-            // The SAS depends on that nonce. Even with the same commitment in P, a different nonce leaves no T, and each connection has a different SAS.
             let proofTranscript = PairingProofTranscript(
                 joinerNonce: Sample.joinerNonce, hostCommitment: Array(challenge.dropFirst()), offerHost: Sample.host,
                 offerPort: Sample.port, deviceName: Array("rd-phone-5e6f7a8b".utf8), endpoints: try Sample.endpoints())
@@ -288,7 +269,6 @@ struct HostMachineTests {
         }
         #expect(codes.count > 8, "The SAS cannot be known in advance without the nonce")
 
-        // Seeing the SAS requires sending `proof`, which consumes the offer immediately. Disconnecting because the SAS is undesirable prevents another attempt.
         let accepted = try Self.prove(&machine, id: 100, offer: Sample.offer(), at: now)
         #expect(Array(accepted.sentBytes.prefix(32)) == Sample.hostNonce)
         #expect(!machine.hasOpenOffer)
@@ -316,7 +296,6 @@ struct HostMachineTests {
     @Test("An offer can be used once. Other connections with the same secret are rejected afterward (P4)")
     func consumesOfferOnce() throws {
         var rehearsal = try Rehearsal()
-        // The second connection also received a challenge while the offer was open.
         _ = rehearsal.machine.accept(
             2, from: Sample.joinerIdentity, endpoints: try Sample.endpoints(), nonce: Sample.hostNonce,
             at: rehearsal.start)
@@ -364,8 +343,6 @@ struct HostMachineTests {
         #expect(try Self.prove(&machine, id: 2, offer: new, at: .now).count == 2)
     }
 
-    // MARK: Message length and order (P8)
-
     @Test("Extra bytes after hello are a violation")
     func rejectsOverlongHello() throws {
         var rehearsal = try Rehearsal()
@@ -390,20 +367,20 @@ struct HostMachineTests {
     @Test(
         "A nonconforming hello closes the connection without a challenge",
         arguments: [
-            [0x00],                                                                   // The first byte already differs from the marker
+            [0x00],
             Array("SWPX".utf8),
-            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [1]),   // Version 1 (carried the nonce directly)
-            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [2]),   // Version 2 (the host revealed its nonce immediately)
-            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [4]),   // Unknown version
-            HostMachineTests.rawHello(name: []),                                                   // Name length 0
-            HostMachineTests.rawHello(name: [UInt8](repeating: 0x61, count: 65)),                  // Name length 65
-            HostMachineTests.rawHello(name: [0xFF, 0xFE]),                                         // Invalid UTF-8
-            HostMachineTests.rawHello(name: [0xC3]),                                               // Truncated UTF-8
-            HostMachineTests.rawHello(name: Array("a\u{07}b".utf8)),                               // Control character (Cc)
+            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [1]),
+            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [2]),
+            HostMachineTests.rawHello(name: Array("a".utf8), prefix: Array("SWPR".utf8) + [4]),
+            HostMachineTests.rawHello(name: []),
+            HostMachineTests.rawHello(name: [UInt8](repeating: 0x61, count: 65)),
+            HostMachineTests.rawHello(name: [0xFF, 0xFE]),
+            HostMachineTests.rawHello(name: [0xC3]),
+            HostMachineTests.rawHello(name: Array("a\u{07}b".utf8)),
             HostMachineTests.rawHello(name: Array("a\nb".utf8)),
             HostMachineTests.rawHello(name: Array("a\u{7F}".utf8)),
-            HostMachineTests.rawHello(name: Array("a\u{202E}b".utf8)),                             // Direction change (Cf)
-            HostMachineTests.rawHello(name: Array("a\u{200B}b".utf8)),                             // Zero-width space (Cf)
+            HostMachineTests.rawHello(name: Array("a\u{202E}b".utf8)),
+            HostMachineTests.rawHello(name: Array("a\u{200B}b".utf8)),
             HostMachineTests.rawHello(name: Array("a\u{FEFF}".utf8)),
         ])
     func rejectsMalformedHello(bytes: [UInt8]) throws {
@@ -429,8 +406,6 @@ struct HostMachineTests {
         #expect(rehearsal.machine.connectionEnded(Self.id).isEmpty, "Events for a finished connection are discarded")
     }
 
-    // MARK: Deadlines (P5, P8)
-
     @Test("The connection closes silently if proof does not arrive within 10 seconds of acceptance")
     func timesOutBeforeProof() throws {
         var silent = try Rehearsal()
@@ -438,7 +413,6 @@ struct HostMachineTests {
         #expect(silent.machine.advance(Self.id, to: silent.start + .milliseconds(9_999)).isEmpty)
         #expect(HostStep.steps(silent.machine.advance(Self.id, to: silent.start + .seconds(10))) == [.finish(.proofTimedOut)])
 
-        // Even if hello arrives late, the deadline is measured from acceptance.
         var slow = try Rehearsal()
         _ = slow.machine.receive(slow.joiner.hello, on: Self.id, wallClock: Sample.wallClock, now: slow.start + .seconds(9))
         #expect(slow.machine.deadline(of: Self.id) == slow.start + .seconds(10))
@@ -461,13 +435,10 @@ struct HostMachineTests {
         let actions = rehearsal.machine.advance(Self.id, to: provedAt + .seconds(120))
         #expect(HostStep.steps(actions).last == .finish(.decisionTimedOut))
         #expect(rehearsal.toJoiner(actions.sentBytes).result == .failure(.timedOut))
-        // Discard a late decision.
         let late = rehearsal.machine.decided(
             Self.id, approved: true, currentPeer: Sample.joinerIdentity, host: Sample.hostIdentity, at: Sample.wallClock)
         #expect(late.isEmpty)
     }
-
-    // MARK: Decisions (P5–P7)
 
     @Test("If the app rejects the request, send status 2 and close")
     func denies() throws {

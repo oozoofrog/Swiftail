@@ -3,7 +3,6 @@ import Swiftail
 import Testing
 @testable import SwiftailPairing
 
-/// Tests the paired peer list (contract §6, behaviors S1–S5, §7 test 5).
 @Suite("Paired peer list")
 struct PairedPeerStoreTests {
     private static func peer(
@@ -25,7 +24,6 @@ struct PairedPeerStoreTests {
         Data(#"{"version":\#(version),"peers":[\#(records.joined(separator: ","))]}"#.utf8)
     }
 
-    /// Creates and passes an empty temporary directory, then removes it when done.
     private static func withDirectory<T>(_ body: (URL) async throws -> T) async throws -> T {
         let directory = Sample.temporaryDirectory()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -44,8 +42,6 @@ struct PairedPeerStoreTests {
     private static func host(_ node: TailnetNode, port: UInt16 = 4747, store: URL) async throws(PairingError) -> PairingHost {
         try await PairingHost(node: node, port: port, storeDirectory: store) { _ in false }
     }
-
-    // MARK: List (S1, S4)
 
     @Test("Pairing again with the same StableID replaces the existing entry in place")
     func replacesSameStableID() {
@@ -74,8 +70,6 @@ struct PairedPeerStoreTests {
         let afterRemoval = list.insert(Self.peer("nNew"))
         #expect(afterRemoval && list.peers.count == 256)
     }
-
-    // MARK: File (S2, S3)
 
     @Test("Reloading the saved list returns the same list")
     func roundTrips() async throws {
@@ -151,7 +145,6 @@ struct PairedPeerStoreTests {
             let url = directory.appending(path: "paired-peers.json")
             try contents.write(to: url)
             #expect(await pairingError { try PairedPeerFile(directory: directory).load() } == .storeUnreadable)
-            // The host is not created either, and the file stays unchanged.
             let node = try Self.node(directory)
             #expect(await pairingError { try await Self.host(node, store: directory) } == .storeUnreadable)
             #expect(try Data(contentsOf: url) == contents)
@@ -187,14 +180,12 @@ struct PairedPeerStoreTests {
     @Test("A write failure returns storeWriteFailed and preserves the old file")
     func reportsWriteFailure() async throws {
         try await Self.withDirectory { directory in
-            // A file occupies the directory path.
             let blocked = directory.appending(path: "not-a-directory")
             try Data().write(to: blocked)
             var list = PairedPeerList()
             _ = list.insert(Self.peer("nA"))
             #expect(await pairingError { try PairedPeerFile(directory: blocked).save(list) } == .storeWriteFailed)
 
-            // A directory with no write access.
             let locked = directory.appending(path: "locked")
             try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
             let file = PairedPeerFile(directory: locked)
@@ -208,15 +199,12 @@ struct PairedPeerStoreTests {
         }
     }
 
-    // MARK: Host (S5, init and openOffer in §5)
-
     @Test("Each process can have one host per directory. Releasing the host frees the directory")
     func claimsStoreDirectory() async throws {
         try await Self.withDirectory { directory in
             let node = try Self.node(directory)
             let store = directory.appending(path: "store")
             var first: PairingHost? = try await Self.host(node, store: store)
-            // Another spelling of the same directory is treated as the same directory.
             for same in [store, directory.appending(path: "store/"), directory.appending(path: "x/../store")] {
                 #expect(await pairingError { try await Self.host(node, port: 4748, store: same) } == .storeInUse)
             }
@@ -317,7 +305,6 @@ struct PairedPeerStoreTests {
             for key in ["tskey-client-EXAMPLE", "tskey-auth-EXAMPLE_0", "tskey-auth-EXAMPLE--TLEXAMPLE-EXAMPLE", ""] {
                 #expect(await pairingError { try await host.openOffer(authKey: key) } == .invalidAuthKey)
             }
-            // A node that is not running has no FQDN of its own.
             #expect(await pairingError { try await host.openOffer() } == .notRunning)
             #expect(await pairingError { try await host.openOffer(lifetime: .seconds(1), authKey: Sample.authKey) } == .notRunning)
             await host.closeOffer()

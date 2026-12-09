@@ -1,7 +1,3 @@
-// Rate-limiting tests. The first test was ported from wireguard-go.
-// Origin is `ratelimiter/ratelimiter_test.go` in github.com/tailscale/wireguard-go v0.0.0-20261106233718-9e0ab45c16ca.
-// Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved. SPDX-License-Identifier: MIT
-
 import Testing
 
 import SwiftailBase
@@ -12,15 +8,14 @@ struct RateLimiterTests {
     @Test("Go TestRatelimiter allows a burst of 5, 1 every 50 ms, and 2 after 100 ms")
     func goSchedule() throws {
         let packetCost = Duration.milliseconds(50)
-        // (Wait time, expected result). Go adds 1 ns to the wait time at each step.
         let schedule: [(wait: Duration, allowed: Bool)] = [
-            (.zero, true), (.zero, true), (.zero, true), (.zero, true), (.zero, true),  // Initial burst
-            (.zero, false),             // After the burst
-            (packetCost, true),         // Refilled enough for one packet
-            (.zero, false),             // Insufficient refill
-            (packetCost * 2, true),     // Enough for two packets
-            (.zero, true),              // Second packet of the two-packet burst
-            (.zero, false),             // Next packet
+            (.zero, true), (.zero, true), (.zero, true), (.zero, true), (.zero, true),
+            (.zero, false),
+            (packetCost, true),
+            (.zero, false),
+            (packetCost * 2, true),
+            (.zero, true),
+            (.zero, false),
         ]
         let hosts = try ["127.0.0.1", "192.168.1.1", "172.167.2.3", "97.231.252.215", "248.97.91.167", "188.208.233.47",
                          "104.2.183.179", "72.129.46.120", "2001:0db8:0a0b:12f0:0000:0000:0000:0001",
@@ -49,10 +44,8 @@ struct RateLimiterTests {
         }
         let newcomer = host(RateLimiter.maximumEntries)
         #expect(!allow(newcomer, at: t0))
-        // At exactly 1 second, the entries stay (Go also waits until more than 1 second has elapsed). Existing hosts are still accepted.
         #expect(!allow(newcomer, at: t0 + .seconds(1)))
         #expect(allow(host(0), at: t0 + .seconds(1)))
-        // After that, idle entries are deleted and a new host is accepted. The recently used host(0) stays.
         #expect(allow(newcomer, at: t0 + .seconds(1) + .nanoseconds(1)))
         #expect(allow(host(1), at: t0 + .seconds(1) + .nanoseconds(2)))
     }

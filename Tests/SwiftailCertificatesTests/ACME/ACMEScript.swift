@@ -1,19 +1,9 @@
-// An order flow test harness that feeds fake responses in order and advances time. It uses no real waits or sockets.
-//
-// The harness checks the following for every request (contract §7 test 8, JWS for every request):
-// - The method and URL match the expected values.
-// - The POST body is Flattened JWS. Its protected header carries ES256 as `alg`, the original request URL as `url`, and the preceding response's `nonce`.
-//     It carries only `jwk` (the account public key) for newAccount, or only `kid` (the account URL) otherwise. The account public key verifies the signature.
-// - A nonce is used at most once. If there is no nonce on hand, `HEAD newNonce` precedes POST.
-// - Requests do not arrive before the time the server supplied in `Retry-After`.
-
 import CryptoKit
 import Foundation
 import Testing
 
 @testable import SwiftailCertificates
 
-/// Fixed test values. The name and URLs are fake.
 enum Fake {
     static let domainName = "rd-mac-1a2b3c4d.tail0001.ts.net"
     static var domain: CertificateDomain {
@@ -40,7 +30,6 @@ enum Fake {
     static func problem(_ name: String) -> String { "urn:ietf:params:acme:error:" + name }
 }
 
-/// Builds the response body JSON.
 enum Body {
     static func json(_ object: Any) -> [UInt8] {
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
@@ -113,13 +102,11 @@ enum Body {
     }
 }
 
-/// One exchange in the sequence, with the expected request and response to return.
 struct Exchange {
     var method: ACMEHTTPRequest.Method
     var url: String
     var status: Int
     var body: [UInt8]
-    /// For nil, the harness adds a new nonce. For `.omitted`, it adds none. For `.value`, it adds that value verbatim, including malformed values.
     var nonce: NonceHeader = .fresh
     var headers: [ACMEHTTPResponse.Header] = []
 
@@ -152,13 +139,10 @@ struct Exchange {
     }
 }
 
-/// A decoded POST request.
 struct ReceivedRequest {
     var request: ACMEHTTPRequest
     var time: Date
-    /// The protected header (POST only).
     var header: [String: Any] = [:]
-    /// Decoded payload bytes (POST only). POST-as-GET has an empty array.
     var payload: [UInt8] = []
 
     var payloadObject: [String: Any]? {
@@ -166,15 +150,12 @@ struct ReceivedRequest {
     }
 }
 
-/// The result of running the scenario.
 struct ScriptRun {
     var result: ACMEIssuanceResult?
     var requests: [ReceivedRequest] = []
     var waits: [Date] = []
     var published: [(name: String, value: String)] = []
-    /// The number of unused exchanges.
     var unusedExchanges = 0
-    /// The time the flow ended.
     var finishedAt = Fake.start
 
     var failure: CertificateFailure? {
@@ -197,15 +178,12 @@ struct ScriptRun {
     }
 }
 
-/// Runs the flow to completion by feeding fake responses in order.
 struct ACMEScript {
     let accountKey = P256.Signing.PrivateKey()
     let certificateKey = P256.Signing.PrivateKey()
     var accountURL: String?
     var directoryURL = Fake.directoryURL
-    /// Response time (receipt time = send time + this value).
     var latency: TimeInterval = 0
-    /// The TXT publication result. A nil value indicates success.
     var publishFailure: CertificateFailure?
 
     var flow: ACMEOrderFlow {
@@ -218,7 +196,6 @@ struct ACMEScript {
         )
     }
 
-    /// - Parameter sourceLocation: The test location to report when a harness check fails.
     func run(_ exchanges: [Exchange], sourceLocation: SourceLocation = #_sourceLocation) -> ScriptRun {
         var flow = self.flow
         var run = ScriptRun()
@@ -299,7 +276,6 @@ struct ACMEScript {
         return run
     }
 
-    /// Decodes the JWS, checks the protected header, and verifies the signature. Returns the header nonce.
     private func verifyJWS(
         _ request: ACMEHTTPRequest,
         into received: inout ReceivedRequest,
@@ -338,9 +314,7 @@ struct ACMEScript {
     }
 }
 
-/// Common groups of exchanges.
 enum Steps {
-    /// directory, newNonce, and lookup of an existing account.
     static let accountFound: [Exchange] = [
         .get(Fake.directoryURL, 200, Body.directory()),
         .head(),
@@ -351,7 +325,6 @@ enum Steps {
         .post(Fake.newOrderURL, 201, body, location: location)
     }
 
-    /// Reads one authorization (pending, dns-01 pending) and responds to the challenge.
     static func pendingAuthorization(_ index: Int = 1) -> [Exchange] {
         [
             .post(Fake.authorizationURL(index), 200, Body.authorization("pending", challenges: [
@@ -368,6 +341,5 @@ enum Steps {
     static let finalizeValid = Exchange.post(Fake.finalizeURL, 200, Body.order("valid", certificate: Fake.certificateURL))
     static let download = Exchange.post(Fake.certificateURL, 200, Fake.chainPEM)
 
-    /// From newOrder (ready) through download.
     static let readyToIssued: [Exchange] = [newOrder(Body.order("ready")), finalizeValid, download]
 }

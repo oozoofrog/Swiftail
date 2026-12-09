@@ -2,8 +2,6 @@ import Foundation
 import Testing
 @testable import Swiftail
 
-/// Startup validation for `TailnetNode.logOut()`. Contract `docs/contracts/SwiftailHost.md`, "Logout," behaviors O1·O2.
-/// `LogoutTests` in `SwiftailControlTests` covers the request format and response. Interop tests cover server-side results.
 @Suite("Node logout")
 struct NodeLogoutTests {
     @Test("An active run() for the same state directory causes stateDirectoryInUse and creates nothing")
@@ -28,7 +26,6 @@ struct NodeLogoutTests {
     @Test("A node that has never registered returns without connecting, creating an identity file, or leaving a claim")
     func noIdentity() async throws {
         try await NodeTestSupport.withTemporaryDirectory { directory in
-            // The control server address (127.0.0.1:9) is unreachable. An attempt to connect would have thrown a failure.
             let node = try TailnetNode(configuration: try NodeTestSupport.configuration(stateDirectory: directory))
             try await node.logOut()
             #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)

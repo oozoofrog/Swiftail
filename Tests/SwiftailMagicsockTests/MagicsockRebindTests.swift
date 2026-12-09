@@ -3,10 +3,6 @@ import Testing
 import SwiftailBase
 @testable import SwiftailMagicsock
 
-// Expected values come from the `docs/contracts/SwiftailTunnel.md` contract, behavior N 2 and 3.3, and `docs/protocol-notes/disco-magicsock.md` §4.11.
-// `PeerPathStateTests` separately covers what Go clears and retains when rebinding (`noteConnectivityChange` in `endpoint.go`).
-
-/// A rebind test scenario where node `a` has established a direct path to peer `b`.
 private struct Scene {
     let a: TestIdentity
     let b: TestIdentity
@@ -15,7 +11,6 @@ private struct Scene {
     let localAddress: IPAddress
     var sock: Magicsock
     var random = PathTestRandom(state: 7)
-    /// The time of the last send. The test uses only later times.
     var now = sockT0
 
     init(withDirectPath: Bool = true) throws {
@@ -38,7 +33,6 @@ private struct Scene {
         }
     }
 
-    /// Returns the TxID of the Ping sent to `b`'s address in the output.
     func pingID(in outputs: [Magicsock.Output]) throws -> TransactionID {
         let ping = try #require(outputs.compactMap(\.discoPacket).first { $0.udp == b.address })
         guard case .ping(let id, _) = try b.open(ping.bytes) else {
@@ -48,14 +42,12 @@ private struct Scene {
         return id
     }
 
-    /// Returns the addresses in a CallMeMaybe sent over DERP to `b` in the output, or nil if absent.
     func callMeMaybe(in outputs: [Magicsock.Output]) throws -> [IPEndpoint]? {
         try outputs.compactMap(\.discoPacket).filter { $0.derp == b.nodeKey }.compactMap {
             try b.open($0.bytes).callMeMaybeEndpoints
         }.first
     }
 
-    /// Calls `rebind` with the current interface addresses and port.
     mutating func rebind(
         port: UInt16 = 41641,
         addresses: [IPAddress]? = nil,
@@ -77,16 +69,13 @@ struct MagicsockRebindTests {
         #expect(outputs.filter { if case .pathChanged = $0 { true } else { false } }
             == [.pathChanged(scene.b.nodeKey, .relayed(derpRegion: 1))])
         #expect(scene.sock.path(to: scene.b.nodeKey, at: at) == .relayed(derpRegion: 1))
-        // Calling it again in the same state produces no path event because nothing has changed.
         let again = scene.rebind(at: at + .milliseconds(1))
         #expect(again.allSatisfy { if case .pathChanged = $0 { false } else { true } })
 
-        // The next send Pings all candidates and also sends over DERP because there is no trust, as in Go.
         let send = scene.sock.send(testDatagram(2), to: scene.b.nodeKey, at: sockTime(1100), using: &scene.random)
         #expect(send.contains(.derp(testDatagram(2), to: scene.b.nodeKey, region: 1)))
         #expect(!send.contains(.udp(testDatagram(2), to: scene.b.address)))
         let id = try scene.pingID(in: send)
-        // CallMeMaybe waits for the new round to finish so it does not advertise the old socket's endpoints. Go behaves differently.
         #expect(try scene.callMeMaybe(in: send) == nil)
         let request = try #require(again.compactMap(\.stunRequest).first)
         let fresh = try #require(IPEndpoint("203.0.113.9:62000"))
@@ -142,14 +131,12 @@ struct MagicsockRebindTests {
         var scene = try Scene(withDirectPath: false)
         let newAddress = try #require(IPAddress("192.0.2.50"))
 
-        // Same values. The STUN result is also the same, so the set stays the same.
         let same = scene.rebind(at: sockTime(100))
         let sameRequest = try #require(same.compactMap(\.stunRequest).first)
         #expect(scene.sock.receiveUDP(
             TestSTUN.response(to: sameRequest, mapped: scene.mapped), from: scene.server, at: sockTime(105), using: &scene.random
         ) == [])
 
-        // New port and addresses. The interface address changes and the external STUN address stays the same.
         let changed = scene.rebind(port: 41700, addresses: [newAddress], at: sockTime(200))
         let request = try #require(changed.compactMap(\.stunRequest).first)
         #expect(scene.sock.receiveUDP(
@@ -198,11 +185,9 @@ struct MagicsockRebindTests {
     @Test("An idle peer with a nil path still has a nil path after rebind and emits no path event")
     func idlePeerStaysIdle() throws {
         var scene = try Scene(withDirectPath: false)
-        // No sends yet.
         #expect(scene.rebind(at: sockTime(100)).allSatisfy { if case .pathChanged = $0 { false } else { true } })
         #expect(scene.sock.path(to: scene.b.nodeKey, at: sockTime(100)) == nil)
 
-        // A peer whose path was reported as nil 45 seconds after sending.
         _ = scene.sock.send(testDatagram(1), to: scene.b.nodeKey, at: sockTime(200), using: &scene.random)
         let idleAt = sockTime(200) + PeerPathState.sessionActiveTimeout + .nanoseconds(1)
         #expect(scene.sock.path(to: scene.b.nodeKey, at: idleAt) == nil)
@@ -240,11 +225,9 @@ struct PeerPathConnectivityTests {
         #expect(state.candidates.map(\.inNetmap) == [true, false, false])
         #expect(state.candidates.map { $0.lastPingReceived != nil } == [false, true, false])
         #expect(state.candidates.map(\.fromCallMeMaybe) == [false, false, true])
-        // Send history and heartbeat persist. Rebinding preserves the session (Go leaves `lastSendExt` intact).
         #expect(state.lastSend == pathTime(0))
         #expect(state.heartbeatDeadline == pathTime(0) + PeerPathState.heartbeatInterval)
 
-        // The next send Pings every candidate and also emits CallMeMaybe.
         let plan = state.planSend(at: pathTime(30), using: &random)
         #expect(Set(plan.actions.pingDestinations) == [netmapEndpoint, learned, fromCallMeMaybe])
         #expect(plan.actions.callMeMaybeCount == 1)

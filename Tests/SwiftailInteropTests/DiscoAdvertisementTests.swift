@@ -4,14 +4,6 @@ import SwiftailBase
 import SwiftailMagicsock
 import Testing
 
-// Interop gate for "TSMP disco Key Advertisement" in `docs/contracts/SwiftailMagicsock.md`. Change one side's disco key by restarting its node,
-// suppress netmap updates to the other side (using `injectMapResponse` to suppress automatic maps), and check whether a direct path is established. The side with updates blocked can learn the new
-// disco key only from the TSMP advertisement sent inside the tunnel when the WireGuard session is established.
-//
-// Most of the time is spent establishing the WireGuard session before the advertisement. The side that has been up longer trusts the pre-restart address for
-// 6.5 seconds after the last Pong and sends handshake responses only to that dead address. The restarted side retries every 5 seconds (like Go), so
-// the session comes up in about 10 seconds and both sides go direct within 0.1 seconds of receiving the advertisement. The 20-second timeout allows one more retry.
-
 @Suite("TSMP disco key advertisement gate", .enabled(if: tailnetBinary != nil,
     "Skipping the TSMP advertisement gate tests because SWIFTAIL_TAILNET is missing"), .serialized, .timeLimit(.minutes(4)))
 struct DiscoAdvertisementTests {
@@ -39,13 +31,11 @@ struct DiscoAdvertisementTests {
             let before = try await directPath(tool, swift: first, local: localPeer, go: goPeer, goName: goName,
                                               stage: "① Setup: both sides direct with the original Swift node", from: .now)
 
-            // Suppress automatic maps to the Go peer. An empty response does not change Go's netmap.
             try await tool.inject(MapInjection(), into: goPeer.key)
             run?.cancel()
             _ = await run?.result
             run = nil
 
-            // Reuse the state directory. The node key stays the same, and the disco key and UDP port are new. Go knows only the old disco key.
             let second = try TailnetNode(configuration: configuration, device: .memory())
             run = Task { try await second.run() }
             #expect(try await running(second) == addresses)
@@ -74,13 +64,11 @@ struct DiscoAdvertisementTests {
             let before = try await directPath(gate.tool, swift: gate.node, local: gate.local, go: gate.peer, goName: goName,
                                               stage: "② Setup: both sides direct", from: gate.runningAt)
 
-            // Suppress automatic maps to the Swift node. The marker address confirms suppression.
             try await gate.inject(MapInjection(), marker: 1)
             let event = try await gate.tool.command(.init(cmd: "restartPeer", name: "go-peer-a"), expecting: "peer")
             #expect(event.nodeKey == gate.peer.key, "The restarted Go peer keeps the same node key")
             let restarted = ContinuousClock.now
             await gate.tool.checkpoint("② Go peer restarted, Swift maps suppressed")
-            // The new Go instance has no session, so let Go send first to initiate the handshake.
             let after = try await directPath(gate.tool, swift: gate.node, local: gate.local, go: gate.peer, goName: goName,
                                              stage: "② Both sides direct with restarted Go (Swift maps suppressed)", from: restarted,
                                              notSwiftPath: before.swiftPath, goSends: true)
@@ -108,7 +96,6 @@ struct DiscoAdvertisementTests {
                 let before = try await swiftDirect(gate.node, first, a: gate.local, b: b, aName: aName, bName: bName,
                                                    stage: "Swift ↔ Swift setup: both sides direct", from: .now)
 
-                // Suppress automatic maps to A (the longer-running side) and restart B. A knows only B's old disco key and endpoints.
                 try await gate.inject(MapInjection(), marker: 2)
                 run?.cancel()
                 _ = await run?.result
@@ -132,20 +119,16 @@ struct DiscoAdvertisementTests {
     }
 }
 
-/// Values observed when both sides are direct.
 private struct DirectSnapshot {
     let swiftPath: PeerPath
     let goCurAddr: String
 }
 
-/// Sends UDP and waits up to 20 seconds for both Swift's path and Go's `curAddr` to become direct. Values equal to `notSwiftPath` or `notGoCurAddr`
-/// (the paths before restarting) are excluded.
 private func directPath(_ tool: GoTailnet, swift node: TailnetNode, local: GatePeer, go peer: GatePeer, goName: String,
                         stage: String, from start: ContinuousClock.Instant,
                         notSwiftPath: PeerPath? = nil, notGoCurAddr: String? = nil, goSends: Bool = false) async throws -> DirectSnapshot {
     let deadline = start + .seconds(20)
     let probe = Packets.udp(from: try local.address(), port: 43200, to: try peer.address(), payload: [0x54, 0x53])
-    // If Swift was restarted, a burst of pre-session data can push its own TSMP advertisement out of the DERP queue.
     let swiftSendInterval: Duration = notGoCurAddr == nil ? .milliseconds(200) : .seconds(1)
     var nextSwiftSend = ContinuousClock.now
     var nextGoSend = nextSwiftSend
@@ -172,15 +155,10 @@ private func directPath(_ tool: GoTailnet, swift node: TailnetNode, local: GateP
     throw GateFailure("\(stage): both sides did not become direct within 20 seconds (Swift \(path.map { "\($0)" } ?? "nil"), same as pre-restart path: \(path == notSwiftPath))")
 }
 
-/// Waits up to 20 seconds total for both sides to go direct after B initiates the WireGuard session. Returns B's new direct path as seen by A.
-///
-/// If both sides initiate, their initiations can cancel each other out. Once B's UDP arrives at A, the session is established and A sends too.
-/// A clears its send history when it learns the new disco key, so it must send again to start direct path discovery.
 private func swiftDirect(_ a: TailnetNode, _ b: TailnetNode, a aPeer: GatePeer, b bPeer: GatePeer, aName: String, bName: String,
                          stage: String, from start: ContinuousClock.Instant, notAPath: PeerPath? = nil) async throws -> PeerPath {
     let deadline = start + .seconds(20)
     let aIP = try aPeer.address(), bIP = try bPeer.address()
-    // Do not count pre-restart packets still in A's receive stream as evidence of this session.
     let payload: [UInt8] = notAPath == nil ? [1] : [2]
     let probe = Packets.udp(from: bIP, port: 43211, to: aIP, destinationPort: 43210, payload: payload)
     let received = try await withThrowingTaskGroup(of: Bool.self) { group in
@@ -194,7 +172,6 @@ private func swiftDirect(_ a: TailnetNode, _ b: TailnetNode, a aPeer: GatePeer, 
             return false
         }
         group.addTask {
-            // When releasing pre-session data at once, keep the batch containing the TSMP advertisement within DERP's 32-entry send queue.
             while ContinuousClock.now <= deadline {
                 await b.send(probe)
                 try await Task.sleep(for: .seconds(1))

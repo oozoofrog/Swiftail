@@ -24,7 +24,6 @@ struct DERPHandshakeTests {
         let events = try connection.receive(DERPFixtures.Server.upgradeResponse + DERPFixtures.Server.serverKeyFrame())
         #expect(events == [.ready])
 
-        // The 104-byte body is the 32-byte key + 24-byte nonce + 16-byte tag + 32-byte JSON (notes §3.4).
         let clientInfo = try DERPFixtures.Server.frame(0x02, DERPFixtures.bytes(DERPFixtures.clientInfoBody))
         #expect(clientInfo.count == 109)
         let notePreferred: [UInt8] = [0x07, 0, 0, 0, 1, 0x01]
@@ -46,7 +45,6 @@ struct DERPHandshakeTests {
         let frame = try DERPFixtures.Server.frame(0x03, DERPFixtures.bytes(DERPFixtures.serverInfoBody))
         #expect(try connection.receive(frame).isEmpty)
         #expect(connection.hasReceivedFrameAfterHandshake)
-        // The same key opens the Swift-sealed version too (the connection remains open afterward).
         #expect(try connection.receive(DERPFixtures.Server.serverInfoFrame()).isEmpty)
         #expect(try connection.receive(DERPFixtures.Server.recvPacket(from: DERPFixtures.nodeKey(7), [1])).count == 1)
     }
@@ -58,7 +56,6 @@ struct DERPHandshakeTests {
         #expect(!connection.hasReceivedFrameAfterHandshake)
     }
 
-    /// Before the fix, the flag was set before processing the frame, so the client reconnected without backoff to servers that sent only a ServerInfo that could not be opened and then disconnected.
     @Test("ServerInfo that cannot be opened or is not JSON does not count as a received post-handshake frame")
     func failedFrameIsNotProgress() throws {
         var tampered = try DERPFixtures.readyConnection()

@@ -13,7 +13,6 @@ struct KeysTests {
         let key = try #require(NodePublicKey("nodekey:" + hex))
         #expect(key.rawValue == [UInt8](repeating: 0xAB, count: 32))
         #expect(key.description == "nodekey:" + hex)
-        // Accepts uppercase base-16 digits and writes lowercase ones.
         #expect(NodePublicKey("nodekey:" + hex.uppercased()) == key)
     }
 

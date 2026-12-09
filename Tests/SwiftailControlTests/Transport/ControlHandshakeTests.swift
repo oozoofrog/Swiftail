@@ -1,6 +1,3 @@
-// Contract unit test 2: Fixed vectors (initiation, response, intermediate values, keys by direction), fragmented response, server error message,
-// and state needed to handle EOF after 101.
-
 import CryptoKit
 import SwiftailBase
 import Testing
@@ -103,7 +100,6 @@ struct ControlHandshakeTests {
         let received = try handshake.receive([response[response.count - 1]])
         let result = try #require(received)
         #expect(result.remainder.isEmpty)
-        // Accepts no more bytes after returning the session.
         #expect(throws: ControlTransportError.closed) { try handshake.receive([]) }
     }
 
@@ -146,7 +142,6 @@ struct ControlHandshakeTests {
         var handshake = try V.handshake(protocolVersion: 149)
         #expect(handshake.initiation.count == 101)
         #expect(Array(handshake.initiation[..<5]) == [0x00, 0x95, 0x01, 0x00, 0x60])
-        // The ephemeral public key matches, and the ciphertext that mixes in the prologue differs.
         #expect(handshake.initiation[5..<37] == (try V.bytes(V.initiation))[5..<37])
         #expect(handshake.initiation[37...] != (try V.bytes(V.initiation))[37...])
         #expect(throws: ControlTransportError.handshakeFailed) { try handshake.receive(V.bytes(V.response)) }

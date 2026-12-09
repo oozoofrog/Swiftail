@@ -2,17 +2,9 @@ import Foundation
 import SwiftailControl
 import Testing
 
-// This is the only place that excludes representations that cannot be compared.
-// - DNSConfig.Nameservers: A legacy field excluded by the contract and absent from the public DNSConfig.
-// - Node.CapMap null/{} and null/[] for each argument: The public type already treats them alike. Compare the keys and actual arguments.
-// - Original offset and nanoseconds in Node.LastSeen and KeyExpiry: Date does not preserve them. Compare instants within 1µs.
-// ControlTime is outside the scope of the Go fixture projection.
-
-/// Test-only JSON that avoids Double. Distinguishes Booleans, numbers, null, empty containers, and key presence.
 indirect enum GoFixtureJSON: Codable, Sendable, Equatable, CustomStringConvertible {
     case null, bool(Bool), number(Decimal), string(String)
     case array([Self]), object([String: Self])
-    // Projected instants avoid a round trip through Decimal, preserving Date's precision.
     case instant(Date)
 
     init(from decoder: any Decoder) throws {
@@ -51,7 +43,6 @@ indirect enum GoFixtureJSON: Codable, Sendable, Equatable, CustomStringConvertib
     }
 
     static func integer(_ value: some BinaryInteger) -> Self {
-        // Uses decimal strings for integers to avoid converting large IDs to floating point.
         .number(Decimal(string: String(value)) ?? 0)
     }
 
@@ -83,14 +74,11 @@ func loadGoFixtures<T: Decodable>(_ name: String, as: T.Type) throws -> T {
 }
 
 func goFixtureDate(_ text: String) throws -> Date {
-    // Independently decodes with Foundation without using the implementation's GoTime.
-    // Avoids Foundation's historical calendar transition. Fixes the Go zero time at its proleptic Gregorian value in Unix seconds.
     if text == "0001-01-01T00:00:00Z" { return Date(timeIntervalSince1970: -62_135_596_800) }
     let style = Date.ISO8601FormatStyle(includingFractionalSeconds: text.contains("."))
     return try style.parse(text)
 }
 
-/// Sorts object keys for order-independent comparison, preserves fixture order for arrays, and compares types as well for everything else.
 func compareGoJSON(_ expected: GoFixtureJSON?, _ actual: GoFixtureJSON?, context: String,
                    path: String = "$", netmap: Bool = false) throws {
     if netmap, path == "$.DNSConfig.Nameservers" { return }
@@ -118,15 +106,11 @@ func compareGoJSON(_ expected: GoFixtureJSON?, _ actual: GoFixtureJSON?, context
     }
 }
 
-/// Converts the public Netmap to the projection in the README. Does not fill in state or reapply delta rules.
-/// Go's `TKAEnabled` is in the server's lock state, which the session emits separately (`MapSession.Update.serverLock`), outside the netmap.
 func projectGoNetmap(_ map: Netmap, tkaEnabled: Bool) -> GoFixtureJSON {
     .object([
         "SelfNode": projectGoNode(map.selfNode),
-        // Do not sort again in the test because it also checks whether Swift sorted the values.
         "Peers": .array(map.peers.map(projectGoNode)),
         "DERPMap": map.derpMap.map(projectGoDERP) ?? .null,
-        // Go starts with a zero DNS object. In this projection, Swift's nil before receiving DNS also maps to zero.
         "DNSConfig": map.dnsConfig.map(projectGoDNS) ?? .object([:]),
         "PacketFilter": .array(map.packetFilter.map(projectGoFilter)),
         "UserProfiles": .object(Dictionary(uniqueKeysWithValues: map.userProfiles.map { id, p in
@@ -172,7 +156,6 @@ private func projectGoRawJSON(_ value: JSONValue) -> GoFixtureJSON {
     }
 }
 
-/// Aligns only the CapMap representations lost in the public type (the file header lists the affected fields).
 func comparableGoNetmap(_ value: GoFixtureJSON) -> GoFixtureJSON {
     guard case .object(var fields) = value else { return value }
     func node(_ value: GoFixtureJSON) -> GoFixtureJSON {

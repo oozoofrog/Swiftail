@@ -2,7 +2,6 @@ import SwiftailBase
 import SwiftailDERP
 import Testing
 
-/// Fixed vectors reproduced exactly from the byte tables in chapter 3 of the notes.
 @Suite("DERP frames")
 struct DERPFramingTests {
     @Test("SendPacket has type 0x04, length 32 + n, the destination key, and the packet")

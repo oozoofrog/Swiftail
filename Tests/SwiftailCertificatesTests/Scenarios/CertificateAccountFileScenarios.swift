@@ -20,7 +20,6 @@ struct CertificateAccountFileScenarios {
         switch kind {
         case .corrupted: bytes = Data("not a private key".utf8)
         case .rsa:
-            // Creates keys only during tests and does not store them in the persistent keychain.
             let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048]
             let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
             let representation = try #require(SecKeyCopyExternalRepresentation(key, nil)) as Data
@@ -32,7 +31,6 @@ struct CertificateAccountFileScenarios {
         let store = CertificateStore(stateDirectory: directory)
         do { _ = try store.accountKey(); Issue.record("An unreadable account key passed") }
         catch { #expect(error == .accountKeyUnreadable) }
-        // Pass only the comparison result to diagnostics. Even on failure, the file's key bytes stay out of the log.
         let reread = Array(try Data(contentsOf: accountFile))
         let original = Array(bytes)
         var difference = reread.count ^ original.count

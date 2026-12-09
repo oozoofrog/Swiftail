@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// RST without a connection and the LISTEN rules (RFC 9293 3.10.7.1·3.10.7.2).
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S2·S3, X8·X9, and test 11.
 @Suite("Stack RST and LISTEN")
 struct StackResetTests {
     static let peer = IPEndpoint(address: WireHosts.v4a, port: 40_000)
@@ -30,7 +28,6 @@ struct StackResetTests {
         #expect(reply.first?.destination == Self.peer)
         #expect(reply.first?.payload.isEmpty == true)
 
-        // SEG.LEN counts data and FIN.
         let finWithData = peerSegment(from: Self.peer, to: Self.closedPort, sequence: 7, flags: [.fin], payload: [1, 2, 3, 4, 5])
         #expect(stack.receive(finWithData.packet, at: .now).segments.first?.acknowledgmentNumber == SequenceNumber(13))
         #expect(stack.connections.isEmpty)
@@ -80,7 +77,6 @@ struct StackResetTests {
         let synAck = peerSegment(from: Self.peer, to: Self.listening, acknowledgment: SequenceNumber(10), flags: [.syn, .ack])
         #expect(stack.receive(synAck.packet, at: .now).segments.map(\.flags) == [[.rst]])
 
-        // The reply must match the non-listening port (`StackListenProbeTests`).
         for flags: TCPSegment.Flags in [[], [.fin], [.psh]] {
             let stray = peerSegment(from: Self.peer, to: Self.listening, flags: flags, payload: [1])
             #expect(stack.receive(stray.packet, at: .now).segments.map(\.flags) == [[.rst, .ack]])

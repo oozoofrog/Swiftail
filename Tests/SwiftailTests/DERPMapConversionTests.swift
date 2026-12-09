@@ -6,11 +6,8 @@ import SwiftailMagicsock
 import Testing
 @testable import Swiftail
 
-/// Tests selection of `Magicsock` home candidate regions from a DERPMap and conversion from `DERPNode` to `DERPServer`.
-/// Engine contract "Changes in M4" N3, magicsock contract behavior E3, derp-stun notes 4.1·4.8.
 @Suite("DERPMap conversion")
 struct DERPMapConversionTests {
-    /// DERP node JSON. The defaults describe one usable server.
     private static func node(
         hostName: String = "derp.example.com",
         certName: String = "",
@@ -43,8 +40,6 @@ struct DERPMapConversionTests {
     private static func endpoint(_ text: String) throws -> IPEndpoint {
         try #require(IPEndpoint(text))
     }
-
-    // MARK: Home candidate regions
 
     @Test("Selects usable regions in ascending ID order")
     func candidatesInOrder() throws {
@@ -92,8 +87,6 @@ struct DERPMapConversionTests {
         #expect(try Self.stun(Self.node(stunPort: 65536)) == nil)
     }
 
-    // MARK: DERPServer conversion
-
     @Test("Test server node: IPv4 address, specified port, verification disabled")
     func testServerNode() throws {
         let server = try #require(try Self.server(Self.node(hostName: "127.0.0.1", insecureForTests: true)))
@@ -103,13 +96,10 @@ struct DERPMapConversionTests {
         #expect(server.verification == .noneForTests)
     }
 
-    /// Go `shouldDialProto` uses `HostName` for an empty field and the address for a matching-family IP literal. Any other value disables dialing that family.
-    /// If both fields disable dialing, the node is unused (`dialNode`'s "both IPv4 and IPv6 are explicitly disabled").
     @Test("All combinations of IPv4 and IPv6 field values {empty, matching-family literal, none, other-family literal, garbage} produce dial targets that match Go's rules")
     func dialTargetsFollowGo() throws {
         let v4 = try #require(IPAddress("192.0.2.1"))
         let v6 = try #require(IPAddress("2001:db8::1"))
-        // The value in the field and the target it represents (nil means do not dial that family).
         let ipv4Cells: [(text: String, target: DERPServer.Target?)] = [
             ("", .hostName), ("192.0.2.1", .address(v4)), ("none", nil), ("2001:db8::1", nil), ("derp", nil),
         ]
@@ -161,16 +151,12 @@ struct DERPMapConversionTests {
             try Self.server(Self.node(certName: certName, insecureForTests: insecureForTests))?.verification
         }
         let hash = String(repeating: "0f", count: 32)
-        // 1·2 take precedence over insecureForTests (Go `tlsClient` reinstalls the verification hook when CertName is present).
         #expect(try verification("sha256-raw:\(hash)") == .pinned(sha256Hex: hash))
         #expect(try verification("other.example.com") == .named("other.example.com"))
-        // Uppercase, short, and empty values are used as is. In Go too, they match no certificate and the connection fails.
         #expect(try verification("sha256-raw:\(hash.uppercased())") == .pinned(sha256Hex: hash.uppercased()))
         #expect(try verification("sha256-raw:00ff") == .pinned(sha256Hex: "00ff"))
         #expect(try verification("sha256-raw:") == .pinned(sha256Hex: ""))
-        // The prefix is case-sensitive (Go `strings.CutPrefix`). A different prefix is a name.
         #expect(try verification("SHA256-RAW:\(hash)") == .named("SHA256-RAW:\(hash)"))
-        // 3: If empty or equal to hostName, keep the current behavior.
         let plain: DERPServer.Verification = insecureForTests ? .noneForTests : .system
         #expect(try verification("") == plain)
         #expect(try verification("derp.example.com") == plain)

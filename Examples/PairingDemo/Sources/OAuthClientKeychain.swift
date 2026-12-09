@@ -2,9 +2,6 @@ import Foundation
 import Security
 import SwiftailPairing
 
-/// Stores the Tailscale OAuth client used to create auth keys in a single generic password item in the keychain.
-///
-/// The library receives and uses the client secret without storing it (contract §1). The app is responsible for storage.
 enum OAuthClientKeychain {
     private struct Stored: Codable {
         var id: String
@@ -30,7 +27,6 @@ enum OAuthClientKeychain {
         return TailscaleOAuthClient(id: stored.id, secret: stored.secret, tags: stored.tags)
     }
 
-    /// Replaces the existing item. Returns true if saved.
     static func save(_ client: TailscaleOAuthClient) -> Bool {
         guard let data = try? JSONEncoder().encode(Stored(id: client.id, secret: client.secret, tags: client.tags))
         else { return false }

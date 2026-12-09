@@ -1,7 +1,6 @@
 import SwiftailNetstack
 import Testing
 
-/// All combinations in contract test 12. Compares the actual bytes for 1MiB in both directions in each combination.
 @Suite("Independent link properties", .serialized)
 struct LinkPropertyTests {
     struct Scenario: Sendable, CustomTestStringConvertible {
@@ -88,7 +87,6 @@ struct LinkPropertyTests {
         #expect(try link.connection(.client).unacknowledgedSendByteCount == 262_144)
         var received = 0
         try link.run(for: .seconds(60), application: { link in
-            // The application reads all available data. Reading does not always emit a window update ACK (F3), so data remains if it waits for the next event.
             while case let chunk = try link.read(from: .server), !chunk.isEmpty {
                 #expect(chunk.elementsEqual(bytes[received..<(received + chunk.count)]))
                 received += chunk.count
@@ -160,18 +158,13 @@ struct LinkPropertyTests {
         let payloads = [scenarioBytes(size, salt: 11), scenarioBytes(size, salt: 29)]
         var accepted = [0, 0]
         var received = [0, 0]
-        // The R1 RTO cap is 120 seconds. At 20% loss, consecutive losses of retransmissions at the cap and their ACKs can cause a long gap in progress (seed=1,
-        // at 1ms delay, five retransmissions and two ACKs were lost in a row, and 960.003 seconds was observed. 2026-11-15). Retransmitting the same segment 15 times
-        // ends the connection with `timedOut` (R4), so a longer period without progress means a stall. Set the threshold to 16 times the RTO cap.
         try link.run(for: .seconds(14_400), stallLimit: .seconds(1_920), application: { link in
             for side in LinkSimulator.Side.allCases {
                 let index = side.rawValue
                 if accepted[index] < size, try link.connection(side).writableByteCount > 0 {
                     accepted[index] += try link.write(payloads[index][accepted[index]...], from: side)
                 }
-                // Read all available data. Reading does not always emit a window update ACK (F3), so data remains if it waits for the next event.
                 while case let chunk = try link.read(from: side.peer), !chunk.isEmpty {
-                    // Comparing each read portion with the original catches duplication, reordered bytes, and omissions sooner than a final hash.
                     guard received[index] + chunk.count <= size else {
                         throw LinkSimulator.Failure.invariant(seed: link.seed, detail: "Read more bytes than were sent")
                     }
@@ -187,8 +180,6 @@ struct LinkPropertyTests {
         try link.finish(.client)
         try link.run(for: .seconds(1_000), until: { $0.connections[1]?.hasReceivedEndOfStream == true })
         try link.finish(.server)
-        // The 120-second maximum RTO in R1 is longer than the 60-second TIME-WAIT in contract T6. If the final ACK is lost,
-        // the peer can exhaust R4's 15 retransmissions, so set the close limit above 16×120+60 seconds.
         try link.run(for: .seconds(2_000), stallLimit: .seconds(2_000),
                      until: { $0.connections.allSatisfy { $0?.state == .closed } })
         for side in LinkSimulator.Side.allCases {

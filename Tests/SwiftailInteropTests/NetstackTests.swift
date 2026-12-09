@@ -126,7 +126,6 @@ struct NetstackTests {
             let id = try await netstackDial(gate, port: listener.port, count: 0)
             let connection = try await netstackAccept(listener)
             _ = try await netstackPreface(connection)
-            // Disconnect after Go finishes writing so the tool reports the RST on read instead of a write failure.
             #expect(try await connection.read() == nil)
             await connection.abort()
             await #expect(throws: ConnectionError.closed) { try await connection.read() }
@@ -146,7 +145,6 @@ struct NetstackTests {
         try await withGate(direct: false, device: .inProcess) { gate in
             _ = try await netstackPrepare(gate)
             let connection = try await gate.node.connect(to: gate.peer.address().description, port: 9_100)
-            // The Go tool closes the connection on a header exceeding 4GiB. The unread data after it triggers gVisor's RST.
             try await connection.write(NetstackStream.header(count: 4_294_967_297, seed: 1) + [UInt8](repeating: 1, count: 32_768))
             await #expect(throws: ConnectionError.reset) {
                 try await netstackDeadline("Go RST", seconds: 10) { try await connection.read() }
@@ -213,8 +211,6 @@ struct NetstackTests {
         }
     }
 
-    /// In simultaneous bidirectional transfers, ACKs travel with data and gVisor does not count them as duplicate ACKs (netstack contract behavior F5). Record a separate value closer
-    /// to real use, where the large transfer goes in one direction.
     @Test("Item 8 supplement: record one-way 20MiB throughput at 0% and 1% loss")
     func oneWayLoss() async throws {
         let size: UInt64 = 20_971_520
@@ -276,8 +272,6 @@ struct NetstackTests {
         try await withGate(direct: false, device: .inProcess) { gate in
             _ = try await netstackPrepare(gate)
             let listener = try await gate.node.listen(port: 9_101)
-            // One peer gets 16 slots in the listener's queue of 32 (contract behavior S, "Per-Peer Share"). Reaching the overall queue limit takes two peers,
-            // so `StackLimitTests` covers it with a unit test.
             for _ in 0..<16 {
                 let id = try await netstackDial(gate, port: listener.port, count: 0)
                 try await netstackWait("Filling the accept queue") {
@@ -298,8 +292,6 @@ struct NetstackTests {
     @Test("Item 10: a peer's 65th connection waits and connects when a slot opens")
     func connectionLimit() async throws {
         try await withGate(direct: false, device: .inProcess) { gate in
-            // Connections to one remote address are limited to 64 (contract behavior S, "Changes from Review"). Reaching the overall limit of 256 takes more than four peers,
-            // so `StackLimitTests` covers it with a unit test. Fill the limit immediately on a fresh node to avoid TIME-WAIT from the setup transfer.
             let listener = try await gate.node.listen(port: 9_101)
             var connections: [TailnetConnection] = []
             for _ in 0..<64 {
@@ -327,7 +319,6 @@ struct NetstackTests {
             defer { try? FileManager.default.removeItem(at: directory) }
             let nodes = try #require(await gate.tool.command(.init(cmd: "nodes"), expecting: "nodes").nodes)
             #expect(nodes.count >= 2)
-            // Reuse the existing test server's controlURL without a new account (same public API as the README example).
             let controlURL = try #require(gate.controlURL)
             let server = try TailnetNode(configuration: .init(stateDirectory: directory, hostname: "rd-mac-5e6f7a8b",
                 controlURL: controlURL), device: .inProcess)

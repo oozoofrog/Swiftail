@@ -1,8 +1,3 @@
-// Tailnet lock fields in registration requests: contract `docs/contracts/SwiftailTailnetLock.md`, behaviors R and K, unit tests 15 and 16.
-// Runs against a fake control server (`SetDNSFakeControlServer`) over a real connection (upgrade → Noise → HTTP/2). Inspects the bytes of the requests received by the server.
-//
-// The test generates all keys on the spot. Checks signatures using `SwiftailTKA`'s `authorize`, which was checked against Go's decisions.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -13,7 +8,6 @@ import SwiftailBase
 
 @Suite("Control client: NL key and signature at registration", .timeLimit(.minutes(1)))
 struct RegistrationSigningTests {
-    /// Tailnet lock for the test: one trusted key and a signed auth key made with a wrapped key that the trusted key delegated.
     struct Lock {
         let trustedKey = Curve25519.Signing.PrivateKey()
         let wrappingKey = Curve25519.Signing.PrivateKey()
@@ -22,12 +16,10 @@ struct RegistrationSigningTests {
             AuthorityState(keys: [TrustedKey(kind: 1, votes: 1, publicKey: Array(trustedKey.publicKey.rawRepresentation))])
         }
 
-        /// Wrapped private key (B): 64 bytes of seed ‖ public key.
         var wrappedPrivateKey: [UInt8] {
             Array(wrappingKey.rawRepresentation) + Array(wrappingKey.publicKey.rawRepresentation)
         }
 
-        /// `tskey-auth-fake--TL<credential>-<B>` (notes §3.8).
         func authKey(privateKey: [UInt8]? = nil) throws -> String {
             var credential = NodeKeySignature(
                 kind: 3,
@@ -38,7 +30,6 @@ struct RegistrationSigningTests {
             return "tskey-auth-fake--TL" + rawBase64(credential.serialized()) + "-" + rawBase64(privateKey ?? wrappedPrivateKey)
         }
 
-        /// A direct signature signed by the trusted key. If `wrappingKey` is present, it can sign this signature again as a rotation.
         func directSignature(for nodeKey: NodePublicKey, wrappingKey: NLPublicKey?) throws -> [UInt8] {
             var signature = NodeKeySignature(
                 kind: 1,
@@ -55,7 +46,6 @@ struct RegistrationSigningTests {
         Data(bytes).base64EncodedString().replacingOccurrences(of: "=", with: "")
     }
 
-    /// Starts a fake server and client and runs `body`. Cancels the client's `run()` afterward.
     private func withClient<T>(
         authKey: String? = nil,
         prepare: (SetDNSFakeControlServer, NodeIdentityStore, URL) throws -> Void = { _, _, _ in },
@@ -94,8 +84,6 @@ struct RegistrationSigningTests {
         return [UInt8](try #require(Data(base64Encoded: text)))
     }
 
-    // MARK: Ordinary auth key
-
     @Test("With an ordinary auth key, NLKey is the stored local NL public key and the signature is null")
     func plainAuthKey() async throws {
         try await withClient(authKey: "tskey-auth-fake") { server, store in
@@ -123,7 +111,6 @@ struct RegistrationSigningTests {
             try await server.wait("The registration request did not arrive") { !registerRequests($0).isEmpty }
             let request = try object(try #require(registerRequests(server).first))
             let stored = try #require(try store.load())
-            // Starts as the same node by reconnecting with the stored node key.
             #expect(try nodeKey(request) == old.nodePublicKey)
             #expect(stored.machinePublicKey == old.machinePublicKey)
             #expect(request["NLKey"] as? String == stored.lockPublicKey.description)
@@ -131,8 +118,6 @@ struct RegistrationSigningTests {
             #expect(request["Auth"] == nil)
         }
     }
-
-    // MARK: Signed auth key
 
     @Test("With a signed auth key, the server receives the part before --TL and the signature authorizes the node key")
     func signedAuthKey() async throws {
@@ -234,8 +219,6 @@ struct RegistrationSigningTests {
         #expect(!message.contains(suffix) && !message.contains(parts[1]) && !message.contains("tskey"))
     }
 
-    // MARK: Re-signing requests
-
     @Test("A re-signing request creates a new node key, extends the received signature chain with the NL key, and registers again (behaviors R6 and R7)")
     func resignRequest() async throws {
         let lock = Lock()
@@ -282,8 +265,6 @@ struct RegistrationSigningTests {
         }
     }
 
-    /// Contract §5, TL-11b item 1: Re-sign only chains signed by this node with its NL key. A node registered with a signed auth key
-    /// has a rotation signature signed by the wrapped key, so it falls under this rule (Go produces a signature that the recipient cannot verify).
     @Test("A re-signing request for a node registered with a signed auth key registers with a new key and no signature (TL-11b item 1)")
     func resignRequestForCredentialChain() async throws {
         let lock = Lock()
@@ -331,8 +312,6 @@ struct RegistrationSigningTests {
             #expect(try #require(try store.load()).nodePublicKey == oldKey)
         }
     }
-
-    // MARK: Secrets
 
     @Test("Configuration and errors holding a signed auth key do not expose the wrapped key (behavior K2)")
     func secretsInRenderings() throws {

@@ -1,31 +1,13 @@
-/// Information a node reports about itself to the control server. Go `tailcfg.Hostinfo`.
-///
-/// Sent in registration and map requests. Information about other nodes arrives as `Node.Hostinfo` in map responses.
-/// testcontrol uses `Hostname` for the node name. The Go client omits an empty `BackendLogID`.
-/// The fields represented here use Go's `omitzero` semantics. Empty strings and absent optional values are omitted from JSON.
-///
-/// Includes only fields Swiftail uses. Omits fields for features outside scope, such as subnet routes, tag requests, and service advertisements.
-/// `docs/protocol-notes/control-map.md` §3.3 (origin: `Hostinfo` in tailscale.com `tailcfg/tailcfg.go`).
 public struct Hostinfo: Codable, Sendable, Equatable {
-    /// The version string of the client implementation.
     public var ipnVersion: String
-    /// The frontend (UI) log ID. An empty string means absent.
     public var frontendLogID: String
-    /// The node's log ID. A nonsecret identifier that must be nonempty.
     public var backendLogID: String
-    /// The OS name (such as `"iOS"` or `"macOS"`).
     public var os: String
-    /// The OS version.
     public var osVersion: String
-    /// The device name. testcontrol uses it to name the node.
     public var hostname: String
-    /// A name identifying the app that embeds the node (such as a tsnet app).
     public var app: String
-    /// Whether this runs with a userspace network stack. `nil` leaves it unreported.
     public var userspace: Bool?
-    /// Whether the subnet router runs in userspace. `nil` leaves it unreported.
     public var userspaceRouter: Bool?
-    /// Network state (UDP behavior, home DERP, and so on). `nil` if still unknown.
     public var netInfo: NetInfo?
 
     public init(

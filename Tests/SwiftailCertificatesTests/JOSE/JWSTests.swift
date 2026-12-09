@@ -1,6 +1,3 @@
-// Contract §7 test 6: JWS. Protected header fields and order-independent interpretation, mutual exclusion of jwk and kid, `""` for POST-as-GET,
-// and a 64-byte signature (R ‖ S) verifiable with the public key. Also verifies the RFC 7515 Appendix A.3 signature and the structure of RFC 8555 example messages.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -9,7 +6,6 @@ import Testing
 
 @Suite("JWS")
 struct JWSTests {
-    /// Decodes the protected header as a JSON object, ignoring member order.
     private static func header(_ jws: JWS) throws -> (text: String, object: [String: Any]) {
         let bytes = try #require(Base64URL.decode(jws.protected))
         let object = try #require(try JSONSerialization.jsonObject(with: Data(bytes)) as? [String: Any])
@@ -33,7 +29,6 @@ struct JWSTests {
         #expect(!publicKey.isValidSignature(signature, for: Array((RFC7515Example.signingInput + "x").utf8)))
     }
 
-    /// RFC 8555 8.4 challenge response example: kid and a `{}` body.
     @Test("Request signed with kid: header members and bytes matching Go, and a {} body")
     func accountURLRequest() throws {
         let key = try RFC7515Example.privateKey()
@@ -50,13 +45,11 @@ struct JWSTests {
         #expect(object["kid"] as? String == "https://example.com/acme/acct/evOfKhNU60wg")
         #expect(object["nonce"] as? String == "SS2sSl1PtspvFZ08kNtzKd")
         #expect(object["url"] as? String == "https://example.com/acme/chall/Rg5dV14Gh1Q")
-        // Go `jwsEncodeJSON` member order (alg, kid, nonce, url) and whitespace-free serialization.
         #expect(text == #"{"alg":"ES256","kid":"https://example.com/acme/acct/evOfKhNU60wg","nonce":"SS2sSl1PtspvFZ08kNtzKd","url":"https://example.com/acme/chall/Rg5dV14Gh1Q"}"#)
         #expect(jws.payload == "e30")
         #expect(try Self.verifies(jws, with: key.publicKey))
     }
 
-    /// RFC 8555 7.3 newAccount example: jwk and no kid.
     @Test("A request signed with jwk carries the signing key's JWK and omits kid")
     func publicKeyRequest() throws {
         let key = P256.Signing.PrivateKey()

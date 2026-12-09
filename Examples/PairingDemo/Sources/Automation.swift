@@ -1,10 +1,7 @@
 import Foundation
 
-/// The role this app plays in pairing.
 enum Role: String, Sendable, CaseIterable, Identifiable {
-    /// Offers pairing and grants approval.
     case host
-    /// Reads the offer and joins.
     case joiner
 
     var id: Self { self }
@@ -16,7 +13,6 @@ enum Role: String, Sendable, CaseIterable, Identifiable {
         }
     }
 
-    /// Starts as the host on Mac and as the joiner on iPhone.
     static var platformDefault: Role {
         #if os(macOS)
         .host
@@ -26,26 +22,15 @@ enum Role: String, Sendable, CaseIterable, Identifiable {
     }
 }
 
-/// Settings for automation mode. Use them only to verify that the app runs without human input.
-///
-/// Enabled only with both the launch argument `--automation` and a loopback control server (`--control-url=http://127.0.0.1:<port>`). Saved
-/// settings and the UI cannot enable it. This keeps automatic approval and the link file within the test control server environment.
 struct Automation: Sendable {
-    /// The test control server. Accepts only loopback `http://` URLs.
     let controlURL: URL
     var role: Role?
-    /// The auth key for registering the node. If the host opens an offer on startup, it includes the key in that offer as well.
     var authKey: String?
-    /// Opens an offer as soon as the node connects (`--open-offer`).
     var opensOffer = false
-    /// Approves without presenting the approval screen (`--auto-approve`).
     var approvesAutomatically = false
-    /// Writes the open offer's link to `offer-link.txt` in the app container (`--write-offer-link`).
     var writesOfferLink = false
-    /// Logs the SAS (`--log-confirmation-code`).
     var logsConfirmationCode = false
 
-    /// Returns nil outside automation mode. Reads the other arguments only in automation mode.
     init?(arguments: [String]) {
         guard arguments.contains("--automation"),
             let controlURL = arguments.lazy.compactMap({ Self.value(of: "--control-url=", in: $0) }).first.flatMap(URL.init(string:)),

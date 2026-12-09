@@ -1,15 +1,3 @@
-// Tests SwiftailCrypto fundamentals with public vectors from specifications.
-//
-// Origins (vectors were downloaded from the originals and transcribed mechanically).
-// - RFC 7693 Appendix B gives BLAKE2s-256("abc").
-// - Official BLAKE2 KAT, testvectors/blake2s-kat.txt at https://github.com/BLAKE2/BLAKE2 (keyed BLAKE2s-256).
-// - RFC 8439 §2.5.2 and Appendix A.3 give Poly1305 vectors #1–#11 (including vectors that catch carry and subtraction errors).
-// - draft-irtf-cfrg-xchacha-03 §2.2.1 (HChaCha20) and Appendix A.3.1 (AEAD_XCHACHA20_POLY1305).
-// - "Cryptography in NaCl" (cr.yp.to/highspeed/naclcrypto-20090310.pdf), chapters 3, 4, 8, and 10
-//   Alice and Bob keys, X25519 shared secret, HSalsa20 stage 1 and 2 keys, SHA-256 of a 4 MiB XSalsa20 stream, and the box for a 131-byte packet.
-// - Values labeled "cross-check" come from running the same operations in Python hashlib/hmac and Go golang.org/x/crypto
-//   at various lengths, including block boundaries, in place of specification vectors. `pattern(_:_:_:)` defines the input bytes.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -30,7 +18,6 @@ private func sha256Hex(_ bytes: [UInt8]) -> String {
     hexString(Array(SHA256.hash(data: bytes)))
 }
 
-/// Generates input for cross-checks, with byte i equal to (i·mul + add) mod 256.
 private func pattern(_ count: Int, _ mul: Int, _ add: Int) -> [UInt8] {
     (0..<count).map { UInt8(truncatingIfNeeded: $0 * mul + add) }
 }
@@ -50,7 +37,6 @@ private func flipped(_ bytes: [UInt8], at index: Int) -> [UInt8] {
 
 @Suite("Specification vectors")
 struct SpecVectorTests {
-    // MARK: BLAKE2s
 
     @Test("RFC 7693 Appendix B BLAKE2s-256(\"abc\")")
     func blake2sAbc() {
@@ -120,8 +106,6 @@ struct SpecVectorTests {
         #expect(hasher.finalize() == BLAKE2s.hash(data))
     }
 
-    // MARK: HMAC, HKDF (cross-checked with Python hmac because the specifications provide no vectors)
-
     @Test("HMAC-BLAKE2s cross-check (Python hmac) with key lengths 0, 1, 32, 64, 65, and 100")
     func hmacCross() {
         let rows: [(Int, String)] = [
@@ -149,8 +133,6 @@ struct SpecVectorTests {
             #expect(out.map(hexString) == Array(expected[0..<count]), "outputCount \(count)")
         }
     }
-
-    // MARK: Poly1305
 
     @Test("RFC 8439 §2.5.2 Poly1305 example")
     func poly1305Section252() {
@@ -248,7 +230,6 @@ struct SpecVectorTests {
         }
     }
 
-    // The cross-review (GPT-6.1 Sol) generated this vector with Go x/crypto. The partial block has all limbs at their maximum values.
     @Test("Poly1305 with key ff×32 and message ff×15")
     func poly1305AllOnes() {
         let tag = Poly1305.authenticate([UInt8](repeating: 0xff, count: 15), key: [UInt8](repeating: 0xff, count: 32))
@@ -266,8 +247,6 @@ struct SpecVectorTests {
             }
         }
     }
-
-    // MARK: HChaCha20, XChaCha20-Poly1305
 
     @Test("draft-irtf-cfrg-xchacha-03 §2.2.1: HChaCha20")
     func hchacha20Vector() {
@@ -364,8 +343,6 @@ struct SpecVectorTests {
         }
     }
 
-    // MARK: Salsa20 family and NaCl
-
     private static let aliceSK = hex("77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
     private static let alicePK = hex("8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a")
     private static let bobSK = hex("5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb")
@@ -389,7 +366,6 @@ struct SpecVectorTests {
 
     @Test("NaCl chapters 4 and 8 cover the X25519 shared secret and HSalsa20 stage 1 and 2 keys")
     func naclKeyDerivation() throws {
-        // First check that CryptoKit X25519 yields the documented shared secret (that the input key pairs are correct).
         let priv = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Self.aliceSK)
         let pub = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: Self.bobPK)
         let secret = try priv.sharedSecretFromKeyAgreement(with: pub).withUnsafeBytes { Array($0) }
@@ -479,8 +455,6 @@ struct SpecVectorTests {
         let shared = try NaClBox.sharedKey(privateKey: pattern(32, 3, 1), peerPublicKey: pattern(32, 5, 2))
         #expect(hexString(shared) == "9e2f84e914a8da4f7473e84ffe9991d6fe3e78eeffb3591c3b6a8d1b0a792c8d")
     }
-
-    // MARK: constantTimeEqual
 
     @Test("constantTimeEqual with equal contents, different contents, and different lengths")
     func constantTimeEqualBasics() {

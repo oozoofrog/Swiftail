@@ -6,7 +6,6 @@ import Testing
 @testable import Swiftail
 @testable import SwiftailLoopback
 
-/// Tests peer lookup (contract `docs/contracts/SwiftailHost.md` behaviors B1·B2·B6, unit test 14).
 @Suite("Loopback bridge: peer lookup", .timeLimit(.minutes(1)))
 struct LoopbackOriginTableTests {
     private typealias Support = BridgeTestSupport
@@ -34,7 +33,6 @@ struct LoopbackOriginTableTests {
         }
     }
 
-    /// The framer records admission before making the connection ready. The server can look it up at `.ready` without waiting for the first byte.
     @Test("The lookup always has a result when the server sees .ready, even before it receives the first byte")
     func originAnsweredAtReady() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node, _ in
@@ -43,7 +41,6 @@ struct LoopbackOriginTableTests {
             defer { server.close() }
             for round in 0..<20 {
                 let pair = try await Support.connectedPair(node, port: 9_000 + UInt16(round))
-                // Send this before the bridge connects. The bridge forwards it immediately after the token.
                 try await pair.client.write([UInt8(round)])
                 let forwarding = Support.forward(pair.server, with: bridge, toLoopbackPort: server.port)
                 let peer = try await server.next()
@@ -55,8 +52,6 @@ struct LoopbackOriginTableTests {
         }
     }
 
-    /// Check the table just before closing for each way of ending loopback (normal close, tailnet RST, cancellation). This catches an implementation that closes before revoking the token.
-    /// Use a listener without the protocol so the token stays unconsumed.
     @Test("At loopback connection close, the connection's token has already been revoked, and the token was sent before any other bytes")
     func tokenWithdrawnBeforeLoopbackEnds() async throws {
         let ends = Mutex<[(LoopbackAdmissionTable.Key, LoopbackAdmissionTable.Snapshot)]>([])
@@ -101,7 +96,6 @@ struct LoopbackOriginTableTests {
         }
     }
 
-    /// If the bridge deletes an admission, a new bridge connection reusing the same 4-tuple can take its place, so a late lookup could obtain the wrong peer.
     @Test("An admission the server did not look up remains after the bridge closes loopback, and a new token cannot be recorded under the same key")
     func unclaimedAdmissionOutlivesLoopback() async throws {
         let ends = Mutex<[LoopbackAdmissionTable.Snapshot]>([])
@@ -131,7 +125,6 @@ struct LoopbackOriginTableTests {
             let server = try await PlainLoopbackServer.start(admittingFor: bridge)
             defer { server.close() }
             let link = try await Support.bridge(node, bridge, to: server)
-            // When the profile disappears without a change of owner, whoIs becomes nil, but the connection stays open and retains its identity.
             await node.apply(try Support.netmap(withProfile: false))
             #expect(await node.whoIs(link.server.remoteEndpoint.address) == nil)
             try await link.client.write([1])

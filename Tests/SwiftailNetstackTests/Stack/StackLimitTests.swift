@@ -3,10 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Limits: 16 listeners, 64 opening connections and 16 per address, 32 in the accept queue, 256 connections, and 1,024 TIME-WAIT records (for 64 connections and records per address, see
-/// `StackPeerShareTests`).
-/// Excess SYNs are dropped without a response and reported as `limitReached`. The stack accepts SYNs again once space frees up.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S3~S6, X7, M, and test 11.
 @Suite("Stack limits")
 struct StackLimitTests {
     static let server = IPEndpoint(address: WireHosts.v4b, port: 443)
@@ -42,7 +38,6 @@ struct StackLimitTests {
         }
         let extra = peerSegment(from: IPEndpoint(address: address, port: 1_016), to: Self.server, flags: [.syn])
         #expect(stack.receive(extra.packet, at: .now) == [.dropped(.limitReached(.halfOpenConnectionsPerAddress))])
-        // Accepts a different address.
         let other = peerSegment(from: IPEndpoint(address: StackHosts.peer(2), port: 1_000), to: Self.server, flags: [.syn])
         #expect(stack.receive(other.packet, at: .now).segments.count == 1)
         #expect(stack.halfOpenCountByAddress[address] == 16)
@@ -67,7 +62,6 @@ struct StackLimitTests {
         #expect(stack.receive(extra.packet, at: start) == [.dropped(.limitReached(.halfOpenConnections))])
         expectStackInvariants(stack)
 
-        // Disappears at 247 seconds after 7 SYN-ACK retransmissions (contract behaviors R4, X7). Stays until then.
         _ = advance(&stack, to: start + .seconds(246))
         #expect(stack.halfOpenCount == 64)
         let late = advance(&stack, to: start + .seconds(248))
@@ -78,7 +72,6 @@ struct StackLimitTests {
         expectStackInvariants(stack)
     }
 
-    /// Advances to `limit`, calling `advance` at every `nextDeadline` as a node does.
     func advance(_ stack: inout TCPStack, to limit: ContinuousClock.Instant) -> [TCPStack.Output] {
         var outputs: [TCPStack.Output] = []
         while let deadline = stack.nextDeadline, deadline <= limit {
@@ -87,7 +80,6 @@ struct StackLimitTests {
         return outputs + stack.advance(to: limit)
     }
 
-    /// Completes the handshake from remote `peer` into `stack`. Returns the event if the connection enters the listener queue.
     func handshake(_ stack: inout TCPStack, from peer: IPEndpoint) -> [TCPStack.Output] {
         let syn = peerSegment(from: peer, to: Self.server, sequence: 1_000, flags: [.syn])
         guard let synAck = stack.receive(syn.packet, at: .now).segments.first else { return [] }
@@ -101,7 +93,6 @@ struct StackLimitTests {
     func acceptQueue() throws {
         var stack = makeServer()
         let listener = try stack.listen(on: 443)
-        // Each peer has 16 slots in the queue, so fill it with two addresses (`StackPeerGroupTests`).
         for port in UInt16(1_000)..<1_032 {
             let address = StackHosts.peer(port < 1_016 ? 1 : 2)
             #expect(handshake(&stack, from: IPEndpoint(address: address, port: port)) == [.event(.acceptable(listener))])
@@ -140,7 +131,6 @@ struct StackLimitTests {
     func connections() throws {
         var stack = StackHosts.makeStack(addresses: StackHosts.clientAddresses, now: .now)
         _ = try stack.listen(on: 9_000)
-        // Each remote address allows up to 64 connections, so use four addresses (M6 review A).
         let remotes = [WireHosts.v4b, StackHosts.peer(1), StackHosts.peer(2), StackHosts.peer(3)].map {
             IPEndpoint(address: $0, port: 443)
         }
@@ -170,7 +160,6 @@ struct StackLimitTests {
         let listener = try stack.listen(on: 443)
         let kept = try stack.acceptHandmade(
             from: IPEndpoint(address: StackHosts.peer(100), port: 1_000), to: Self.server, listener: listener, at: start)
-        // Each remote address allows up to 64 records, so fill the limit with sixteen addresses (M6 review A).
         for index in 0..<1_024 {
             let peer = IPEndpoint(address: StackHosts.peer(UInt8(1 + index / 64)), port: UInt16(2_000 + index % 64))
             let id = try stack.acceptHandmade(from: peer, to: Self.server, listener: listener, at: start)
@@ -185,14 +174,12 @@ struct StackLimitTests {
         let syn = peerSegment(from: IPEndpoint(address: StackHosts.peer(102), port: 5_000), to: Self.server, flags: [.syn])
         #expect(stack.receive(syn.packet, at: start) == [.dropped(.limitReached(.timeWaitRecords))])
 
-        // Once the records are full, a connection entering TIME-WAIT stays a connection and completes TIME-WAIT without becoming a record.
         try stack.closeIntoTimeWait(kept, at: start)
         #expect(stack.timeWaitRecords.count == 1_024)
         #expect(stack.connections.count == 1)
         #expect(stack.connections.values.first?.connection.state == .timeWait)
         expectStackInvariants(stack)
 
-        // Acknowledge a retransmitted FIN for that record's 4-tuple.
         let (tuple, record) = try #require(stack.timeWaitRecords.first)
         let reply = stack.retransmitFin(to: tuple, at: start)
         #expect(reply.map(\.flags) == [[.ack]])

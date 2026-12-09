@@ -4,11 +4,6 @@ import SwiftailBase
 import SwiftailMagicsock
 import Testing
 
-/// Rechecks a real-device observation ("the downloading side becomes `relayed` about 100 seconds after a direct path is established") with a real Go peer and real sockets.
-/// See "Investigation Results" under "`relayed` About 100 Seconds After a Direct Path Is Established" in `docs/contracts/SwiftailMagicsock.md`.
-///
-/// Loopback round-trip latency is below 5 ms, so the full Ping path run every minute is rarely exercised. State machine tests
-/// (`MagicsockLongSessionTests`) cover that path and Wi-Fi loss.
 @Suite("Investigation into the path during a long download", .enabled(if: tailnetBinary != nil,
     "Skipping the long-download investigation because SWIFTAIL_TAILNET is missing"), .serialized, .timeLimit(.minutes(10)))
 struct LongDownloadPathTests {
@@ -17,7 +12,6 @@ struct LongDownloadPathTests {
     @Test("The Swift node's path stays direct for 162 seconds of repeated 26-second downloads from the Go peer and 42-second idle periods")
     func repeatedDownloads() async throws {
         try await withGate(direct: false, device: .inProcess) { gate in
-            // Setup verifies that both sides are direct. After that, events arrive only when the path changes.
             let fqdn = try await netstackPrepare(gate)
             let initial = await gate.node.path(toPeerNamed: fqdn)
             let recorder = PathRecorder()
@@ -62,7 +56,6 @@ struct LongDownloadPathTests {
     }
 }
 
-/// Received path events and their timestamps.
 private actor PathRecorder {
     private(set) var events: [(time: ContinuousClock.Instant, path: PeerPath?)] = []
 

@@ -1,6 +1,5 @@
 @testable import SwiftailTKA
 
-/// Shared CBOR test helpers under one name to avoid collisions with other units in the test target.
 enum CBORTesting {
     static func bytes(hex: String) -> [UInt8]? {
         let digits = Array(hex.utf8)
@@ -17,8 +16,6 @@ enum CBORTesting {
         bytes.map { String($0 >> 4, radix: 16) + String($0 & 0xf, radix: 16) }.joined()
     }
 
-    /// Writes the canonical encoding of `value` with `CBORWriter`. Map pairs use lexicographic order of encoded key bytes (CTAP2, note §3.1),
-    /// preserving received order for equal keys. Returns nil for unwritable items (negative integers, simple values, and floats).
     static func canonical(_ value: CBORValue) -> [UInt8]? {
         var writer = CBORWriter()
         guard write(value, into: &writer) else { return nil }
@@ -57,7 +54,6 @@ enum CBORTesting {
         return true
     }
 
-    /// Deterministic random numbers (SplitMix64). Rerun a failing test with the same seed.
     struct Random: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

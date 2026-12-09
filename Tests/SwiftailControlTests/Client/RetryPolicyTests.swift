@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Retry-After")
 struct RetryPolicyTests {
-    private let now = Date(timeIntervalSince1970: 1_700_000_000)   // 2023-11-14T22:13:20Z
+    private let now = Date(timeIntervalSince1970: 1_700_000_000)
 
     @Test("Integer seconds")
     func seconds() {
@@ -34,8 +34,6 @@ struct RetryPolicyTests {
         #expect(RetryPolicy.retryAfter(header, now: now, jitter: 0.5) == .milliseconds(7_500))
     }
 
-    /// Check the date range before converting to integer milliseconds. Cover the farthest date the parser accepts (year 99999), a later date it rejects,
-    /// and the limits of integer seconds together.
     @Test("Dates in the distant future or past and integer limits fall back without crashing", arguments: [
         "Sun, 06 Nov 99999 08:49:37 GMT",
         "Sun Nov 6 08:49:37 99999",

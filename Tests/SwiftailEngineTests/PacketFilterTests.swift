@@ -1,6 +1,3 @@
-// Contract behavior 6. Filter rule conversion and verdicts. Items 3–6 in §7 of the notes (netmap-engine.md).
-// The local addresses are 100.64.0.1 and fd7a:115c:a1e0::1. The peer addresses are 100.64.0.2 and fd7a:115c:a1e0::2.
-
 import Testing
 
 import SwiftailBase
@@ -13,12 +10,10 @@ struct PacketFilterTests {
     static let peer4 = "100.64.0.2"
     static let peer6 = "fd7a:115c:a1e0::2"
 
-    /// Builds a filter from rule JSON and local addresses.
     private func filter(_ rulesJSON: String) throws -> PacketFilter {
         PacketFilter(rules: try decodeFilterRules(rulesJSON), localAddresses: Self.local.compactMap(IPAddress.init))
     }
 
-    /// Builds a rule that allows one source to reach one destination port.
     private func rule(src: String, dst: String = "*", ports: String = #"{"First":0,"Last":65535}"#, proto: String = "") -> String {
         #"{"SrcIPs":["\#(src)"],"DstPorts":[{"IP":"\#(dst)","Ports":\#(ports)}]\#(proto)}"#
     }
@@ -35,8 +30,6 @@ struct PacketFilterTests {
         TestPacket.tcp(from: source, 50000, to: destination, port, flags: 0x02)
     }
 
-    // MARK: - Address expressions
-
     @Test("`*` matches all IPv4 and IPv6 sources")
     func wildcard() throws {
         var filter = try filter("[\(rule(src: "*"))]")
@@ -50,7 +43,6 @@ struct PacketFilterTests {
         var filter = try filter("[\(rule(src: "100.64.0.0/30"))]")
         #expect(try verdict(&filter, udp(from: "100.64.0.3")) == .accept)
         #expect(try verdict(&filter, udp(from: "100.64.0.4")) == .drop(.noRuleMatched))
-        // An IPv4 rule does not match IPv6 packets.
         #expect(try verdict(&filter, udp(from: Self.peer6, to: "fd7a:115c:a1e0::1")) == .drop(.noRuleMatched))
     }
 
@@ -107,7 +99,6 @@ struct PacketFilterTests {
 
     @Test("Drop only the invalid address expression and keep the rest")
     func invalidEntries() throws {
-        // CIDR with host bits set, reversed range, mixed-family range, two '-' characters in a range, and a string that is not an address.
         let sources = ["100.64.0.2/24", "100.64.0.9-100.64.0.3", "100.64.0.1-fd7a:115c:a1e0::1", "1-2-3", "peer", "", "100.64.0.2%en0"]
         let quoted = (sources + ["100.64.0.7"]).map { "\"\($0)\"" }.joined(separator: ",")
         var filter = try filter(#"[{"SrcIPs":[\#(quoted)],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]}]"#)
@@ -131,8 +122,6 @@ struct PacketFilterTests {
             _ = try verdict(&filter, udp(from: Self.peer6, to: "fd7a:115c:a1e0::1"))
         }
     }
-
-    // MARK: - Ports and protocols
 
     @Test("Port ranges include both endpoints. If First > Last, no port matches")
     func portBounds() throws {
@@ -183,18 +172,14 @@ struct PacketFilterTests {
         var filter = try filter("[\(rule(src: Self.peer4, ports: #"{"First":9,"Last":9}"#, proto: #","IPProto":[132]"#))]")
         #expect(try verdict(&filter, toPort9) == .accept)
         #expect(try verdict(&filter, TestPacket.sctp(from: Self.peer4, 40000, to: "100.64.0.1", 10)) == .drop(.noRuleMatched))
-        // The default protocol set excludes SCTP.
         var defaults = try self.filter("[\(rule(src: Self.peer4))]")
         #expect(try verdict(&defaults, toPort9) == .drop(.noRuleMatched))
 
         var none = try self.filter("[]")
         none.recordOutbound(try IPPacket(parsing: TestPacket.sctp(from: "fd7a:115c:a1e0::1", 5000, to: Self.peer6, 9)))
         #expect(try verdict(&none, TestPacket.sctp(from: Self.peer6, 9, to: "fd7a:115c:a1e0::1", 5000)) == .accept)
-        // UDP with the same addresses and ports does not match the SCTP flow record.
         #expect(try verdict(&none, TestPacket.udp(from: Self.peer6, 9, to: "fd7a:115c:a1e0::1", 5000)) == .drop(.noRuleMatched))
     }
-
-    // MARK: - Legacy formats and CapGrant
 
     @Test("SrcBits anywhere leaves the entire filter without rules")
     func srcBits() throws {
@@ -229,8 +214,6 @@ struct PacketFilterTests {
         #expect(try verdict(&filter, udp(from: Self.peer4)) == .drop(.notForUs))
     }
 
-    // MARK: - TCP and ICMP
-
     @Test("TCP checks rules only for SYN. Accept SYN-ACK, ACK, and RST without a rule")
     func tcp() throws {
         var filter = try filter("[\(rule(src: Self.peer4, ports: #"{"First":22,"Last":22}"#))]")
@@ -244,7 +227,6 @@ struct PacketFilterTests {
 
     @Test("Accept ICMP when a rule matches the source and destination addresses, regardless of ports")
     func icmpAddressesOnly() throws {
-        // A rule allowing only TCP 22 also accepts an echo request from the same source.
         var filter = try filter("[\(rule(src: Self.peer4, dst: "100.64.0.1", ports: #"{"First":22,"Last":22}"#, proto: #","IPProto":[6]"#))]")
         #expect(try verdict(&filter, TestPacket.icmp(from: Self.peer4, to: "100.64.0.1", type: 8)) == .accept)
         #expect(try verdict(&filter, TestPacket.icmp(from: "100.64.0.3", to: "100.64.0.1", type: 8)) == .drop(.noRuleMatched))
@@ -259,14 +241,11 @@ struct PacketFilterTests {
         for type: UInt8 in [129, 1, 2, 3, 4] {
             #expect(try verdict(&filter, TestPacket.icmp(from: "fd7a:115c:a1e0::9", to: "fd7a:115c:a1e0::1", type: type)) == .accept, "v6 type \(type)")
         }
-        // Echo requests, echo replies with a nonzero code, and Go's 0x12 (18) require a rule.
         #expect(try verdict(&filter, TestPacket.icmp(from: "100.64.0.9", to: "100.64.0.1", type: 8)) == .drop(.noRuleMatched))
         #expect(try verdict(&filter, TestPacket.icmp(from: "100.64.0.9", to: "100.64.0.1", type: 0, code: 1)) == .drop(.noRuleMatched))
         #expect(try verdict(&filter, TestPacket.icmp(from: "100.64.0.9", to: "100.64.0.1", type: 18)) == .drop(.noRuleMatched))
         #expect(try verdict(&filter, TestPacket.icmp(from: "fd7a:115c:a1e0::9", to: "fd7a:115c:a1e0::1", type: 128)) == .drop(.noRuleMatched))
     }
-
-    // MARK: - UDP flow tracking
 
     @Test("Accept replies to outbound UDP without a rule. Every tuple element must match")
     func udpReplies() throws {
@@ -276,7 +255,6 @@ struct PacketFilterTests {
         #expect(try verdict(&filter, udp(from: Self.peer4, 8, to: "100.64.0.1", 5000)) == .drop(.noRuleMatched))
         #expect(try verdict(&filter, udp(from: Self.peer4, 7, to: "100.64.0.1", 5001)) == .drop(.noRuleMatched))
         #expect(try verdict(&filter, udp(from: "100.64.0.3", 7, to: "100.64.0.1", 5000)) == .drop(.noRuleMatched))
-        // A different protocol (TCP SYN) does not use the flow record.
         let tcp = TestPacket.tcp(from: Self.peer4, 7, to: "100.64.0.1", 5000, flags: 0x02)
         #expect(try verdict(&filter, tcp) == .drop(.noRuleMatched))
 
@@ -288,7 +266,6 @@ struct PacketFilterTests {
     func onlyOutboundUDPIsRecorded() throws {
         var filter = try filter("[\(rule(src: Self.peer4, ports: #"{"First":7,"Last":7}"#))]")
         #expect(try verdict(&filter, udp(from: Self.peer4, 40000, to: "100.64.0.1", 7)) == .accept)
-        // If the inbound packet above had created a record, this reverse packet (which looks like one we sent) would have been accepted.
         filter.recordOutbound(try IPPacket(parsing: TestPacket.tcp(from: "100.64.0.1", 5000, to: Self.peer4, 8, flags: 0x02)))
         #expect(try verdict(&filter, udp(from: Self.peer4, 8, to: "100.64.0.1", 5000)) == .drop(.noRuleMatched))
     }
@@ -310,12 +287,10 @@ struct PacketFilterTests {
         for port in UInt16(1)...512 {
             filter.recordOutbound(try IPPacket(parsing: udp(from: "100.64.0.1", port, to: Self.peer4, 7)))
         }
-        // Looking up entry 1 makes entry 2 the least recently used.
         #expect(try verdict(&filter, udp(from: Self.peer4, 7, to: "100.64.0.1", 1)) == .accept)
         filter.recordOutbound(try IPPacket(parsing: udp(from: "100.64.0.1", 600, to: Self.peer4, 7)))
         #expect(try verdict(&filter, udp(from: Self.peer4, 7, to: "100.64.0.1", 1)) == .accept)
         #expect(try verdict(&filter, udp(from: Self.peer4, 7, to: "100.64.0.1", 2)) == .drop(.noRuleMatched))
-        // Recording an existing flow again does not evict another entry.
         filter.recordOutbound(try IPPacket(parsing: udp(from: "100.64.0.1", 600, to: Self.peer4, 7)))
         #expect(try verdict(&filter, udp(from: Self.peer4, 7, to: "100.64.0.1", 3)) == .accept)
     }

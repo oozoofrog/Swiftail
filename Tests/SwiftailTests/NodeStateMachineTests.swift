@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import Swiftail
 
-/// The node state machine. Contract `docs/contracts/SwiftailTunnel.md` behavior B, test list 5.
 @Suite("Node state machine")
 struct NodeStateMachineTests {
     private static let firstURL = URL(string: "https://login.example.com/a/1111")
@@ -26,7 +25,6 @@ struct NodeStateMachineTests {
         #expect(machine.receivedNetmap(machineAuthorized: true) == nil)
         #expect(machine.connected() == nil)
         #expect(machine.loginRequired(second) == .needsLogin(second), "A changed URL means a different state")
-        // After registered clears the URL, move down to the next applicable row: netmap present, authorized, connection has come up → running.
         #expect(machine.registered() == .running)
     }
 
@@ -59,7 +57,6 @@ struct NodeStateMachineTests {
         var machine = NodeStateMachine()
         _ = machine.receivedNetmap(machineAuthorized: true)
         _ = machine.connected()
-        // Disconnection is not an input. The state remains running even when a new netmap arrives.
         #expect(machine.receivedNetmap(machineAuthorized: true) == nil)
         #expect(machine.state == .running)
         #expect(machine.receivedNetmap(machineAuthorized: false) == .needsMachineAuth)

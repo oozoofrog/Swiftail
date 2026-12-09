@@ -1,70 +1,94 @@
-// The STUN binding request format follows Tailscale's `net/stun/stun.go` (BSD-3-Clause, Copyright (c) Tailscale Inc & contributors).
-// Only the byte layout and constants were ported. The code was written from scratch in Swift.
-
 import SwiftailBase
 
-/// Encoding and detection of STUN binding messages, used to discover the local external address (endpoint).
-///
-/// This type has no I/O. It builds request bytes, checks whether received bytes are STUN, and extracts the TxID and external address from responses.
-/// `Netcheck` remembers the TxID sent with each request.
-///
-/// See `docs/protocol-notes/derp-stun.md` 3.8 (requests), 3.9 (responses), and 4.10 3 (parsing), and `disco-magicsock.md` 4.1 1 (detection) for the format.
-/// - The request is 40 bytes. The Go STUN server replies only if SOFTWARE is exactly `tailnode` and the final attribute is a valid FINGERPRINT,
-///   so these bytes must match exactly.
-/// - Responses are untrusted input. `parseBindingResponse` parses them once and returns `nil` on failure.
 enum STUNMessage {
-    /// Header length comprises message type (2), body length (2), cookie (4), and TxID (12).
     static let headerLength = 20
-    /// The magic cookie from RFC 5389. Used for address XOR and STUN detection.
     static let magicCookie: [UInt8] = [0x21, 0x12, 0xa4, 0x42]
 
-    /// The SOFTWARE attribute value. The Go STUN server uses it as a marker of where the request came from. The 8-byte value needs no padding.
     private static let software = Array("tailnode".utf8)
     private static let softwareAttribute: UInt16 = 0x8022
     private static let fingerprintAttribute: UInt16 = 0x8028
-    /// FINGERPRINT XORs this value with CRC-32 (RFC 5389 15.5, ASCII `STUN`).
     private static let fingerprintXOR: UInt32 = 0x5354_554e
+    private static let mappedAddress: UInt16 = 0x0001
+    private static let xorMappedAddress: UInt16 = 0x0020
+    private static let xorMappedAddressAlternate: UInt16 = 0x8020
 
-    /// The 40-byte request in DERP notes 3.8.
     static func bindingRequest(_ txID: TransactionID) -> [UInt8] {
-        var bytes: [UInt8] = [0x00, 0x01]  // binding request
-        // Length after the header, SOFTWARE (4 + 8) and FINGERPRINT (4 + 4).
-        bytes += bigEndian(UInt16(4 + software.count + 8))
-        bytes += magicCookie
-        bytes += txID.bytes
-        bytes += bigEndian(softwareAttribute)
-        bytes += bigEndian(UInt16(software.count))
-        bytes += software
-        // The length field includes FINGERPRINT, and the CRC covers the 32 bytes before FINGERPRINT.
+        var bytes: [UInt8] = [0x00, 0x01]
+        bytes += UInt16(4 + software.count + 8).bigEndianBytes
+        bytes += magicCookie + txID.bytes
+        bytes += softwareAttribute.bigEndianBytes + UInt16(software.count).bigEndianBytes + software
         let fingerprint = CRC32.checksum(bytes) ^ fingerprintXOR
-        bytes += bigEndian(fingerprintAttribute)
-        bytes += bigEndian(UInt16(4))
-        bytes += bigEndian(fingerprint)
+        bytes += fingerprintAttribute.bigEndianBytes + UInt16(4).bigEndianBytes + fingerprint.bigEndianBytes
         return bytes
     }
 
-    /// STUN detection in notes §4.1, item 1 requires at least 20 bytes, the two high bits of the first byte set to 0, a matching cookie, and byte 1 equal to 0x01 (binding method).
-    ///
-    /// Checks only the format. `Netcheck` matches these datagrams to requests and WireGuard never receives them.
     static func looksLikeSTUN(_ bytes: [UInt8]) -> Bool {
         hasSTUNHeader(bytes) && bytes[1] == 0x01
     }
 
-    /// Length ≥ 20, first byte's high 2 bits 0, and matching cookie. Equivalent to Go `stun.Is`.
     static func hasSTUNHeader(_ bytes: [UInt8]) -> Bool {
         bytes.count >= headerLength && bytes[0] & 0b1100_0000 == 0 && bytes[4..<8].elementsEqual(magicCookie)
     }
 
-    static func bigEndian(_ value: UInt16) -> [UInt8] {
-        [UInt8(truncatingIfNeeded: value >> 8), UInt8(truncatingIfNeeded: value)]
+    static func parseBindingResponse(_ bytes: [UInt8]) -> (TransactionID, IPEndpoint)? {
+        guard hasSTUNHeader(bytes), bytes[0] == 0x01, bytes[1] == 0x01,
+              let txID = TransactionID(bytes[8..<headerLength])
+        else { return nil }
+        let declared = Int(bytes.bigEndianUInt16(at: 2))
+        guard declared <= bytes.count - headerLength else { return nil }
+        let end = headerLength + declared
+
+        var xor: IPEndpoint?
+        var mapped: IPEndpoint?
+        var offset = headerLength
+        while offset < end {
+            guard end - offset >= 4 else { return nil }
+            let type = bytes.bigEndianUInt16(at: offset)
+            let length = Int(bytes.bigEndianUInt16(at: offset + 2))
+            let paddedLength = (length + 3) & ~3
+            let value = offset + 4
+            guard paddedLength <= end - value else { return nil }
+            let attribute = bytes[value..<value + length]
+            switch type {
+            case xorMappedAddress, xorMappedAddressAlternate:
+                guard let endpoint = address(in: attribute, xoring: txID) else { return nil }
+                xor = endpoint
+            case mappedAddress:
+                guard let endpoint = address(in: attribute, xoring: nil) else { return nil }
+                mapped = endpoint
+            default:
+                break
+            }
+            offset = value + paddedLength
+        }
+        guard let endpoint = xor ?? mapped else { return nil }
+        return (txID, endpoint)
     }
 
-    private static func bigEndian(_ value: UInt32) -> [UInt8] {
-        (0..<4).map { UInt8(truncatingIfNeeded: value >> UInt32(24 - 8 * $0)) }
+    private static func address(in attribute: ArraySlice<UInt8>, xoring txID: TransactionID?) -> IPEndpoint? {
+        let base = attribute.startIndex
+        guard attribute.count >= 4 else { return nil }
+        let addressLength: Int
+        switch attribute[base + 1] {
+        case 0x01: addressLength = 4
+        case 0x02: addressLength = 16
+        default: return nil
+        }
+        guard attribute.count - 4 >= addressLength else { return nil }
+        var port = attribute.bigEndianUInt16(at: 2)
+        var address = Array(attribute[base + 4..<base + 4 + addressLength])
+        if let txID {
+            port ^= magicCookie.bigEndianUInt16(at: 0)
+            let mask = magicCookie + txID.bytes
+            for index in address.indices {
+                address[index] ^= mask[index]
+            }
+        }
+        guard let ip = IPAddress(bytes: address)?.unmapped else { return nil }
+        return IPEndpoint(address: ip, port: port)
     }
 }
 
-/// CRC-32/IEEE (polynomial 0xEDB88320, reflected). Equivalent to Go `crc32.ChecksumIEEE`. Used only to calculate FINGERPRINT.
 private enum CRC32 {
     private static let table: [UInt32] = (0..<256).map { index in
         (0..<8).reduce(UInt32(index)) { value, _ in

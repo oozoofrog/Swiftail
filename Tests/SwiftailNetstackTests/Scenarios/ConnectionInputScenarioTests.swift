@@ -1,7 +1,6 @@
 import SwiftailNetstack
 import Testing
 
-/// Contract T2·X2~4 and tests 4·5·10. Expected values follow the TCP notes 4.2 and RFC 5961 3.2·4.2·5.2.
 @Suite("Independent connection input edge cases")
 struct ConnectionInputScenarioTests {
     @Test("Ignores out-of-window RST, challenges another in-window RST, and resets on an exact RST", arguments: [0, 1, 2])
@@ -120,7 +119,6 @@ struct ConnectionInputScenarioTests {
             _ = try TCPConnection.accept(syn, initialSequenceNumber: SequenceNumber(10_000), at: peer.now)
             Issue.record("Contract X9: A SYN with MSS 63 must be rejected")
         } catch {
-            // Avoid a pattern directly on the catch clause. Swift 6.3 SILGen stalls on catch patterns with typed throws.
             guard case .unacceptableMaximumSegmentSize(let reset) = error else { throw error }
             #expect(reset.flags == [.rst, .ack])
             #expect(reset.acknowledgmentNumber == peer.peerStart)
@@ -147,7 +145,6 @@ struct ConnectionInputScenarioTests {
     @Test("Four receive window cases and right-edge trimming")
     func segmentAcceptabilityAndRightClipping() throws {
         var peer = try ScriptedTCPPeer()
-        // The third ACK advertised a window of 32768 with shift 3, so the right edge is 256KiB (contract F1·F2).
         let edge = peer.peerStart.advanced(by: 262_144)
         let outside = peer.receive(peer.segment(sequence: edge, payload: [9]))
         #expect(outside.scenarioSegments.first?.acknowledgmentNumber == peer.peerStart)
@@ -164,7 +161,6 @@ struct ConnectionInputScenarioTests {
         peer = try ScriptedTCPPeer()
         _ = peer.receive(peer.segment())
         #expect(peer.connection.state == .established)
-        // Fill up to 256KiB, inserting only within the right edge advertised in the ACK.
         var offset = 0
         while offset < 262_144 {
             let count = min(1240, 262_144 - offset)
@@ -225,7 +221,6 @@ struct ConnectionInputScenarioTests {
         let consumedFinish = peer.connection.hasReceivedEndOfStream
         let reportedFinish = output.contains(.event(.endOfStream))
         let enteredCloseWait = peer.connection.state == .closeWait
-        // Contract T2 and RFC 9293 3.10.7.4 SHLD-31: Filling the gap yields EOF without retransmitting FIN.
         #expect(consumedFinish && reportedFinish && enteredCloseWait)
     }
 

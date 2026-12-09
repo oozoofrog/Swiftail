@@ -1,5 +1,3 @@
-// `TailnetNode.hasSavedIdentity(in:)` lets an app check whether an identity is saved before starting a node.
-
 import CryptoKit
 import Foundation
 import SwiftailControl
@@ -14,7 +12,6 @@ struct SavedIdentityTests {
         try NodeIdentityStore(directory: directory).save(identity)
     }
 
-    /// Returns the `NodeError` thrown by `body`, or nil if it does not throw.
     private static func nodeError(_ body: () throws(NodeError) -> Bool) -> NodeError? {
         do throws(NodeError) {
             _ = try body()

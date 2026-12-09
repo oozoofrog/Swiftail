@@ -2,8 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Canonical encoding properties: writing and reading preserves the value, and reading and rewriting a noncanonical encoding yields canonical bytes
-/// (hashes use re-encoded bytes, note §3.1 and contract behavior E5).
 @Suite("CBOR round trips")
 struct CBORRoundTripTests {
     private static let valueCount = 500
@@ -32,7 +30,6 @@ struct CBORRoundTripTests {
         }
     }
 
-    /// A small generator for writable values (uint, bstr, tstr, null, arrays, and maps). Map keys have distinct canonical bytes.
     private enum Generator {
         static let boundaries: [UInt64] = [0, 1, 23, 24, 255, 256, 65_535, 65_536, 0xffff_ffff, 1 << 32, 1 << 63, .max]
 
@@ -55,7 +52,6 @@ struct CBORRoundTripTests {
                 let count = Int.random(in: 0...5, using: &random)
                 return .array((0..<count).map { _ in value(depth: depth + 1, using: &random) })
             default:
-                // Retain canonical order to match the round-tripped value.
                 var pairs: [(key: [UInt8], pair: CBORPair)] = []
                 for _ in 0..<Int.random(in: 0...5, using: &random) {
                     let key = value(depth: depth + 1, using: &random)
@@ -72,7 +68,6 @@ struct CBORRoundTripTests {
             return (0..<count).map { _ in UInt8.random(in: 0...255, using: &random) }
         }
 
-        /// A noncanonical but well-formed encoding: use header arguments wider than necessary and shuffle map pairs.
         static func looseEncoding(of value: CBORValue, using random: inout CBORTesting.Random) -> [UInt8] {
             switch value {
             case .unsigned(let number):

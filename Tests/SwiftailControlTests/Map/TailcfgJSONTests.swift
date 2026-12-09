@@ -1,6 +1,3 @@
-// JSON rules for the tailcfg models. Examples come from the tables in docs/protocol-notes/control-map.md §3.1 (checked with Go 1.27.3 encoding/json)
-// and goMarshaledMapResponse below (Go's marshal output for fake values).
-
 import Foundation
 import SwiftailBase
 import Testing
@@ -12,8 +9,6 @@ struct TailcfgJSONTests {
     private let nodeKey = keyText("nodekey:", byte: 0xAB)
     private let discoKey = keyText("discokey:", byte: 0xCD)
     private let nlKey = keyText("nlpub:", byte: 0xEF)
-
-    // MARK: Request encoding
 
     @Test("Initial auth-key registration sends fields without omitempty even when they are empty")
     func registerRequest() throws {
@@ -66,7 +61,6 @@ struct TailcfgJSONTests {
             #expect(!output.contains("tskey"), "\(output)")
         }
         #expect(dumped(request).contains("authKey: \"<\(secret.count) characters>\""))
-        // Encoding must send the original text unchanged.
         #expect(try JSONSerialization.jsonObject(with: JSONEncoder().encode(auth)) as? [String: String] == ["AuthKey": secret])
     }
 
@@ -98,11 +92,8 @@ struct TailcfgJSONTests {
         )
         let expected = #"{"Version":148,"NodeKey":"\#(nodeKey)","DiscoKey":"\#(discoKey)","Hostinfo":{"BackendLogID":"fake-log-id","OS":"iOS","Hostname":"rd-mac-1a2b3c4d","Userspace":false,"NetInfo":{"WorkingUDP":true,"PreferredDERP":1,"DERPLatency":{"1-v4":0.025}}},"OmitPeers":true}"#
         #expect(try jsonObject(JSONEncoder().encode(request)) == jsonObject(expected))
-        // Hostinfo can return as the node's Hostinfo, so it must decode to the same value.
         #expect(try JSONDecoder().decode(Hostinfo.self, from: JSONEncoder().encode(hostinfo)) == hostinfo)
     }
-
-    // MARK: Response decoding
 
     @Test("Registration response with values of 0")
     func zeroRegisterResponse() throws {
@@ -133,8 +124,6 @@ struct TailcfgJSONTests {
         #expect(response.node == nil && response.peers == nil && response.packetFilter == nil)
     }
 
-    /// Result of Go 1.27.3 calling `json.Marshal` on `tailcfg.MapResponse` from tailscale.com v1.104.6 with fake values.
-    /// Generation: Temporary Go module under `eyebuild dir m2-map`. Copy the go.mod in Tools/interop and use `go run`.
     static let goMarshaledMapResponse = #"{"Node":{"ID":1,"StableID":"nSELF","Name":"rd-mac-1a2b3c4d.tail0001.ts.net.","User":100,"Key":"nodekey:0000000000000000000000000000000000000000000000000000000000000000","Addresses":["100.64.0.1/32","fd7a:115c:a1e0::1/128"],"HomeDERP":1,"Hostinfo":{"OS":"macOS","Hostname":"rd-mac-1a2b3c4d"},"MachineAuthorized":true,"Capabilities":["cap/old"],"CapMap":{"cap/x":null,"cap/y":[{"a":1}]}},"DERPMap":{"Regions":{"1":{"RegionID":1,"RegionCode":"r1","RegionName":"","Nodes":[{"Name":"1a","RegionID":1,"HostName":"derp.example","STUNPort":-1}]}}},"Peers":[{"ID":2,"StableID":"nPEER","Name":"peer.tail0001.ts.net.","User":101,"Key":"nodekey:0000000000000000000000000000000000000000000000000000000000000000","KeyExpiry":"2026-01-02T03:04:05.123456789+09:00","Addresses":["100.64.0.2/32"],"Endpoints":["192.0.2.1:41641","[2001:db8::1]:41641"],"DERP":"127.3.3.40:2","LastSeen":"2026-01-02T03:04:05.123456789+09:00","Online":true}],"OnlineChange":{"2":true},"DNSConfig":{"Domains":["tail0001.ts.net"],"Proxied":true},"Domain":"tail0001.ts.net","PacketFilter":[{"SrcIPs":["*"],"DstPorts":[{"IP":"*","Ports":{"First":0,"Last":65535}}]}],"UserProfiles":[{"ID":100,"LoginName":"user@example.com","DisplayName":"User"}],"ControlTime":"2026-01-02T03:04:05.123456789+09:00"}"#
 
     @Test("Reads a Go-generated map response")
@@ -149,10 +138,9 @@ struct TailcfgJSONTests {
         #expect(node.capabilities == ["cap/old"])
 
         let peer = try #require(response.peers?.first)
-        #expect(peer.homeDERP == 2)                     // from the legacy "DERP" string
+        #expect(peer.homeDERP == 2)
         #expect(peer.endpoints.map(\.description) == ["192.0.2.1:41641", "[2001:db8::1]:41641"])
         #expect(peer.online == true)
-        // 2026-01-01T18:04:05.123456789Z. Date uses Double, so compare only to microsecond precision.
         let expected = 1_767_290_645.123456789
         #expect(abs(try #require(peer.keyExpiry).timeIntervalSince1970 - expected) < 1e-6)
         #expect(abs(try #require(peer.lastSeen).timeIntervalSince1970 - expected) < 1e-6)
@@ -176,15 +164,11 @@ struct TailcfgJSONTests {
         #expect(try node(#"{"Addresses":["100.64.0.2/32"],"AllowedIPs":[]}"#).allowedIPs == [])
         #expect(try node(#"{"Addresses":["100.64.0.2/32"],"AllowedIPs":["100.64.0.2/32","10.0.0.0/8"]}"#).allowedIPs == [address, route])
         #expect(try node(#"{"Addresses":["100.64.0.2/32"],"AllowedIPs":["10.0.0.0/8"],"UnsignedPeerAPIOnly":true}"#).allowedIPs == [address])
-        // When the current HomeDERP is present, ignore the legacy string. Ignore the string if it lacks the magic address.
         #expect(try node(#"{"HomeDERP":5,"DERP":"127.3.3.40:2"}"#).homeDERP == 5)
         #expect(try node(#"{"DERP":"192.0.2.1:2"}"#).homeDERP == 0)
         #expect(try node(#"{"DERP":"127.3.3.40:x"}"#).homeDERP == 0)
-        // A KeyExpiry time of 0 means no expiration.
         #expect(try node(#"{"KeyExpiry":"0001-01-01T00:00:00Z"}"#).keyExpiry == nil)
     }
-
-    // MARK: JSON details
 
     @Test("Map with integer IDs as base-10 string keys")
     func integerKeyedMaps() throws {
@@ -266,16 +250,13 @@ struct TailcfgJSONTests {
         #expect(throws: (any Error).self) { try mapResponse(json) }
     }
 
-    // MARK: Value types
-
     @Test("Time parsing accepts fractional seconds and offsets")
     func timeParsing() throws {
-        let base = 1_767_323_045.0  // 2026-01-02T03:04:05Z
+        let base = 1_767_323_045.0
         #expect(GoTime.parse("2026-01-02T03:04:05Z") == Date(timeIntervalSince1970: base))
         #expect(GoTime.parse("2026-01-02T03:04:05.5Z") == Date(timeIntervalSince1970: base + 0.5))
         #expect(GoTime.parse("2026-01-02T12:04:05+09:00") == Date(timeIntervalSince1970: base))
         #expect(GoTime.parse("2026-01-01T21:34:05-05:30") == Date(timeIntervalSince1970: base))
-        // Truncates fractional digits beyond 9.
         #expect(GoTime.parse("2026-01-02T03:04:05.1234567899Z") == GoTime.parse("2026-01-02T03:04:05.123456789Z"))
         #expect(GoTime.parse("0001-01-01T00:00:00Z") == GoTime.zero)
         #expect(GoTime.parse("1969-12-31T23:59:59Z") == Date(timeIntervalSince1970: -1))
@@ -299,7 +280,7 @@ struct TailcfgJSONTests {
         #expect(GoTime.format(Date(timeIntervalSince1970: 123)) == "1970-01-01T00:02:03Z")
         #expect(GoTime.format(Date(timeIntervalSince1970: 1_767_323_045.5)) == "2026-01-02T03:04:05.5Z")
         #expect(GoTime.format(Date(timeIntervalSince1970: -1)) == "1969-12-31T23:59:59Z")
-        #expect(GoTime.format(Date(timeIntervalSince1970: 253_402_300_800)) == nil)  // Year 10000
+        #expect(GoTime.format(Date(timeIntervalSince1970: 253_402_300_800)) == nil)
         #expect(GoTime.format(Date(timeIntervalSince1970: .infinity)) == nil)
         for seconds in stride(from: -62_135_596_800.0, to: 253_402_300_799, by: 9_876_543_210.25) {
             let date = Date(timeIntervalSince1970: seconds)

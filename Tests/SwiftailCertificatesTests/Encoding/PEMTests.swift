@@ -1,5 +1,3 @@
-// Contract §7 test 4 (PEM: multiple blocks, line lengths, and unknown types) and behaviors X3 ① (full input validation), S3 ②.
-
 import Foundation
 import Testing
 
@@ -23,7 +21,7 @@ struct PEMTests {
         let block = Self.block(.certificate, count: 100, seed: 1)
         let lines = PEM.encode(block).split(separator: "\n", omittingEmptySubsequences: false)
         #expect(lines.first == "-----BEGIN CERTIFICATE-----")
-        #expect(lines.dropFirst().dropLast(2).map(\.count) == [64, 64, 8])  // 100 bytes = 136 base64 characters
+        #expect(lines.dropFirst().dropLast(2).map(\.count) == [64, 64, 8])
         #expect(lines.suffix(2) == ["-----END CERTIFICATE-----", ""])
         #expect(PEM.encode(PEMBlock(label: .ecPrivateKey, der: [1, 2, 3])) == "-----BEGIN EC PRIVATE KEY-----\nAQID\n-----END EC PRIVATE KEY-----\n")
     }
@@ -55,7 +53,7 @@ struct PEMTests {
         "%@trailing junk",
         "%@x\n%@",
         "%@\u{0}",
-        " %@",          // A boundary starts at the beginning of a line
+        " %@",
     ])
     func bytesOutsideBlocks(_ template: String) {
         let pem = PEM.encode(Self.block(.certificate, count: 40, seed: 4))
@@ -69,20 +67,20 @@ struct PEMTests {
     }
 
     @Test("Truncated blocks and malformed boundaries or bodies", arguments: [
-        "-----BEGIN CERTIFICATE-----\nAQID\n",                                   // Missing END
-        "-----BEGIN CERTIFICATE-----\nAQID",                                     // Ends midline
-        "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE",               // Truncated END
-        "-----BEGIN CERTIFICATE-----\nAQID\n-----END PRIVATE KEY-----\n",        // Mismatched labels
-        "-----BEGIN CERTIFICATE----\nAQID\n-----END CERTIFICATE-----\n",         // Four dashes
-        "-----BEGIN -----\nAQID\n-----END -----\n",                              // Empty label
-        "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n",              // Empty body
-        "-----BEGIN CERTIFICATE-----\nAQ\n-----END CERTIFICATE-----\n",          // Missing padding
-        "-----BEGIN CERTIFICATE-----\nAQ==AQ==\n-----END CERTIFICATE-----\n",    // Interior =
-        "-----BEGIN CERTIFICATE-----\nAQ-_\n-----END CERTIFICATE-----\n",        // base64url alphabet
-        "-----BEGIN CERTIFICATE-----\nAQ ID\n-----END CERTIFICATE-----\n",       // Whitespace within a line
-        "-----BEGIN CERTIFICATE-----\nProc-Type: 4,ENCRYPTED\nAQID\n-----END CERTIFICATE-----\n",  // Headers (RFC 7468 §2)
-        "-----BEGIN CERTIFICATE-----\nAQID\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n",  // Duplicate BEGIN
-        "-----END CERTIFICATE-----\n",                                            // END without BEGIN
+        "-----BEGIN CERTIFICATE-----\nAQID\n",
+        "-----BEGIN CERTIFICATE-----\nAQID",
+        "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE",
+        "-----BEGIN CERTIFICATE-----\nAQID\n-----END PRIVATE KEY-----\n",
+        "-----BEGIN CERTIFICATE----\nAQID\n-----END CERTIFICATE-----\n",
+        "-----BEGIN -----\nAQID\n-----END -----\n",
+        "-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nAQ\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nAQ==AQ==\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nAQ-_\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nAQ ID\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nProc-Type: 4,ENCRYPTED\nAQID\n-----END CERTIFICATE-----\n",
+        "-----BEGIN CERTIFICATE-----\nAQID\n-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n",
+        "-----END CERTIFICATE-----\n",
     ])
     func malformed(_ text: String) {
         #expect(throws: PEMError.malformed) { try Self.decode(text) }
@@ -136,7 +134,6 @@ struct PEMTests {
             _ = try? PEM.decode(mutated, maximumByteCount: Self.limit)
             _ = try? PEM.certificateChain(from: mutated, maximumByteCount: Self.limit)
         }
-        // No truncated prefix causes a crash.
         for end in 0..<valid.count {
             _ = try? PEM.decode(Array(valid[..<end]), maximumByteCount: Self.limit)
         }

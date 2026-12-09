@@ -6,7 +6,6 @@ import SwiftailBase
 
 @Suite("TransactionID")
 struct TransactionIDTests {
-    /// Generates the same bytes from the same seed. For tests only.
     private struct CountingGenerator: RandomNumberGenerator {
         var state: UInt64
         mutating func next() -> UInt64 {

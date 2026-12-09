@@ -1,5 +1,3 @@
-// Tests for contract behavior S (settings computation). Expected values come from the contract, the notes (engine 4.8, DNS 4.1.4), and the Go sources.
-
 import Foundation
 import Testing
 
@@ -88,7 +86,6 @@ struct TunnelSettingsRouteTests {
             SettingsFixture.peer(id: 2, addresses: ["100.64.0.200/32"]),
             SettingsFixture.peer(id: 3, addresses: ["100.64.0.9/32"]),
             SettingsFixture.peer(id: 4, addresses: ["100.64.0.5/32"]),
-            // A peer's own address is included even outside the tailnet range. It is outside CGNAT, so it is returned unchanged without aggregation.
             SettingsFixture.peer(id: 5, addresses: ["10.1.2.3/32"]),
         ])
         #expect(try SettingsFixture.settings(netmap).routes.map(\.description) == [
@@ -101,11 +98,9 @@ struct TunnelSettingsRouteTests {
         let netmap = try SettingsFixture.netmap(selfAddresses: ["100.64.0.1/32"], peers: [
             SettingsFixture.peer(id: 2, addresses: ["100.64.0.2/32"]),
             SettingsFixture.peer(id: 3, addresses: ["100.64.0.3/32"], extra: #","Expired":true"#),
-            // The key is expired when its expiry time equals the current time (the same rule as EnginePeer).
             SettingsFixture.peer(id: 4, addresses: ["100.64.0.4/32"], extra: #","KeyExpiry":"2027-01-15T08:00:00Z""#),
             SettingsFixture.peer(id: 5, addresses: ["100.64.0.5/32"], extra: #","IsWireGuardOnly":true"#),
             SettingsFixture.peer(id: 6, addresses: ["100.64.0.6/32"], extra: #","IsJailed":true"#),
-            // A peer with neither a disco key nor a home DERP is unreachable.
             SettingsFixture.node(id: 7, addresses: ["100.64.0.7/32"]),
             SettingsFixture.peer(id: 8, addresses: ["100.64.0.8/32"], extra: #","KeyExpiry":"2027-01-15T09:00:00Z""#),
         ])
@@ -152,9 +147,7 @@ struct TunnelSettingsRouteTests {
         #expect(try routes(two, enable) == ["100.64.0.0/10", "100.100.100.100/32"])
         #expect(try routes(two, disable) == ["100.64.0.2/32", "100.64.0.3/32", "100.100.100.100/32"])
         #expect(try routes(two, "") == ["100.64.0.2/32", "100.64.0.3/32", "100.100.100.100/32"])
-        // If both arrive together, Go gives true precedence.
         #expect(try routes(two, both) == ["100.64.0.0/10", "100.100.100.100/32"])
-        // The same applies to the legacy `Capabilities` list (the session merges it into CapMap).
         let legacy = try SettingsFixture.netmap(selfAddresses: ["100.64.0.1/32"], selfExtra: #","Capabilities":["one-cgnat?v=true"]"#, peers: two)
         #expect(try SettingsFixture.settings(legacy).routes.map(\.description) == ["100.64.0.0/10", "100.100.100.100/32"])
     }
@@ -191,10 +184,8 @@ struct TunnelSettingsRouteTests {
 
 @Suite("Tunnel settings for DNS")
 struct TunnelSettingsDNSTests {
-    /// One suffix (`tail0001.ts.net`) and 65 reverse zones. These are the 66 zones from contract behavior S5, listed independently.
     static let magicDNSDomains: [String] = {
         let zones = ["tail0001.ts.net", "0.e.1.a.c.5.1.1.a.7.d.f.ip6.arpa"] + (64...127).map { "\($0).100.in-addr.arpa" }
-        // Sort strings with the trailing dot, then remove the dot.
         return zones.map { $0 + "." }.sorted { Array($0.utf8).lexicographicallyPrecedes(Array($1.utf8)) }.map { String($0.dropLast()) }
     }()
 
@@ -245,9 +236,7 @@ struct TunnelSettingsDNSTests {
     func noSuffix() throws {
         let settings = try dns(#"{"Proxied":true}"#, selfName: "")
         #expect(settings.dnsServers.isEmpty && settings.dnsMatchDomains.isEmpty)
-        // There is also no suffix when the name consists of just a dot.
         #expect(try dns(#"{"Proxied":true}"#, selfName: "...").dnsMatchDomains.isEmpty)
-        // Other zones are still emitted without a suffix.
         let extra = try dns(#"{"Proxied":true,"Routes":{"corp.example.com":[]}}"#, selfName: "")
         #expect(extra.dnsMatchDomains == ["corp.example.com"])
         #expect(extra.dnsServers.count == 2)
@@ -270,7 +259,6 @@ struct TunnelSettingsDNSTests {
         #expect(settings.dnsMatchDomains == ["corp.example.com", "null.example.com"])
         #expect(settings.dnsServers.map(\.description) == ["100.100.100.100", "fd7a:115c:a1e0::53"])
 
-        // If there are only global Resolvers and no zones, leave DNS unset (the default OS DNS resolves names).
         let globalOnly = try dns(#"{"Proxied":false,"Resolvers":[{"Addr":"192.0.2.53"}],"Routes":{"split.example.com":[{"Addr":"192.0.2.55"}]}}"#)
         #expect(globalOnly.dnsServers.isEmpty && globalOnly.dnsMatchDomains.isEmpty)
     }
@@ -283,7 +271,6 @@ struct TunnelSettingsDNSTests {
             let on = try dns(#"{"Proxied":true,"Routes":{"\#(key)":[]}}"#)
             #expect(on.dnsMatchDomains == Self.magicDNSDomains, "\(key)")
         }
-        // The same applies to root names in ExtraRecords.
         let extra = try dns(#"{"ExtraRecords":[{"Name":".","Value":"100.64.0.9"},{"Name":"","Value":"100.64.0.9"}]}"#)
         #expect(extra.dnsMatchDomains.isEmpty)
     }
@@ -302,7 +289,6 @@ struct TunnelSettingsDNSTests {
         """#
         let settings = try dns(config)
         let added = ["svc.example.com", "v6.example.net", "1.100.in-addr.arpa"]
-        // Skip names under the suffix, under earlier ExtraRecords, or under Routes with resolvers.
         #expect(Set(settings.dnsMatchDomains) == Set(Self.magicDNSDomains + added))
         #expect(!settings.dnsMatchDomains.contains("host.tail0001.ts.net"))
         #expect(!settings.dnsMatchDomains.contains("b.svc.example.com"))
@@ -338,7 +324,6 @@ struct TunnelSettingsDNSTests {
         #expect(settings.dnsMatchDomains.isEmpty)
         #expect(settings.dnsServers.isEmpty)
 
-        // If the same configuration has one valid entry, only that entry becomes a zone.
         let mixed = try dns(#"{"ExtraRecords":[\#(invalid.joined(separator: ",")),{"Name":"ok.example.com","Type":"A","Value":"100.64.0.9"},{"Name":"ok6.example.com","Type":"AAAA","Value":"fd7a:115c:a1e0::9"}]}"#)
         #expect(mixed.dnsMatchDomains == ["ok.example.com", "ok6.example.com"])
     }
@@ -363,7 +348,6 @@ struct TunnelSettingsDNSTests {
 
     @Test("Sort match domains as strings with trailing dots, then remove the dots")
     func sortsWithTrailingDot() throws {
-        // Sorting without the trailing dot gives a < a.b < a.b-c. With trailing dots, "a." < "a.b-c." < "a.b." ('-' 0x2D < '.' 0x2E).
         let settings = try dns(#"{"Routes":{"a.b":[],"a.b-c":[],"a":[]}}"#)
         #expect(settings.dnsMatchDomains == ["a", "a.b-c", "a.b"])
     }
@@ -381,7 +365,6 @@ struct TunnelSettingsDNSTests {
             #expect(expired.dnsServers.isEmpty && expired.dnsMatchDomains.isEmpty, "\(extra)")
             #expect(expired.addresses == live.addresses && expired.routes == live.routes, "\(extra)")
         }
-        // DNS remains present before the expiry time.
         #expect(try settings(#","KeyExpiry":"2027-01-15T08:00:01Z""#) == live)
     }
 

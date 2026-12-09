@@ -14,7 +14,6 @@ let package = Package(
         .library(name: "SwiftailMagicsock", targets: ["SwiftailMagicsock"]),
         .library(name: "SwiftailEngine", targets: ["SwiftailEngine"]),
         .library(name: "Swiftail", targets: ["Swiftail"]),
-        // Optional products (M7) only for apps that act as servers. iOS tunnel extensions do not link them.
         .library(name: "SwiftailCertificates", targets: ["SwiftailCertificates"]),
         .library(name: "SwiftailLoopback", targets: ["SwiftailLoopback"]),
 
@@ -35,7 +34,6 @@ let package = Package(
         .target(name: "SwiftailHTTP2"),
         .testTarget(name: "SwiftailHTTP2Tests", dependencies: ["SwiftailHTTP2"], resources: [.copy("Fixtures")]),
         .testTarget(name: "SwiftailHTTP2InteropTests", dependencies: ["SwiftailHTTP2"]),
-        // Tailnet Lock (TKA) data formats and verification, with no sockets, files, or clocks. This target has no library product.
         .target(name: "SwiftailTKA", dependencies: ["SwiftailBase", "SwiftailCrypto"]),
         .testTarget(
             name: "SwiftailTKATests",
@@ -49,7 +47,6 @@ let package = Package(
             dependencies: ["SwiftailControl", "SwiftailBase", "SwiftailCrypto", "SwiftailHTTP2", "SwiftailTKA"],
             resources: [.copy("Fixtures")]
         ),
-        // Edge I/O for targets that open sockets (Control, DERP, Swiftail). This target has no library product.
         .target(name: "SwiftailIO", dependencies: ["SwiftailBase"]),
         .testTarget(name: "SwiftailIOTests", dependencies: ["SwiftailIO"]),
         .target(name: "SwiftailMagicsock", dependencies: ["SwiftailBase", "SwiftailCrypto"]),
@@ -79,17 +76,14 @@ let package = Package(
             name: "SwiftailInteropTests",
             dependencies: ["Swiftail", "SwiftailBase", "SwiftailControl", "SwiftailMagicsock", "SwiftailCertificates", "SwiftailLoopback", "SwiftailPairing"]
         ),
-        // Issues, stores, and renews ts.net certificates (ACME DNS-01) using CryptoKit, Security, and Foundation's URLSession.
-        .target(name: "SwiftailCertificates", dependencies: ["Swiftail", "SwiftailBase", "SwiftailControl"]),
+        .target(name: "SwiftailCertificates", dependencies: ["Swiftail", "SwiftailBase", "SwiftailControl", "SwiftailIO"]),
         .testTarget(
             name: "SwiftailCertificatesTests",
             dependencies: ["SwiftailCertificates", "Swiftail", "SwiftailBase"],
             resources: [.copy("Fixtures")]
         ),
-        // Bridges tailnet connections to an OS TCP listener on 127.0.0.1.
         .target(name: "SwiftailLoopback", dependencies: ["Swiftail", "SwiftailBase", "SwiftailCrypto", "SwiftailIO"]),
         .testTarget(name: "SwiftailLoopbackTests", dependencies: ["SwiftailLoopback", "Swiftail", "SwiftailBase", "SwiftailIO", "SwiftailControl", "SwiftailEngine"]),
-        // Pairs apps by QR code or link and issues single-use auth keys (M9) using CryptoKit, Network, CoreImage, and Foundation's URLSession.
         .target(name: "SwiftailPairing", dependencies: ["Swiftail", "SwiftailBase", "SwiftailCrypto", "SwiftailIO"]),
         .testTarget(
             name: "SwiftailPairingTests",

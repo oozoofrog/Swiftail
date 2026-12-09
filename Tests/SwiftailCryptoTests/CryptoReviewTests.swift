@@ -1,19 +1,3 @@
-// Go comparisons and boundary input tests added in the independent review.
-//
-// `Vectors/crypto-review-go.json` contains Go outputs for input categories absent from the existing reference values (`ed25519-verify.json`, `argon2i-go.json`, `blake2b-kat.json`).
-// See `Vectors/README.md` for how it was generated.
-// - `scalarReduction` uses `edwards25519.Scalar.SetUniformBytes`. Inputs include boundaries such as kL and kL±1 (k ≤ 20), 2^n, 2^n±1, 2^n±L, and 2^512−1, plus random values.
-// - `field` covers `field.Element` multiplication, squaring, addition, subtraction, negation, inversion, `SqrtRatio`, and long operation chains. Inputs pair 0…39, p±0…39, 2^51 and 2^102 and other
-//   limb boundaries, and representations with the top bit set.
-// - `pointDecoding` uses `Point.SetBytes`, `Bytes`, and `MultByCofactor`. y = 0…59, p…2^255−1, and p−59…p with both sign bits 0 and 1.
-// - `verify` covers both verification rules. Small-order A (including noncanonical encodings) × R = [S]B + T × boundary S (1, L−1, 2^252, 2^252−1),
-//   noncanonical S (L, L+1, 2L−1, 2^253−1, …), small-order components in both A and R of real keys, and messages from 0 bytes to 1 MiB.
-//   If `messageLength` is greater than 0, the message is a byte sequence with byte i equal to (31·i + 7) mod 256.
-// - `blake2b` uses `golang.org/x/crypto/blake2b.New(outputLength, key)`. Key byte i is (13·i + 1) mod 256,
-//   and input byte i is (7·i + keyLength + outputLength) mod 256. Covers all key lengths 0…64.
-// - `argon2i` uses `argon2.Key`. Parallelism 3, 5, 7, 16, 255, memory 8p, 8p+1, 8p+3, 12p−1, 10 passes, 5–4096 output bytes, empty secrets and salts,
-//   and memory with a segment length that is not a multiple of 128. `goOnly` marks parameters only Go accepts (output under 4 bytes and memory under 8p).
-
 import Foundation
 import Testing
 
@@ -60,7 +44,6 @@ private func pattern(_ count: Int, multiplier: Int, offset: Int) -> [UInt8] {
     (0..<count).map { UInt8(truncatingIfNeeded: $0 * multiplier + offset) }
 }
 
-/// Recovers the bytes from bits because `Scalar` has no byte accessor.
 private func littleEndianBytes(_ s: Scalar) -> [UInt8] {
     (0..<32).map { byte in (0..<8).reduce(UInt8(0)) { $0 | (s.bit(8 * byte + $1) ? 1 << $1 : 0) } }
 }
@@ -81,7 +64,6 @@ struct CryptoReviewTests {
         #expect(cases.count == 403)
         for c in cases {
             let a = FieldElement(bytes: bytes(c.a)), b = FieldElement(bytes: bytes(c.b))
-            // The chain follows the Go generator's order and carries intermediate values with grown limbs through many operations.
             var x = a
             for _ in 0..<16 {
                 x = x * b; x = x - a; x = x.squared(); x = x + b; x = -x; x = x + x; x = x - b
@@ -131,7 +113,6 @@ struct CryptoReviewTests {
             }
         }
         #expect(mismatches.isEmpty, "\(mismatches.count) verdicts differ from Go: \(mismatches.prefix(5))")
-        // The two rules do differ on some cases in the set (the comparison is meaningful only if ZIP-215 alone accepts some cases).
         #expect(cases.contains { $0.zip215 && !$0.standard })
         #expect(cases.contains { $0.zip215 && $0.standard })
     }
@@ -189,8 +170,6 @@ struct CryptoReviewTests {
                     let zip215 = Ed25519Verification.isValidZIP215(signature: signature, message: [fill], publicKey: publicKey)
                     let standard = Ed25519Verification.isValidStandard(signature: signature, message: [fill], publicKey: publicKey)
                     if signatureLength == 64, publicKeyLength == 32, fill == 0 {
-                        // A = R = (the point of order 4 with y = 0), S = 0. Since [8](−[k]A − R) = 0, ZIP-215 accepts any message
-                        // (as in the vector of the same form in ed25519consensus zip215_test.go). The standard rule depends on k mod 4, so this test omits it.
                         #expect(zip215)
                         _ = standard
                     } else {
@@ -199,7 +178,6 @@ struct CryptoReviewTests {
                 }
             }
         }
-        // Random 64-byte and 32-byte inputs mix off-curve points, S ≥ L, and high bits of sig[63]. The probability of a true result is negligible.
         for _ in 0..<500 {
             let signature = (0..<64).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
             let publicKey = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
@@ -209,12 +187,12 @@ struct CryptoReviewTests {
     }
 
     @Test("Out-of-range Argon2i parameters yield invalidLength without trapping", arguments: [
-        (UInt32(1), UInt32(8), UInt8(0), 32),       // Parallelism 0
-        (UInt32(0), UInt32(8), UInt8(1), 32),       // Passes 0
-        (UInt32(1), UInt32(0), UInt8(1), 32),       // Memory 0
-        (UInt32(1), UInt32(7), UInt8(1), 32),       // Memory 8p − 1
-        (UInt32(1), UInt32(2039), UInt8(255), 32),  // Memory 8·255 − 1
-        (UInt32(1), UInt32(8), UInt8(1), 3),        // Output 3
+        (UInt32(1), UInt32(8), UInt8(0), 32),
+        (UInt32(0), UInt32(8), UInt8(1), 32),
+        (UInt32(1), UInt32(0), UInt8(1), 32),
+        (UInt32(1), UInt32(7), UInt8(1), 32),
+        (UInt32(1), UInt32(2039), UInt8(255), 32),
+        (UInt32(1), UInt32(8), UInt8(1), 3),
         (UInt32(1), UInt32(8), UInt8(1), 0),
         (UInt32(1), UInt32(8), UInt8(1), -1),
         (UInt32(1), UInt32(8), UInt8(1), Int.min),

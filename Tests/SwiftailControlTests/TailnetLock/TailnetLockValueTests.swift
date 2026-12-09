@@ -1,6 +1,3 @@
-// Tailnet lock without I/O: deciding what to do, filtering, and RPC JSON.
-// Contract `docs/contracts/SwiftailTailnetLock.md`, behaviors N2, P, and Y7, unit tests 18, 19, and 21.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -13,7 +10,6 @@ import SwiftailBase
 struct TailnetLockPlanTests {
     private static func hash(_ byte: UInt8) -> AUMHash? { AUMHash([UInt8](repeating: byte, count: 32)) }
 
-    /// What the server reports: disabled, enabled (no head), enabled (same head as local), and enabled (different head).
     private static let servers: [(name: String, state: ServerLockState)] = [
         ("Disabled", ServerLockState()),
         ("Disabled with a head", ServerLockState(isEnabled: false, head: hash(1))),
@@ -24,7 +20,6 @@ struct TailnetLockPlanTests {
 
     @Test("Every table cell: local state × capability × server report")
     func table() {
-        // (Whether local state exists, capability) → action for each of the five server states.
         let expected: [(hasLocal: Bool, hasCapability: Bool, plans: [TailnetLockPlan])] = [
             (false, false, [.nothing, .nothing, .nothing, .nothing, .nothing]),
             (false, true, [.nothing, .nothing, .bootstrap, .bootstrap, .bootstrap]),
@@ -41,21 +36,15 @@ struct TailnetLockPlanTests {
         }
     }
 
-    /// Rechecks the table from contract behavior N2 starting with the server's `TKAInfo`. An unreadable head means "enabled, head unknown," so without local state
-    /// it bootstraps (`.unverified` during bootstrap and on failure), and with local state it synchronizes (filtering with the old state meanwhile). No cell means
-    /// "pass through without filtering." The only `.nothing` cells have no local state and either no capability (as in Go) or a server report of disabled,
-    /// or have matching local and server heads (§5, TL-11b item 3).
     @Test("From TKAInfo to action: An unreadable head means enabled with an unknown head")
     func tableFromTKAInfo() throws {
         let local = try #require(Self.hash(1)), other = try #require(Self.hash(2))
-        // (Server-supplied TKAInfo, [no local state and no capability, no local state with capability, local state present])
         let rows: [(json: String?, plans: [TailnetLockPlan])] = [
             (nil, [.nothing, .nothing, .verifyDisablement]),
             (#"{"Disabled":true}"#, [.nothing, .nothing, .verifyDisablement]),
             (#"{"Disabled":true,"Head":"not-a-hash"}"#, [.nothing, .nothing, .verifyDisablement]),
             ("{}", [.nothing, .bootstrap, .synchronize]),
             (#"{"Head":"not-a-hash"}"#, [.nothing, .bootstrap, .synchronize]),
-            // Go strips the newline and reads this text, while Swiftail rejects it (behavior D10).
             (#"{"Head":"\#(local.text.prefix(50))\r\n"}"#, [.nothing, .bootstrap, .synchronize]),
             (#"{"Head":"\#(local.text)"}"#, [.nothing, .bootstrap, .nothing]),
             (#"{"Head":"\#(other.text)"}"#, [.nothing, .bootstrap, .synchronize]),
@@ -75,7 +64,6 @@ struct TailnetLockPlanTests {
     @Test("Compares heads by their 32 bytes instead of their text")
     func headComparison() throws {
         let local = try #require(Self.hash(2))
-        // Text differing only in the unused bits of the last character decodes to the same hash (final characters `A` and `B` for a hash whose last bit is 0).
         let sameBytes = try #require(AUMHash(text: String(local.text.dropLast()) + "B"))
         #expect(String(local.text.dropLast()) + "B" != local.text)
         let plan = TailnetLockPlan(localHead: local, hasCapability: false, server: ServerLockState(isEnabled: true, head: sameBytes))
@@ -131,7 +119,6 @@ struct NetmapLockFilterTests {
             peers: [
                 LockTesting.peerJSON(2, key: keys[0], signature: try signer.signature(for: keys[0])),
                 LockTesting.peerJSON(3, key: keys[1]),
-                // A signature for a different node key and a signature from an untrusted key.
                 LockTesting.peerJSON(4, key: keys[2], signature: try signer.signature(for: keys[0])),
                 LockTesting.peerJSON(5, key: keys[3], signature: try stranger.signature(for: keys[3])),
                 LockTesting.peerJSON(6, key: keys[4], apiOnly: true),
@@ -141,7 +128,6 @@ struct NetmapLockFilterTests {
         #expect(filtered.peers.map(\.id) == [2, 6])
         #expect(filtered.tailnetLock == TailnetLockStatus(mode: .enforcing, head: authority.head.text, filteredPeerCount: 3))
         #expect(!filtered.tailnetLock.isLockedOut)
-        // Everything except the peers stays unchanged.
         var expected = raw
         expected.peers = filtered.peers
         expected.tailnetLock = filtered.tailnetLock
@@ -160,7 +146,6 @@ struct NetmapLockFilterTests {
             selfNode: LockTesting.selfJSON(key: LockTesting.newNodeKey()),
             peers: [
                 LockTesting.peerJSON(2, key: newKey, signature: rotated),
-                // Two peers exempt from signature checks: one uses a key made obsolete by rotation, and the other uses an unrelated key.
                 LockTesting.peerJSON(3, key: oldKey, apiOnly: true),
                 LockTesting.peerJSON(4, key: bystander, apiOnly: true),
             ]
@@ -185,7 +170,6 @@ struct NetmapLockFilterTests {
             #expect(filtered.selfNode.key == selfKey)
             #expect(filtered.tailnetLock.signingRequest == request)
             #expect(filtered.tailnetLock.isLockedOut)
-            // The signed peer stays (it excludes this node, so communication fails).
             #expect(filtered.peers.map(\.id) == [2])
         }
         let signed = try netmap(selfNode: LockTesting.selfJSON(key: selfKey, signature: signer.signature(for: selfKey)), peers: peers)
@@ -231,7 +215,6 @@ struct TKARequestJSONTests {
             #"{"Ancestors":["A","B"],"Head":"H","NodeKey":"\#(key)","Version":148}"#)
         #expect(try json(TKASyncSendRequest(nodeKey: nodeKey, head: "H", missingAUMs: [])) ==
             #"{"Head":"H","Interactive":false,"MissingAUMs":[],"NodeKey":"\#(key)","Version":148}"#)
-        // AUMs use standard base64 with padding.
         #expect(try json(TKASyncSendRequest(nodeKey: nodeKey, head: "H", missingAUMs: [[0xfb, 0xff], [1]])) ==
             #"{"Head":"H","Interactive":false,"MissingAUMs":["+/8=","AQ=="],"NodeKey":"\#(key)","Version":148}"#)
     }
@@ -260,8 +243,6 @@ struct TKARequestJSONTests {
         #expect(try JSONDecoder().decode(TKASyncSendResponse.self, from: Data(#"{"Head":"H"}"#.utf8)).head == "H")
     }
 
-    /// §5, TL-11b item 5: Check the count before base64-decoding entries. At 4,097 entries, even if the first entry is invalid base64,
-    /// the error is the count limit instead.
     @Test("MissingAUMs in a sync/offer response accepts up to 4,096 entries and rejects 4,097 before decoding")
     func missingAUMCountLimit() throws {
         let limit = TKASyncOfferResponse.maximumMissingAUMCount
@@ -281,7 +262,6 @@ struct TKARequestJSONTests {
                 #expect(context.debugDescription == "MissingAUMs exceeds the count limit", "\(first): \(context.debugDescription)")
             }
         }
-        // An invalid base64 entry within the limit still fails.
         #expect(throws: DecodingError.self) {
             try JSONDecoder().decode(TKASyncOfferResponse.self, from: body(["*"] + Array(repeating: "AQ==", count: limit - 1)))
         }

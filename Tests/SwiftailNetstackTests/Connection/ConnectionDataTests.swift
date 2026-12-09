@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Data exchange: bidirectional transfer, delayed ACKs, retransmission (RTO, fast retransmit, Karn, limit), and sequence wraparound.
-/// Contract behaviors F5, R2~R7, and tests 3·4·9.
 @Suite("Data")
 struct ConnectionDataTests {
     @Test("Simultaneously sends 200KiB in each direction and receives matching bytes")
@@ -15,7 +13,6 @@ struct ConnectionDataTests {
         let received = try pair.exchange(clientSends: fromClient, serverSends: fromServer)
         #expect(received.serverReceived == fromClient)
         #expect(received.clientReceived == fromServer)
-        // The data in a sent segment is at most MSS.
         #expect(pair.clientSent.allSatisfy { $0.segment.payload.count <= 1_240 })
     }
 
@@ -71,7 +68,6 @@ struct ConnectionDataTests {
             #expect(acknowledgments.count == 1)
             #expect(acknowledgments.first?.acknowledgmentNumber == base)
         }
-        // The peer receives three duplicate ACKs and performs fast retransmit. advance at the end of the batch has no ACK left.
         #expect(peer.connection.advance(to: peer.now).segments.isEmpty)
         let fill = peer.segment(sequence: base, flags: [.ack], payload: patternBytes(count: 200))
         let filled = peer.connection.receive(fill, at: peer.now).segments
@@ -118,7 +114,6 @@ struct ConnectionDataTests {
             return true
         }
         let sentAt = pair.now
-        // Only two segments follow, so there are only two duplicate ACKs (three would trigger fast retransmit before RTO).
         let data = patternBytes(count: 3 * 1_240)
         _ = pair.write(data, from: .client)
         try pair.deliver()
@@ -146,7 +141,6 @@ struct ConnectionDataTests {
         let copies = pair.clientSent.filter { $0.segment.sequenceNumber == SequenceNumber(1_001) && !$0.segment.payload.isEmpty }
         #expect(copies.count == 2)
         #expect(copies.allSatisfy { $0.at == copies[0].at })
-        // After a full ACK, cwnd = min(ssthresh, max(FlightSize, SMSS) + SMSS) = min(4960, 2480)
         #expect(pair.client.congestionWindow == 2 * 1_240)
     }
 

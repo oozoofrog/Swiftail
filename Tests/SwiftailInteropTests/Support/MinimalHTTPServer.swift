@@ -1,8 +1,3 @@
-// Test-only HTTP/1.1 server for gate (a) 8–10 (`docs/contracts/SwiftailHost.md` contract §7, behavior B7, first adopter review findings 7, 8, and 11).
-//
-// Implements the minimum needed to mimic the first adopter's host: pairing, install sessions, manifest, and IPA. It does not reproduce the host's logic for pairing codes,
-// session lifetime, or published build checks (contract §7, "Scope of RemoteDebug E2E Reproduction").
-
 import CryptoKit
 import Foundation
 import Network
@@ -11,7 +6,6 @@ import SwiftailCertificates
 import SwiftailLoopback
 import Synchronization
 
-/// Install session table shared by servers so sessions survive a listener change (renewal).
 final class HostSessions: Sendable {
     struct Session: Sendable {
         let token: String
@@ -20,7 +14,6 @@ final class HostSessions: Sendable {
 
     private let sessions = Mutex<[Session]>([])
 
-    /// Issued sessions. The test retrieves the token for the next request (`peerHTTP` does not return the response body).
     var issued: [Session] { sessions.withLock { $0 } }
 
     func issue(for stableID: String) -> String {
@@ -30,7 +23,6 @@ final class HostSessions: Sendable {
         return token
     }
 
-    /// Finds the node bound to the token. The token is secret, so it is compared against every session in constant time (AGENTS.md).
     func stableID(forToken token: String) -> String? {
         let candidate = Array(token.utf8)
         var found: String?
@@ -46,7 +38,6 @@ final class HostSessions: Sendable {
     }
 }
 
-/// Pauses an IPA transfer after a specified number of bytes so the test can reliably catch a large transfer in progress (items 6 and 10).
 final class TransferHold: Sendable {
     private struct State {
         var reached = false
@@ -70,7 +61,6 @@ final class TransferHold: Sendable {
         for waiter in waiters { waiter.resume() }
     }
 
-    /// Waits for release once the sent byte count exceeds the threshold. Pauses only one transfer, the first to cross it.
     func pass(sent: UInt64) async {
         guard sent >= threshold else { return }
         await withCheckedContinuation { continuation in
@@ -85,12 +75,8 @@ final class TransferHold: Sendable {
     }
 }
 
-/// IPA byte sequence formed by repeating the first 1,048,573 bytes (a prime) of the seed's LCG64 stream (`NetstackStream`). This avoids holding 100MiB in memory
-/// or generating bytes one at a time even in debug builds, so generation does not limit throughput. The period is not a power of two, so MiB-aligned
-/// shifts in a Range (such as sending the two halves in reverse order) also yield different hashes.
 struct IPAContent: Sendable {
     static let period = 1_048_573
-    /// Maximum bytes returned at once. The table extends this far past the period so reads do not have to wrap.
     static let maximumChunk = 65_536
     private let table: [UInt8]
 
@@ -106,7 +92,6 @@ struct IPAContent: Sendable {
         return Array(table[start..<(start + count)])
     }
 
-    /// SHA-256 of `length` bytes starting at `offset` (lowercase hex).
     func digest(offset: UInt64, length: UInt64) -> String {
         var hash = SHA256()
         var done: UInt64 = 0
@@ -119,38 +104,22 @@ struct IPAContent: Sendable {
     }
 }
 
-/// Minimal test-only HTTP/1.1 server. Uses an `NWListener` on `127.0.0.1` (the system chooses the port) and accepts one request per connection.
-///
-/// Installs the bridge's options at the end of the listener's protocol stack (below TLS). The framer validates the one-time token the bridge sent at the start
-/// of the connection. Connections without a token cannot become `.ready`. When an accepted connection is `.ready`, call `bridge.origin(of:)` exactly once
-/// and disconnect if it returns nil (behavior B7). Plaintext mode behaves the same way.
-///
-/// Routes: `POST /pair` (the peer's `stableID` and `computedName`), `POST /sessions` (a token bound to that `stableID`),
-/// `GET /manifest?token=…`, and `GET /ipa?token=…` (`Range: bytes=a-b`). Returns 403 when the token's node differs from the connection's `Origin.peer.stableID`.
 final class MinimalHTTPServer: Sendable {
     enum Mode: Sendable { case tls, plain }
 
-    /// What happened on one connection. The test reads the disconnect as seen by the server.
     struct ConnectionRecord: Sendable {
         var sourcePort: UInt16 = 0
-        /// The peer reported by the bridge. A nil value means no identity was obtained for the connection.
         var stableID: String?
         var rejected = false
-        /// The first two words of a request line, such as `GET /ipa`.
         var request: String?
         var status: Int?
         var bodyBytesSent: UInt64 = 0
-        /// An error while sending the response (in the form `posix(ECONNRESET)`).
         var sendError: String?
-        /// How the receive started after reading the request ended: `eof` (no error) or `error(…)`.
         var receiveEnd: String?
-        /// Why the connection ended before `.ready`, or the error if `.failed` arrived afterward.
         var stateError: String?
     }
 
-    /// Request header limit.
     static let maximumHeadByteCount = 16_384
-    /// Request body limit (first adopter review finding 11: the test server also caps the body).
     static let maximumBodyByteCount = 65_536
 
     let port: UInt16
@@ -185,7 +154,6 @@ final class MinimalHTTPServer: Sendable {
         ipa = IPAContent(seed: ipaSeed)
     }
 
-    /// Starts the listener. TLS mode creates an identity from the `certificate` chain and key (`makeIdentity(_:)`).
     static func start(
         _ mode: Mode, certificate: TailnetCertificate?, label: String, bridge: LoopbackBridge, sessions: HostSessions,
         domain: String, ipaSeed: UInt64, ipaLength: UInt64, hold: TransferHold? = nil
@@ -203,7 +171,6 @@ final class MinimalHTTPServer: Sendable {
             parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
         }
         parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
-        // Always install it at the end (below TLS, immediately above TCP).
         parameters.defaultProtocolStack.applicationProtocols.append(bridge.makeListenerProtocolOptions())
         let listener = try NWListener(using: parameters)
         let (accepted, sink) = AsyncStream.makeStream(of: NWConnection.self)
@@ -232,7 +199,6 @@ final class MinimalHTTPServer: Sendable {
         return server
     }
 
-    /// Stops accepting new connections. Already accepted connections run to completion (first adopter review finding 3: the old listener after renewal).
     func stopAccepting() { listener.cancel() }
 
     func close() {
@@ -244,10 +210,6 @@ final class MinimalHTTPServer: Sendable {
         for connection in connections { connection.cancel() }
     }
 
-    // MARK: - Identity (snippet from contract §6, without using the keychain)
-
-    /// Converts a `TailnetCertificate` into a TLS identity. Uses `SecKeyCreateWithData` for the in-memory key without the keychain, `SecIdentityCreate` for the identity,
-    /// and `sec_identity_create_with_certificates` to include intermediates. The array contains the rest of the chain with the leaf excluded.
     static func makeIdentity(_ certificate: TailnetCertificate) throws -> sec_identity_t {
         let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyClass: kSecAttrKeyClassPrivate]
         guard let key = SecKeyCreateWithData(Data(certificate.privateKey.x963Representation) as CFData,
@@ -263,14 +225,11 @@ final class MinimalHTTPServer: Sendable {
         guard let leaf = certificates.first, let identity = SecIdentityCreate(nil, leaf, key) else {
             throw GateFailure("SecIdentityCreate returned nil (key and leaf do not match)")
         }
-        // Include only the chain after the leaf in the array. Including the leaf makes the server send it twice (verified in the gate: 3 certificates for a 2-certificate chain).
         guard let value = sec_identity_create_with_certificates(identity, Array(certificates.dropFirst()) as CFArray) else {
             throw GateFailure("sec_identity_create_with_certificates returned nil")
         }
         return value
     }
-
-    // MARK: - Response bodies (tests use the same functions to compute expected hashes)
 
     static func pairBody(stableID: String, computedName: String) -> [UInt8] {
         Array(#"{"stableID":"\#(stableID)","computedName":"\#(computedName)"}"#.utf8)
@@ -289,8 +248,6 @@ final class MinimalHTTPServer: Sendable {
         """.utf8)
     }
 
-    // MARK: - Connection
-
     private func accept(_ connection: NWConnection) {
         let log = ConnectionLog()
         state.withLock {
@@ -299,8 +256,6 @@ final class MinimalHTTPServer: Sendable {
         }
         Task {
             await self.serve(connection, log: log)
-            // Release completed connections. For a connection that ends before readiness, `cancel()` alone does not close its socket. The socket closes when `NWConnection`
-            // is released (retaining it keeps the peer that dialed without a token from seeing the end and leaves the server's descriptor open).
             self.state.withLock { $0.connections.removeAll { $0 === connection } }
         }
     }
@@ -336,7 +291,6 @@ final class MinimalHTTPServer: Sendable {
             return
         }
         log.update { $0.request = "\(request.method) \(request.path)" }
-        // Receive after the request to record how the peer ends the connection (clean EOF or error), per first adopter review finding 7.
         Task {
             while true {
                 switch await Self.receive(connection) {
@@ -404,7 +358,6 @@ final class MinimalHTTPServer: Sendable {
         await finish(connection, log: log)
     }
 
-    /// Handles a send failure. Briefly gives the pending receive time to record how it ended, then drops the connection.
     private func fail(_ connection: NWConnection, log: ConnectionLog, error: String) async {
         log.update { $0.sendError = error }
         for _ in 0..<40 where log.snapshot.receiveEnd == nil { try? await Task.sleep(for: .milliseconds(50)) }
@@ -420,7 +373,6 @@ final class MinimalHTTPServer: Sendable {
         await finish(connection, log: log)
     }
 
-    /// Closes the write direction (TLS close_notify), waits up to 5 seconds for the peer to close, then releases the connection.
     private func finish(_ connection: NWConnection, log: ConnectionLog) async {
         if let error = await Self.send(connection, [], final: true) { return await fail(connection, log: log, error: error) }
         for _ in 0..<100 where log.snapshot.receiveEnd == nil { try? await Task.sleep(for: .milliseconds(50)) }
@@ -437,7 +389,6 @@ final class MinimalHTTPServer: Sendable {
         return Array((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
     }
 
-    /// Accepts only a single `bytes=a-b` or `bytes=a-`.
     static func parseRange(_ value: String, length: UInt64) -> (UInt64, UInt64)? {
         guard value.hasPrefix("bytes=") else { return nil }
         let parts = value.dropFirst(6).split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
@@ -447,13 +398,10 @@ final class MinimalHTTPServer: Sendable {
         return (start, end)
     }
 
-    // MARK: - Request reading
-
     struct Request: Sendable {
         let method: String
         let path: String
         let query: [String: String]
-        /// Names are lowercase.
         let headers: [String: String]
     }
 
@@ -501,11 +449,8 @@ final class MinimalHTTPServer: Sendable {
         return .request(Request(method: String(requestLine[0]), path: components.path, query: query, headers: headers))
     }
 
-    // MARK: - Asynchronous NWConnection wrappers
-
     enum Received: Sendable { case bytes([UInt8]), end, failed(String) }
 
-    /// Waits for `.ready`. Returns the reason on failure. Also records `.failed` after readiness.
     private static func ready(_ connection: NWConnection, log: ConnectionLog) async -> String? {
         await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
             let once = Mutex<CheckedContinuation<String?, Never>?>(continuation)
@@ -535,7 +480,6 @@ final class MinimalHTTPServer: Sendable {
         }
     }
 
-    /// Sends and waits for the network stack to accept the bytes. Returns the error on failure. Closes the write direction if `final` is true.
     static func send(_ connection: NWConnection, _ bytes: [UInt8], final: Bool = false) async -> String? {
         await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
             connection.send(content: bytes.isEmpty ? nil : Data(bytes), contentContext: final ? .finalMessage : .defaultMessage,
@@ -555,7 +499,6 @@ final class MinimalHTTPServer: Sendable {
     }
 }
 
-/// Converts a missing value into a gate failure so synchronous helpers outside test functions do not have to use `#require`.
 func requireValue<T>(_ value: T?, _ description: String = "Missing value") throws -> T {
     guard let value else { throw GateFailure(description) }
     return value

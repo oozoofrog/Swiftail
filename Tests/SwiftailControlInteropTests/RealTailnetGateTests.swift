@@ -1,10 +1,3 @@
-// M2 final gate. Registers as an ephemeral node with the production control server to check differences from testcontrol.
-//
-// Runs only with an ephemeral auth key supplied by the owner. Reads the key from a file instead of an environment variable to keep it out of process listings and
-// logs. Output contains only counts and Booleans. It omits real tailnet names, device names, addresses, and keys.
-//
-//   SWIFTAIL_REAL_AUTHKEY_FILE=<file-containing-the-key> eyebuild swift m1-gate -- test --filter RealTailnetGateTests
-
 import Foundation
 import SwiftailBase
 import Testing
@@ -48,7 +41,7 @@ struct RealTailnetGateTests {
             for await event in client.events {
                 switch event {
                 case .loginRequired:
-                    return (registered, netmaps, -1, first)   // Interactive login required after auth key registration failed
+                    return (registered, netmaps, -1, first)
                 case .registered:
                     registered = true
                 case .netmap(let netmap):
@@ -61,7 +54,6 @@ struct RealTailnetGateTests {
             }
             return (registered, netmaps, disconnects, first)
         }
-        // If the map is quiet, no events arrive and the loop above does not end. End run after the hold interval to close the stream.
         try await Task.sleep(for: hold + .seconds(5))
         running.cancel()
         let (didRegister, netmapCount, disconnectCount, netmap) = await observing.value
@@ -70,7 +62,6 @@ struct RealTailnetGateTests {
         if let failure {
             Issue.record("run() ended with an error: \(redacted(String(describing: failure)))")
         }
-        // Tailnet lock diagnostics. Check only the state reported by the server in the last map session and omit hash values.
         let serverLock = await client.lockSession.server
         print("Final gate diagnostics: server reports lock enabled \(serverLock.isEnabled), head present \(serverLock.head != nil)")
         #expect(disconnectCount != -1, "Interactive login was required because the auth key was not accepted")
@@ -94,13 +85,6 @@ struct RealTailnetGateTests {
     }
 }
 
-/// Preceding step for M8 gate (b). Checks whether the production server accepts a node registered with pre-tailnet-lock Swiftail (registration request `NLKey` was 0)
-/// when it reconnects with current Swiftail after filling in a new NL key in the same identity file. This is the upgrade path for existing users.
-///
-/// Create the state directory by registering once with the pre-M8 commit (`6f30600`), using an auth key and an ephemeral node. Supply no auth key here.
-/// If the server already removed the node, a new registration would bypass the upgrade path, so let a login requirement expose that case.
-///
-///   SWIFTAIL_REAL_STATE_DIR=<state-directory-registered-with-the-old-commit> eyebuild swift m1-gate -- test --filter RealTailnetUpgradeTests
 @Suite("Step before M8 gate (b): Upgrading an old identity", .enabled(if: realStateDirectory != nil,
     "Skipping because SWIFTAIL_REAL_STATE_DIR is missing"), .timeLimit(.minutes(3)))
 struct RealTailnetUpgradeTests {

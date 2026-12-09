@@ -5,7 +5,6 @@ import SwiftailBase
 import SwiftailCrypto
 @testable import SwiftailMagicsock
 
-/// The identity of one test node, including its disco private key, node key, and UDP address. Test keys are derived from fixed bytes.
 struct TestIdentity {
     let discoKey: Curve25519.KeyAgreement.PrivateKey
     let nodeKey: NodePublicKey
@@ -19,12 +18,10 @@ struct TestIdentity {
 
     var discoPublicKey: DiscoPublicKey { DiscoPublicKey(discoKey.publicKey) }
 
-    /// Represents this identity as a netmap peer.
     func peer(homeDERP: Int64 = 1, endpoints: [IPEndpoint]) -> Magicsock.Peer {
         Magicsock.Peer(key: nodeKey, discoKey: discoPublicKey, homeDERP: homeDERP, endpoints: endpoints)
     }
 
-    /// Creates a `Magicsock` for this identity using `localAddresses` for the interface addresses and its own address's port.
     func magicsock(localAddresses: [IPAddress] = [], at now: ContinuousClock.Instant = sockT0) -> Magicsock {
         Magicsock(
             discoKey: discoKey, nodeKey: nodeKey, localPort: address.port,
@@ -32,18 +29,15 @@ struct TestIdentity {
         )
     }
 
-    /// Opens a disco packet received by this identity. Reads the sender key from the packet.
     func open(_ packet: [UInt8]) throws -> DiscoMessage {
         let sender = try #require(DiscoPacket.senderKey(of: packet))
         return try DiscoPacket.open(packet, sharedKey: DiscoSharedKey(privateKey: discoKey, peerPublicKey: sender))
     }
 
-    /// Builds a disco packet for this identity to send to `receiver`.
     func seal(_ message: DiscoMessage, to receiver: DiscoPublicKey, nonce: UInt8 = 1) throws -> [UInt8] {
         try seal(plaintext: message.plaintext, to: receiver, nonce: nonce)
     }
 
-    /// Seals arbitrary plaintext into a disco packet, for making unsupported types.
     func seal(plaintext: [UInt8], to receiver: DiscoPublicKey, nonce: UInt8 = 1) throws -> [UInt8] {
         let sharedKey = try DiscoSharedKey(privateKey: discoKey, peerPublicKey: receiver)
         let nonceBytes = [UInt8](repeating: nonce, count: NaClSecretBox.nonceByteCount)
@@ -51,14 +45,12 @@ struct TestIdentity {
     }
 }
 
-/// The test reference time and times after it.
 let sockT0 = ContinuousClock.now
 
 func sockTime(_ milliseconds: Int64) -> ContinuousClock.Instant {
     sockT0 + .milliseconds(milliseconds)
 }
 
-/// A test STUN server that builds an XOR-MAPPED-ADDRESS response from the request TxID and source address (RFC 5389 §15.2).
 enum TestSTUN {
     static func server() throws -> IPEndpoint { try #require(IPEndpoint("198.51.100.53:3478")) }
 
@@ -73,12 +65,10 @@ enum TestSTUN {
 }
 
 extension Magicsock.Output {
-    /// Returns the bytes if this is a STUN request.
     var stunRequest: [UInt8]? {
         if case .udp(let bytes, _) = self, STUNMessage.looksLikeSTUN(bytes) { bytes } else { nil }
     }
 
-    /// Returns the bytes and destination if this is a disco packet.
     var discoPacket: (bytes: [UInt8], udp: IPEndpoint?, derp: NodePublicKey?)? {
         switch self {
         case .udp(let bytes, let to) where DiscoPacket.isDisco(bytes): (bytes, to, nil)
@@ -88,7 +78,6 @@ extension Magicsock.Output {
     }
 }
 
-/// A test datagram that looks like WireGuard transport (type 4) and carries a sequence number. It is distinguishable from disco and STUN.
 func testDatagram(_ sequence: UInt32) -> [UInt8] {
     [4, 0, 0, 0, UInt8(sequence >> 24), UInt8(sequence >> 16 & 0xFF), UInt8(sequence >> 8 & 0xFF), UInt8(sequence & 0xFF)]
 }
@@ -97,12 +86,6 @@ func isTestDatagram(_ bytes: [UInt8]) -> Bool {
     bytes.count == 8 && bytes[0] == 4
 }
 
-/// A network connecting two `Magicsock` instances in memory.
-///
-/// Delivers each node's `.udp` to the node at that address (or the test STUN server) and `.derp` to the node for that key, after a delay. The network
-/// can block UDP (STUN is exempt) and can temporarily drop only one node's outgoing UDP Pongs. In time order, it processes
-/// delivery → deadlines (`advance`) → scheduled sends. Each sender-receiver pair has at most one scheduled send.
-/// An `echo` node sends received WireGuard datagrams back to their sender.
 struct TestNetwork {
     struct Node {
         let identity: TestIdentity
@@ -116,7 +99,6 @@ struct TestNetwork {
         case derp([UInt8], from: NodePublicKey, region: Int64)
     }
 
-    /// One delivered disco message.
     struct DiscoRecord {
         let time: ContinuousClock.Instant
         let from: Int
@@ -125,7 +107,6 @@ struct TestNetwork {
         let message: DiscoMessage
     }
 
-    /// One send from a node, grouping UDP and DERP output with the same bytes and time.
     struct DataSend {
         let time: ContinuousClock.Instant
         var udp: Bool
@@ -137,19 +118,14 @@ struct TestNetwork {
     let stunServer: IPEndpoint
     private(set) var now = sockT0
     var udpBlocked = false
-    /// Drops UDP Pongs sent by this node during this range (exclusive end).
     var pongLoss: (from: Int, during: Range<ContinuousClock.Instant>)?
-    /// One-way UDP latency.
     var udpLatency: Duration = .milliseconds(1)
     let derpLatency: Duration = .milliseconds(10)
     let stunLatency: Duration = .milliseconds(5)
 
-    /// All output, with its time and node.
     private(set) var log: [(time: ContinuousClock.Instant, node: Int, output: Magicsock.Output)] = []
     private(set) var discoLog: [DiscoRecord] = []
-    /// Datagrams a node delivered as `.wireGuard`.
     private(set) var received: [(time: ContinuousClock.Instant, node: Int, bytes: [UInt8])] = []
-    /// Counts how often `nextDeadline` differed from the earliest component deadline or stayed in the past after `advance`.
     private(set) var deadlineViolations = 0
 
     private var inFlight: [(time: ContinuousClock.Instant, to: Int, delivery: Delivery)] = []
@@ -163,8 +139,6 @@ struct TestNetwork {
         stunServer = try TestSTUN.server()
     }
 
-    // MARK: Inputs
-
     mutating func setPeers(_ node: Int, _ peers: [Magicsock.Peer]) {
         apply(nodes[node].sock.setPeers(peers, at: now), from: node)
     }
@@ -174,19 +148,16 @@ struct TestNetwork {
         apply(step(node) { $0.setRegions(regions, at: now, using: &$1) }, from: node)
     }
 
-    /// Injects `from`'s TSMP disco key advertisement as arriving at `to` now (the moment a WireGuard session is established, since this network has no WireGuard).
     mutating func advertiseDiscoKey(from: Int, to: Int) {
         let key = nodes[from].sock.discoPublicKey, sender = nodes[from].identity.nodeKey
         apply(nodes[to].sock.receiveDiscoKeyAdvertisement(key, from: sender, at: now), from: to)
     }
 
-    /// Sends one test datagram from `from` to `to` now.
     mutating func send(from: Int, to: Int) {
         sequence += 1
         send(testDatagram(sequence), from: from, to: to)
     }
 
-    /// Sends from `from` to `to` every `interval` starting now. Nil stops sends for that pair.
     mutating func sendRepeatedly(from: Int, to: Int, every interval: Duration?) {
         schedules.removeAll { $0.from == from && $0.to == to }
         if let interval {
@@ -194,7 +165,6 @@ struct TestNetwork {
         }
     }
 
-    /// Processes events through `end` and sets the time to `end`.
     mutating func run(until end: ContinuousClock.Instant) {
         var steps = 0
         while let next = nextEventTime(), next <= end {
@@ -224,9 +194,6 @@ struct TestNetwork {
         now = end
     }
 
-    // MARK: Queries
-
-    /// Returns `peer` path events emitted by `node` and their times.
     func pathEvents(_ node: Int, peer: Int) -> [(time: ContinuousClock.Instant, path: PeerPath?)] {
         let key = nodes[peer].identity.nodeKey
         return log.compactMap { entry in
@@ -235,7 +202,6 @@ struct TestNetwork {
         }
     }
 
-    /// Reports whether each test datagram sent by `node` (including echoes) went out over UDP or DERP.
     func dataSends(_ node: Int) -> [DataSend] {
         var sends: [DataSend] = []
         var lastKey: (ContinuousClock.Instant, [UInt8])?
@@ -259,9 +225,6 @@ struct TestNetwork {
         return sends
     }
 
-    // MARK: Network
-
-    /// Calls `body` with a node's `Magicsock` and random generator because two elements of the same array cannot be passed together as inout.
     private mutating func step(
         _ index: Int,
         _ body: (inout Magicsock, inout PathTestRandom) -> [Magicsock.Output]
@@ -310,7 +273,6 @@ struct TestNetwork {
         }
     }
 
-    /// Checks whether `pongLoss` applies to this Pong.
     private func losesPong(_ bytes: [UInt8], from node: Int, to target: Int) -> Bool {
         guard let pongLoss, pongLoss.from == node, pongLoss.during.contains(now), DiscoPacket.isDisco(bytes) else { return false }
         return (try? nodes[target].identity.open(bytes))?.isPong == true
@@ -338,7 +300,6 @@ struct TestNetwork {
         discoLog.append(DiscoRecord(time: now, from: from, to: node, viaDERP: viaDERP, message: message))
     }
 
-    /// Checks that `nextDeadline` is the earliest component deadline, including the idle deadline.
     private mutating func checkDeadlines() {
         for node in nodes {
             let parts = node.sock.peers.values.flatMap { [$0.path.nextDeadline, Magicsock.idleDeadline(of: $0)] }

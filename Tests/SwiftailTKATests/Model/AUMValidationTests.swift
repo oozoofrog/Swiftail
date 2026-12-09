@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Static validation (contract behavior A1, §7 test 4, Go `AUM.StaticValidate`, `Key.StaticValidate`, and `staticValidateCheckpoint`).
 @Suite("AUM static validation")
 struct AUMValidationTests {
     static let key = TrustedKey(kind: 1, votes: 1, publicKey: [UInt8](repeating: 0x21, count: 32))
@@ -23,7 +22,6 @@ struct AUMValidationTests {
     @Test("Required and forbidden fields by kind")
     func kinds() {
         let state = Self.checkpointState()
-        // AddKey requires Key and forbids KeyID, State, Votes, and Meta.
         #expect(Self.isValid(AUM(messageKind: 1, prevAUMHash: nil, key: Self.key)))
         #expect(!Self.isValid(AUM(messageKind: 1, prevAUMHash: nil)))
         #expect(!Self.isValid(AUM(messageKind: 1, prevAUMHash: nil, key: Self.key, keyID: Self.keyID)))
@@ -31,7 +29,6 @@ struct AUMValidationTests {
         #expect(!Self.isValid(AUM(messageKind: 1, prevAUMHash: nil, key: Self.key, state: state)))
         #expect(!Self.isValid(AUM(messageKind: 1, prevAUMHash: nil, key: Self.key, votes: 0)))
         #expect(!Self.isValid(AUM(messageKind: 1, prevAUMHash: nil, key: Self.key, meta: [])))
-        // RemoveKey requires nonempty KeyID and forbids Key, State, Votes, and Meta.
         #expect(Self.isValid(AUM(messageKind: 2, prevAUMHash: nil, keyID: [1])))
         #expect(!Self.isValid(AUM(messageKind: 2, prevAUMHash: nil)))
         #expect(!Self.isValid(AUM(messageKind: 2, prevAUMHash: nil, keyID: [])))
@@ -39,21 +36,18 @@ struct AUMValidationTests {
         #expect(!Self.isValid(AUM(messageKind: 2, prevAUMHash: nil, keyID: [1], state: state)))
         #expect(!Self.isValid(AUM(messageKind: 2, prevAUMHash: nil, keyID: [1], votes: 1)))
         #expect(!Self.isValid(AUM(messageKind: 2, prevAUMHash: nil, keyID: [1], meta: [])))
-        // UpdateKey requires nonempty KeyID and at least one of Votes and Meta (an empty map counts), and forbids Key and State.
         #expect(Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, keyID: [1], votes: 0)))
         #expect(Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, keyID: [1], meta: [])))
         #expect(!Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, keyID: [1])))
         #expect(!Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, keyID: [], votes: 1)))
         #expect(!Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, key: Self.key, keyID: [1], votes: 1)))
         #expect(!Self.isValid(AUM(messageKind: 4, prevAUMHash: nil, keyID: [1], state: state, votes: 1)))
-        // Checkpoint requires State and forbids KeyID, Key, Votes, and Meta.
         #expect(Self.isValid(AUM(messageKind: 5, prevAUMHash: nil, state: state)))
         #expect(!Self.isValid(AUM(messageKind: 5, prevAUMHash: nil)))
         #expect(!Self.isValid(AUM(messageKind: 5, prevAUMHash: nil, keyID: [], state: state)))
         #expect(!Self.isValid(AUM(messageKind: 5, prevAUMHash: nil, key: Self.key, state: state)))
         #expect(!Self.isValid(AUM(messageKind: 5, prevAUMHash: nil, state: state, votes: 1)))
         #expect(!Self.isValid(AUM(messageKind: 5, prevAUMHash: nil, state: state, meta: [])))
-        // NoOp and kinds 0 and 6 or higher have no kind-specific checks.
         for kind: UInt8 in [0, 3, 6, 9, 255] {
             #expect(Self.isValid(AUM(messageKind: kind, prevAUMHash: nil, keyID: [], votes: 7, meta: [])), "\(kind)")
         }
@@ -77,7 +71,6 @@ struct AUMValidationTests {
             key.kind = kind
             #expect(!addKey(key), "\(kind)")
         }
-        // Public key length is not checked.
         for publicKey: [UInt8]? in [nil, [], [1], [UInt8](repeating: 1, count: 33)] {
             var key = Self.key
             key.publicKey = publicKey
@@ -132,7 +125,6 @@ struct AUMValidationTests {
         state.keys[1].publicKey = state.keys[0].publicKey
         state.keys[1].votes = 9
         #expect(!checkpoint(state))
-        // A null public key and an empty public key are the same key by KeyID (behavior E6).
         state = Self.checkpointState(keyCount: 2)
         state.keys[0].publicKey = nil
         state.keys[1].publicKey = []
@@ -143,7 +135,6 @@ struct AUMValidationTests {
         state = Self.checkpointState()
         state.lastAUMHash = AUMHash([UInt8](repeating: 0, count: 32))
         #expect(!checkpoint(state))
-        // Checks State whenever present, regardless of kind.
         #expect(!Self.isValid(AUM(messageKind: 3, prevAUMHash: nil, state: Self.checkpointState(keyCount: 0))))
     }
 

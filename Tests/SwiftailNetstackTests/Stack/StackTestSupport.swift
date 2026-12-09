@@ -1,18 +1,13 @@
-// Shared stack test helpers. Provides `StackPair` to connect two stacks in memory, helpers for feeding handcrafted packets to one stack,
-// and table invariant checks. The harness that injects loss and reordering belongs to M6-6.
-
 import SwiftailBase
 import Testing
 
 @testable import SwiftailNetstack
 
-/// Fake addresses and secrets for tests. The addresses are not from a real tailnet.
 enum StackHosts {
     static let clientAddresses = [WireHosts.v4a, WireHosts.v6a]
     static let serverAddresses = [WireHosts.v4b, WireHosts.v6b]
     static let secret = (0..<32).map { UInt8($0) &* 7 &+ 3 }
 
-    /// 100.64.1.`host`.
     static func peer(_ host: UInt8) -> IPAddress {
         WireHosts.address("100.64.1.\(host)")
     }
@@ -31,7 +26,6 @@ extension Array where Element == TCPStack.Output {
         compactMap { if case .ipPacket(let packet) = $0 { packet } else { nil } }
     }
 
-    /// Segments parsed from emitted packets. Packets emitted by the stack always parse (otherwise the test fails).
     var segments: [TCPSegment] {
         packets.map { packet in
             do {
@@ -54,7 +48,6 @@ extension Array where Element == TCPStack.Output {
         compactMap { if case .dropped(let drop) = $0 { drop } else { nil } }
     }
 
-    /// A connection released by the application ended (`.releasedConnectionClosed`).
     var releasedCloses: [ReleasedClose] {
         compactMap {
             if case .releasedConnectionClosed(let reason, let statistics) = $0 {
@@ -66,15 +59,12 @@ extension Array where Element == TCPStack.Output {
     }
 }
 
-/// The payload of `.releasedConnectionClosed`.
 struct ReleasedClose: Equatable {
     var reason: TCPStack.CloseReason
     var statistics: TCPConnection.Statistics
 }
 
 extension TCPStack.Event {
-    /// An event with `.closed` statistics replaced by `TCPConnection.Statistics.unchecked`. Used by tests comparing only event order, ID, and reason
-    /// (`ConnectionStatisticsTests` covers statistics).
     var withoutStatistics: Self {
         guard case .closed(let id, let reason, _) = self else { return self }
         return .closed(id, reason, .unchecked)
@@ -82,19 +72,16 @@ extension TCPStack.Event {
 }
 
 extension TCPConnection.Statistics {
-    /// Placeholder for statistics that are not compared.
     static let unchecked = Self(openedAt: .now)
 }
 
 extension TCPSegment {
-    /// Packet bytes the test will feed to the stack.
     var packet: [UInt8] {
         guard let packet = ipPacket() else { fatalError("Could not turn the test segment into a packet: \(self)") }
         return packet
     }
 }
 
-/// Creates a compact representation of a segment sent by the peer.
 func peerSegment(
     from source: IPEndpoint, to destination: IPEndpoint, sequence: UInt32 = 5_000,
     acknowledgment: SequenceNumber = SequenceNumber(0), flags: TCPSegment.Flags, payload: [UInt8] = [],
@@ -106,9 +93,6 @@ func peerSegment(
         maximumSegmentSize: maximumSegmentSize ?? (flags.contains(.syn) ? 1_240 : nil), payload: payload)
 }
 
-/// Connects two stacks (`client` uses IPv4 and IPv6 addresses `v4a` and `v6a`, and `server` uses `v4b` and `v6b`) over a lossless link. The test provides the time.
-///
-/// After feeding the accumulated packets as a batch to one side, calls `advance(to:)` at the same time to get the delayed ACK (as the node does when batching).
 struct StackPair {
     enum Side { case client, server }
 
@@ -121,7 +105,6 @@ struct StackPair {
     var serverDrops: [TCPStack.Drop] = []
     var clientReleasedCloses: [ReleasedClose] = []
     var serverReleasedCloses: [ReleasedClose] = []
-    /// All segments emitted by each side.
     var clientSent: [TCPSegment] = []
     var serverSent: [TCPSegment] = []
     var toServer: [[UInt8]] = []
@@ -154,7 +137,6 @@ struct StackPair {
         }
     }
 
-    /// Delivers all accumulated packets. The recipient emits an ACK with `advance(to: now)` after receiving a batch.
     mutating func deliver() throws {
         var rounds = 0
         while !toServer.isEmpty || !toClient.isEmpty {
@@ -175,7 +157,6 @@ struct StackPair {
         }
     }
 
-    /// Runs timers and exchanges packets up to `limit`. On return, `now` equals `limit`.
     mutating func run(until limit: ContinuousClock.Instant) throws {
         try deliver()
         while let next = [client.nextDeadline, server.nextDeadline].compactMap({ $0 }).min(), next <= limit {
@@ -191,7 +172,6 @@ struct StackPair {
         try run(until: now + duration)
     }
 
-    /// The client connects to the server's `port`, and the server dequeues the connection. Returns both sides' IDs.
     mutating func open(
         port: UInt16 = 443, listener: TCPStack.ListenerID, ipv6: Bool = false
     ) throws -> (client: TCPStack.ConnectionID, server: TCPStack.ConnectionID) {
@@ -233,7 +213,6 @@ struct StackPair {
         }
     }
 
-    /// The client closes first and the server closes next. The client retains TIME-WAIT.
     mutating func closeFromClient(_ ids: (client: TCPStack.ConnectionID, server: TCPStack.ConnectionID)) throws {
         collect(client.close(ids.client, at: now), from: .client)
         try deliver()
@@ -243,7 +222,6 @@ struct StackPair {
 }
 
 extension TCPStack {
-    /// A handcrafted remote `peer` (ISN 1,000, window 65,535) establishes a connection to the `local` listener, and the application dequeues it.
     mutating func acceptHandmade(
         from peer: IPEndpoint, to local: IPEndpoint, listener: ListenerID, at now: ContinuousClock.Instant
     ) throws -> ConnectionID {
@@ -258,8 +236,6 @@ extension TCPStack {
         return accepted.connection
     }
 
-    /// The application calls `close` first, and the peer acknowledges this side's FIN and sends its own. Once `advance` at the same time emits the ACK, the connection
-    /// becomes a TIME-WAIT record (if the records are not full). Returns the 4-tuple.
     @discardableResult
     mutating func closeIntoTimeWait(_ id: ConnectionID, at now: ContinuousClock.Instant) throws -> FourTuple {
         guard let connection = connection(id) else { throw HarnessError(description: "No connection") }
@@ -272,7 +248,6 @@ extension TCPStack {
         return FourTuple(local: connection.localEndpoint, remote: connection.remoteEndpoint)
     }
 
-    /// Sends a retransmitted peer FIN to the TIME-WAIT record `tuple`. Sends nothing if the record is absent. Returns the reply.
     mutating func retransmitFin(to tuple: FourTuple, at now: ContinuousClock.Instant) -> [TCPSegment] {
         guard let record = timeWaitRecords[tuple] else { return [] }
         let fin = peerSegment(
@@ -282,7 +257,6 @@ extension TCPStack {
     }
 }
 
-/// Checks that the stack's tables agree and stay within limits (contract behavior M).
 func expectStackInvariants(_ stack: TCPStack, sourceLocation: SourceLocation = #_sourceLocation) {
     #expect(stack.connections.count <= TCPStack.maximumConnections, sourceLocation: sourceLocation)
     #expect(stack.timeWaitRecords.count <= TCPStack.maximumTimeWaitRecords, sourceLocation: sourceLocation)

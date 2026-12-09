@@ -4,8 +4,6 @@ import Testing
 import SwiftailBase
 @testable import SwiftailMagicsock
 
-/// Compares the stun section of `magicsock-vectors.json` with `STUNMessage`. `Tools/interop/cmd/magicsockvectors` generates the data using Go's
-/// `net/stun` (`stun.Request`, `stun.Response`, `stun.ParseResponse`, `stun.Is`). See `Tools/interop/README.md`.
 @Suite("Comparison with STUN reference values")
 struct STUNVectorTests {
     struct File: Decodable {
@@ -22,7 +20,6 @@ struct STUNVectorTests {
         let packet: String
     }
 
-    /// Contains `txID` and `mapped` if Go parsed the response, or `error` (the Go error message) if parsing failed.
     struct ParseCase: Decodable, CustomTestStringConvertible {
         let name: String
         let packet: String

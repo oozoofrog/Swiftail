@@ -1,15 +1,11 @@
-/// A one-time Poly1305 authenticator (RFC 8439 §2.5). Performs arithmetic modulo 2^130-5 in five 26-bit limbs.
-/// Use the key for only one message.
 enum Poly1305 {
     static let keyByteCount = 32
     static let tagByteCount = 16
 
-    /// Returns a 16-byte tag. The key is 32 bytes (r ‖ s).
     static func authenticate(_ message: [UInt8], key: [UInt8]) -> [UInt8] {
         precondition(key.count == keyByteCount)
         let mask: UInt64 = 0x3ff_ffff
 
-        // Clamp r while splitting it into 26-bit limbs.
         let r0 = load32(key, 0) & 0x3ff_ffff
         let r1 = (load32(key, 3) >> 2) & 0x3ff_ff03
         let r2 = (load32(key, 6) >> 4) & 0x3ff_c0ff
@@ -21,7 +17,6 @@ enum Poly1305 {
 
         var offset = 0
         while offset < message.count {
-            // Process 16-byte blocks. Append 0x01 to a short final block and zero-pad it without setting the high bit.
             let take = min(16, message.count - offset)
             var block = [UInt8](repeating: 0, count: 16)
             for i in 0..<take { block[i] = message[offset + i] }
@@ -38,7 +33,6 @@ enum Poly1305 {
             h3 += (load32(block, 9) >> 6) & mask
             h4 += (load32(block, 12) >> 8) | hibit
 
-            // h = h * r mod 2^130-5 (since 2^130 ≡ 5, multiply overflow limbs by 5).
             let d0 = h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1
             var d1 = h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2
             var d2 = h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3
@@ -56,7 +50,6 @@ enum Poly1305 {
             h1 += c
         }
 
-        // Fully reduce by propagating carries through all limbs.
         var c = h1 >> 26; h1 &= mask
         h2 += c; c = h2 >> 26; h2 &= mask
         h3 += c; c = h3 >> 26; h3 &= mask
@@ -64,13 +57,12 @@ enum Poly1305 {
         h0 += c * 5; c = h0 >> 26; h0 &= mask
         h1 += c
 
-        // g = h + 5 - 2^130. If g is nonnegative, h ≥ 2^130-5, so use g. Select with a mask.
         var g0 = h0 &+ 5; c = g0 >> 26; g0 &= mask
         var g1 = h1 &+ c; c = g1 >> 26; g1 &= mask
         var g2 = h2 &+ c; c = g2 >> 26; g2 &= mask
         var g3 = h3 &+ c; c = g3 >> 26; g3 &= mask
         let g4 = h4 &+ c &- (1 << 26)
-        let select = (g4 >> 63) &- 1  // All ones if g4 ≥ 0 and zero if negative.
+        let select = (g4 >> 63) &- 1
         let keep = ~select
         h0 = (h0 & keep) | (g0 & select)
         h1 = (h1 & keep) | (g1 & select)
@@ -78,7 +70,6 @@ enum Poly1305 {
         h3 = (h3 & keep) | (g3 & select)
         h4 = (h4 & keep) | ((g4 & mask) & select)
 
-        // Combine into 128 bits and add s (modulo 2^128).
         let w0 = (h0 | h1 << 26) & 0xffff_ffff
         let w1 = (h1 >> 6 | h2 << 20) & 0xffff_ffff
         let w2 = (h2 >> 12 | h3 << 14) & 0xffff_ffff
@@ -86,21 +77,17 @@ enum Poly1305 {
 
         var f = w0 + load32(key, 16)
         var tag = [UInt8](repeating: 0, count: 16)
-        store32(&tag, 0, f)
+        UInt32(truncatingIfNeeded: f).writeLittleEndian(to: &tag, at: 0)
         f = w1 + load32(key, 20) + (f >> 32)
-        store32(&tag, 4, f)
+        UInt32(truncatingIfNeeded: f).writeLittleEndian(to: &tag, at: 4)
         f = w2 + load32(key, 24) + (f >> 32)
-        store32(&tag, 8, f)
+        UInt32(truncatingIfNeeded: f).writeLittleEndian(to: &tag, at: 8)
         f = w3 + load32(key, 28) + (f >> 32)
-        store32(&tag, 12, f)
+        UInt32(truncatingIfNeeded: f).writeLittleEndian(to: &tag, at: 12)
         return tag
     }
 
     private static func load32(_ bytes: [UInt8], _ i: Int) -> UInt64 {
-        UInt64(bytes[i]) | UInt64(bytes[i + 1]) << 8 | UInt64(bytes[i + 2]) << 16 | UInt64(bytes[i + 3]) << 24
-    }
-
-    private static func store32(_ bytes: inout [UInt8], _ i: Int, _ value: UInt64) {
-        for k in 0..<4 { bytes[i + k] = UInt8(truncatingIfNeeded: value >> UInt64(8 * k)) }
+        UInt64(UInt32(littleEndianBytes: bytes, at: i))
     }
 }

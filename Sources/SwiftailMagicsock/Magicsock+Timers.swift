@@ -1,35 +1,16 @@
-// The idleness rule for periodic ReSTUN follows the Go implementation.
-// Origin: tailscale.com v1.104.6 `wgengine/magicsock/magicsock.go` (`shouldDoPeriodicReSTUNLocked`, `sessionActiveTimeout`).
-// Copyright (c) Tailscale Inc & AUTHORS. BSD-3-Clause.
-
 import SwiftailBase
 
-/// Deadlines and STUN rounds (contract behaviors D7, E, G1, and G3, notes 4.6 3, 4.8 3, and 4.9 5).
-///
-/// `Magicsock` combines deadlines from its components, including each peer's Ping deadlines, heartbeat, and trust expiration (`PeerPathState`),
-/// the next STUN request, round cutoff, next periodic round (`Netcheck`), and the time when each peer becomes idle (behavior G3). The node calls
-/// `advance(to:)` at `nextDeadline`. `advance` runs only due components. At that deadline, `advance` emits
-/// `.pathChanged(.relayed)` for a peer whose trust expired or `.pathChanged(nil)` for a peer that became idle.
-///
-/// Converts each STUN round result (`Netcheck.Action`) to outputs here as well. When a round completes and endpoints are refreshed, sends deferred
-/// CallMeMaybe messages.
 extension Magicsock {
-    /// Synchronizes candidate home regions. Starts a STUN round immediately if they changed. Immediately selects a fallback home if there is no home.
     public mutating func setRegions(_ regions: [Region], at now: ContinuousClock.Instant) -> [Output] {
         var random = SystemRandomNumberGenerator()
         return setRegions(regions, at: now, using: &random)
     }
 
-    /// Processes timers due by now (Ping deadlines, heartbeat, trust expiration, STUN round).
     public mutating func advance(to now: ContinuousClock.Instant) -> [Output] {
         var random = SystemRandomNumberGenerator()
         return advance(to: now, using: &random)
     }
 
-    /// The next time to call `advance`, or nil if no timer is armed.
-    ///
-    /// Includes each peer path state machine's deadline and when a reported path becomes idle and turns nil (behavior G3). The node calls this on each processing step,
-    /// so it does not allocate an array.
     public var nextDeadline: ContinuousClock.Instant? {
         var earliest = netcheck.nextDeadline
         for entry in peers.values {
@@ -38,7 +19,6 @@ extension Magicsock {
         return earliest
     }
 
-    /// Equivalent to `setRegions(_:at:)`, drawing random values from `generator`.
     mutating func setRegions(
         _ regions: [Region],
         at now: ContinuousClock.Instant,
@@ -47,9 +27,6 @@ extension Magicsock {
         handle(netcheck.setRegions(regions, at: now, using: &generator), at: now, using: &generator)
     }
 
-    /// Equivalent to `advance(to:)`, drawing random values from `generator`.
-    ///
-    /// Advances each due peer in `setPeers` order, then advances the STUN round if due.
     mutating func advance(to now: ContinuousClock.Instant, using generator: inout some RandomNumberGenerator) -> [Output] {
         var outputs: [Output] = []
         for key in peerOrder {
@@ -69,17 +46,12 @@ extension Magicsock {
         return outputs
     }
 
-    /// Continues periodic rounds while there is at least one peer and a WireGuard send to any peer occurred at most 45 seconds ago (behavior E5).
-    ///
-    /// Go checks idle time for sending and receiving on the TUN (stopping when `idleFor > sessionActiveTimeout`). This type uses the WireGuard send time
-    /// instead (contract E5).
     func isActive(at now: ContinuousClock.Instant) -> Bool {
         peers.values.contains { entry in
             entry.path.lastSend.map { now - $0 <= PeerPathState.sessionActiveTimeout } ?? false
         }
     }
 
-    /// Converts STUN round actions into outputs. Sends deferred CallMeMaybe messages if endpoints were refreshed (behavior F2).
     mutating func handle(
         _ actions: [Netcheck.Action],
         at now: ContinuousClock.Instant,
@@ -99,14 +71,5 @@ extension Magicsock {
             }
         }
         return outputs
-    }
-}
-
-extension Optional<ContinuousClock.Instant> {
-    /// The earlier of two deadlines. Nil means no deadline, so the other one wins. Used to compute deadlines without allocating an array.
-    func earlier(_ other: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
-        guard let self else { return other }
-        guard let other else { return self }
-        return Swift.min(self, other)
     }
 }

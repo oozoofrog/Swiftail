@@ -1,6 +1,3 @@
-// `ControlClient.logOut()`: contract `docs/contracts/SwiftailHost.md`, "Logout," behavior O, "Unit" tests.
-// Runs against a fake control server (`SetDNSFakeControlServer`) over a real connection (upgrade → Noise → HTTP/2). Does not call `run()`.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -10,10 +7,8 @@ import SwiftailBase
 
 @Suite("Control client: Logout", .timeLimit(.minutes(1)))
 struct LogoutTests {
-    /// A fake auth key for tests. The logout request must omit it.
     static let authKey = "tskey-auth-fake0001"
 
-    /// Creates a fake server and a client (using the stored identity if available), then runs `body`.
     private func withClient<T>(
         storedIdentity: NodeIdentity?,
         timeouts: ControlClient.Timeouts = ControlClient.Timeouts(),
@@ -48,8 +43,6 @@ struct LogoutTests {
     private static func registeredIdentity() -> NodeIdentity {
         NodeIdentity(machineKey: .init(), nodeKey: .init())
     }
-
-    // MARK: Requests
 
     @Test("Request preserves the stored node key, sets Expiry to 1970-01-01T00:02:03Z, omits the auth key, Followup, OldNodeKey, and signature, and preserves the identity file")
     func requestShape() async throws {
@@ -101,8 +94,6 @@ struct LogoutTests {
         }
     }
 
-    // MARK: Responses
-
     @Test("Error in the response yields registrationRejected without retrying")
     func rejected() async throws {
         try await withClient(storedIdentity: Self.registeredIdentity(), prepare: {
@@ -134,7 +125,6 @@ struct LogoutTests {
 
     @Test("If the server does not reply, the deadline ends the operation with connection")
     func deadline() async throws {
-        // The deadline includes key lookup and Noise connection setup. Use the production deadline to check waiting for a response after the request arrives.
         let limit = ControlClient.Timeouts().logout
         try await withClient(storedIdentity: Self.registeredIdentity(), prepare: {
             $0.setRegisterNeverAnswers(true)

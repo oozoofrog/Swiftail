@@ -1,5 +1,3 @@
-// Contract unit test 2: Upgrade request format, validation of response status and `Upgrade` value, handoff of bytes after the headers, and limits.
-
 import Foundation
 import Testing
 
@@ -23,7 +21,6 @@ struct UpgradeTests {
             \r
 
             """)
-        // 101 bytes is not a multiple of 3, so padding is present (standard base64).
         #expect(encoded.hasSuffix("="))
     }
 

@@ -7,13 +7,10 @@ import SwiftailWireGuard
 import Testing
 @testable import Swiftail
 
-/// The node passes the inbound path to the engine and returns the cookie reply from WireGuard under load via that path.
-/// Connects `Magicsock` → `engine.receive` → `.cookieReply` → `Magicsock` output for the inbound path in the same order as the node.
 @Suite("Returning the node's cookie reply")
 struct NodeCookieReplyTests {
     private static let start = ContinuousClock.now
 
-    /// An engine without peers (bob) and one initiation from a WireGuard device (alice) that has bob as a peer.
     private static func bobAndInitiation() throws -> (bob: TailnetEngine, alice: WireGuardDevice, initiation: [UInt8], aliceKey: NodePublicKey) {
         let bobKey = Curve25519.KeyAgreement.PrivateKey()
         let bob = TailnetEngine(nodeKey: bobKey, discoKey: .zero, now: start, wallClock: Date())
@@ -28,7 +25,6 @@ struct NodeCookieReplyTests {
         return (bob, alice, initiation, aliceKey)
     }
 
-    /// Feed the same initiation up to the load threshold (128 in 1 second). Below the threshold, it is dropped for lack of a peer. At the threshold, a cookie reply is emitted.
     private static func overload(_ bob: inout TailnetEngine, with initiation: [UInt8], from source: Magicsock.Source) throws -> [UInt8] {
         for _ in 1..<128 {
             #expect(bob.receive(initiation, from: source.engineSource, at: start) == [.dropped(.wireGuard(.unknownPeer))])

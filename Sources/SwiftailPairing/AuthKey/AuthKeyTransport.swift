@@ -1,27 +1,47 @@
 import Foundation
+import SwiftailIO
 
-/// An HTTP round trip to the admin API. Implemented by the edge (`URLSessionAuthKeyTransport`) and tests (fake transport).
-///
-/// Returns 3xx responses unchanged without following redirects (contract `docs/contracts/SwiftailPairing.md` §4 K5).
-/// Throws only `.network`, `.invalidResponse` (body limit exceeded), or `.cancelled`.
 protocol AuthKeyTransport: Sendable {
     func send(_ request: AuthKeyHTTPRequest) async throws(AuthKeyIssueError) -> AuthKeyHTTPResponse
 }
 
-/// A `POST` request to the admin API. Both requests use POST.
-///
-/// `authorization` or `body` contains secrets (client credentials or tokens). Keep them out of logs.
 struct AuthKeyHTTPRequest: Sendable, Equatable {
     var url: URL
-    /// The full `Authorization` header value (`Basic …`, `Bearer …`). Omitted if nil (a token request with credentials in its body).
     var authorization: String?
     var contentType: String
     var body: [UInt8]
 }
 
-/// A response from the admin API. This flow reads only the status and body.
 struct AuthKeyHTTPResponse: Sendable, Equatable {
     var status: Int
-    /// The body up to the limit. The transport throws `.invalidResponse` if the limit is exceeded.
     var body: [UInt8]
+}
+
+final class URLSessionAuthKeyTransport: AuthKeyTransport {
+    static let requestTimeout: TimeInterval = 15
+    static let maximumBodyByteCount = 64 * 1024
+
+    private let session = EphemeralHTTPSession(requestTimeout: requestTimeout, maximumBodyByteCount: maximumBodyByteCount)
+
+    func send(_ request: AuthKeyHTTPRequest) async throws(AuthKeyIssueError) -> AuthKeyHTTPResponse {
+        guard !Task.isCancelled else { throw .cancelled }
+        var urlRequest = URLRequest(url: request.url)
+        urlRequest.httpMethod = "POST"
+        if let authorization = request.authorization {
+            urlRequest.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
+        urlRequest.setValue(request.contentType, forHTTPHeaderField: "Content-Type")
+        urlRequest.httpBody = Data(request.body)
+
+        do {
+            let (http, body) = try await session.send(urlRequest)
+            return AuthKeyHTTPResponse(status: http.statusCode, body: body)
+        } catch {
+            switch error {
+            case .cancelled: throw .cancelled
+            case .responseTooLarge: throw .invalidResponse
+            case .timedOut, .network: throw Task.isCancelled ? .cancelled : .network
+            }
+        }
+    }
 }

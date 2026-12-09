@@ -1,7 +1,6 @@
 import Darwin
 import Foundation
 
-/// Decodes only the fields needed from the tailnet line-delimited JSON protocol (Tools/interop/README.md).
 actor GoTailnet {
     struct Transfer: Decodable, Sendable {
         let transferID: Int
@@ -26,9 +25,7 @@ actor GoTailnet {
             let endpoints: [String]?
             let active: Bool?
             let lastWrite: String?
-            /// Node key expiration from `nodes` (server side) and `peerStatus` (as seen by the Go peer). UTC RFC 3339, or "" if absent.
             let keyExpiry: String?
-            /// In `peerStatus`, whether Go marked the peer expired (computed only from a full netmap).
             let expired: Bool?
         }
         let event: String
@@ -49,7 +46,6 @@ actor GoTailnet {
         let observedPackets: Int?
         let controlConnections: Int?
         let derpConnections: Int?
-        // M8 ③ DERP certificate commands (README "DERP Certificate Pinning").
         let derpTLSHandshakes: Int?
         let derpServerNames: [String]?
         let certName: String?
@@ -57,7 +53,6 @@ actor GoTailnet {
         let stunRequests: Int?
         let transferID: Int?
         let transfers: [Transfer]?
-        // M7 host gate commands (README "M7 Host Gate Commands").
         let name: String?
         let directoryURL: String?
         let rootPEM: String?
@@ -72,7 +67,6 @@ actor GoTailnet {
         let bodySHA256: String?
         let elapsedMs: Int64?
         let stopped: Bool?
-        // Tailnet Lock gate commands (README "Tailnet Lock Gate Commands"). `lockStatus` uses the `nodeKey`, `name`, and `enabled` fields above.
         let head: String?
         let lockKey: String?
         let nodeKeySigned: Bool?
@@ -84,12 +78,9 @@ actor GoTailnet {
         let authKey: String?
         let alreadyDisabled: Bool?
         let registrations: [LockRegistration]?
-        // Logout gate (README "Logout").
         let backendState: String?
     }
 
-    /// `setDNSLog` and `lockRequests` share the `requests` field. The former carries `name`, `type`, and `value`.
-    /// The latter carries `path`, `nodeKey`, and `head`.
     struct SetDNSRequest: Decodable, Sendable {
         let name: String?
         let type: String?
@@ -99,7 +90,6 @@ actor GoTailnet {
         let head: String?
     }
 
-    /// One `lockRegistrations` line. `nlKey` and `oldNodeKey` are empty strings if zero.
     struct LockRegistration: Decodable, Sendable {
         let nodeKey: String
         let oldNodeKey: String
@@ -108,11 +98,8 @@ actor GoTailnet {
         let signatureError: String
         let resignRequested: Bool
         let wrappedKeyTrace: Bool
-        /// Whether the request carried `Auth`.
         let auth: Bool
-        /// The request's `Expiry` string, exactly as it appeared on the wire.
         let expiry: String
-        /// `Expiry` in Unix seconds, or 0 for a zero time.
         let expiryUnix: Int64
     }
 
@@ -144,7 +131,6 @@ actor GoTailnet {
         var rootPEM: String? = nil
         var stop: Bool? = nil
         var mode: String? = nil
-        // Tailnet Lock gate commands.
         var authKey: String? = nil
         var lockKey: String? = nil
         var addKeys: [String]? = nil
@@ -169,14 +155,11 @@ actor GoTailnet {
     private var started = false
     private var stopped = false
     private var commandTail: Task<Void, Never>?
-    /// ID of a command sent without waiting for the response (`peerHTTP`). Its response may arrive after responses to other commands.
     private var background: Set<Int> = []
-    /// Responses to `background` commands received first while waiting for another command.
     private var early: [Int: Event] = [:]
 
     init(temporaryDirectory: URL) {
         var environment = ProcessInfo.processInfo.environment
-        // Even after a forced exit, outer cleanup also removes the Go peers' state directories.
         environment["TMPDIR"] = temporaryDirectory.path
         process.environment = environment
         (events, continuation) = AsyncStream.makeStream(of: Event.self)
@@ -189,7 +172,6 @@ actor GoTailnet {
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors
-        // Keep a command write during shutdown from killing the test process with SIGPIPE.
         guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw GateFailure("Setting F_SETNOSIGPIPE on tailnet input failed (errno \(errno))")
         }
@@ -278,7 +260,6 @@ actor GoTailnet {
         return try await operation.value
     }
 
-    /// Receives each command's full response before sending the next command, even during actor reentrancy.
     private func performCommand(_ value: Command, expecting kind: String) async throws -> Event {
         var value = value
         nextID += 1
@@ -287,8 +268,6 @@ actor GoTailnet {
         return try await event(kind, id: value.id)
     }
 
-    /// Sends without waiting for a response. Used only for `peerHTTP`, which the tool handles in the background (README: other commands may receive responses first).
-    /// Receives the response via `response(to:expecting:timeout:)`. Other commands can be sent in the meantime.
     func send(_ value: Command) throws -> Int {
         var value = value
         nextID += 1
@@ -298,7 +277,6 @@ actor GoTailnet {
         return value.id
     }
 
-    /// The response to a command sent via `send(_:)`. Takes its turn with other commands so only one place reads the event stream.
     func response(to id: Int, expecting kind: String, timeout: Duration) async throws -> Event {
         let previous = commandTail
         let operation = Task {
@@ -309,7 +287,6 @@ actor GoTailnet {
         return try await operation.value
     }
 
-    /// Writes gate stage boundaries to standard output so the log shows the stage even if the test ends early.
     func checkpoint(_ stage: String) {
         try? FileHandle.standardOutput.write(contentsOf: Data("[gate \(Date().ISO8601Format())] \(stage)\n".utf8))
     }
@@ -336,7 +313,6 @@ actor GoTailnet {
         if process.isRunning { try? write(.init(cmd: "quit")) }
         try? input.fileHandleForWriting.close()
         if process.isRunning {
-            // Finish reaping the process in a separate cleanup Task even if the test Task is canceled.
             let exits = exits
             let pid = process.processIdentifier
             await Task.detached {

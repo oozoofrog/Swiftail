@@ -6,8 +6,6 @@ import Testing
 
 let controlFaultsBinary = ProcessInfo.processInfo.environment["SWIFTAIL_CONTROLFAULTS"].flatMap { $0.isEmpty ? nil : $0 }
 
-/// Regression tests against a deliberately misbehaving control server (`Tools/interop/cmd/controlfaults`).
-/// Verifies counts of requests from the server, events, the `run()` result, and the identity file without inspecting client internals.
 @Suite("Control client: Misbehaving server", .enabled(if: controlFaultsBinary != nil,
     "Skipping because SWIFTAIL_CONTROLFAULTS is missing"), .timeLimit(.minutes(2)))
 struct ControlFaultsTests {
@@ -90,7 +88,6 @@ struct ControlFaultsTests {
                 await first.stop()
                 throw error
             }
-            // The single-use auth key was used during initial registration. The production server may reject it if sent again when starting with the same identity.
             let second = FaultClient(server: server, directory: directory, authKey: authKey, timeouts: .init(), observes: true)
             do {
                 let secondKey = try await second.registered("Registration after restart")
@@ -115,7 +112,6 @@ struct ControlFaultsTests {
             }
             _ = try await server.wait("Held Followup") { $0.followups == 1 }
             await client.client.startInteractiveLogin()
-            // The default Followup deadline is 10 minutes. Unless it is abandoned, the event below does not arrive in time.
             guard case .loginRequired(let secondURL) = try await client.next("New login URL") else {
                 throw GateFailure("Expected a new loginRequired")
             }
@@ -128,7 +124,6 @@ struct ControlFaultsTests {
     @Test("A new login requested while backing off with the same AuthURL does not revive the previous candidate key")
     func interactiveLoginDuringRepeatedURLBackoff() async throws {
         try await withFaultClient("sameAuthURL") { server, client, _ in
-            // Backoff grows as the same URL repeats. After the seventh time, it is almost always asleep.
             _ = try await server.wait("Repeat of the same URL", timeout: .seconds(20)) { $0.registers >= 7 }
             #expect(try await server.probe().nodeKeys == 1)
             await client.client.startInteractiveLogin()
@@ -162,7 +157,6 @@ struct ControlFaultsTests {
     @Test("Retains only the 64 newest unconsumed events")
     func eventBufferKeepsNewest() async throws {
         try await withFaultClient("manyMaps", observes: false) { server, client, _ in
-            // Once the second map stream request arrives, it has already emitted 200 responses and disconnected for the first stream.
             _ = try await server.wait("Second map stream", timeout: .seconds(10)) { $0.maps >= 4 }
             _ = try await client.result(cancelling: true)
             var events: [ControlClient.Event] = []
@@ -180,8 +174,6 @@ struct ControlFaultsTests {
     @Test("An auth key echoed by a rejection message is absent from the error")
     func rejectionHidesEchoedAuthKey() async throws {
         let controlValue = "tskey-auth-" + UUID().uuidString
-        // An undecodable `--TL` suffix is now rejected before registration (`SwiftailTailnetLock.md`, decision L12), so use an ordinary auth key here.
-        // `RegistrationSigningTests` checks that the suffix and wrapped key do not reach the server.
         try await withFaultClient("authEcho", authKey: controlValue) { _, client, _ in
             let error = try await client.result(timeout: .seconds(10))
             guard case .authKeyRejected(let message)? = error else {
@@ -198,9 +190,6 @@ struct ControlFaultsTests {
     }
 }
 
-// MARK: - Running the tool
-
-/// One controlfaults process. The first stdout line is the server URL, and closing stdin ends it.
 struct FaultServer: Sendable {
     struct Probe: Decodable, Sendable {
         var connections: Int
@@ -218,7 +207,6 @@ struct FaultServer: Sendable {
         return try JSONDecoder().decode(Probe.self, from: data)
     }
 
-    /// Waits for the server counters to satisfy `predicate`.
     func wait(
         _ description: String, timeout: Duration = .seconds(5), until predicate: (Probe) -> Bool
     ) async throws -> Probe {
@@ -231,13 +219,11 @@ struct FaultServer: Sendable {
         }
     }
 
-    /// Releases the first registration held in interactiveRace mode.
     func release() async throws {
         _ = try await URLSession.shared.data(from: url.appending(path: "release"))
     }
 }
 
-/// Starts the server and calls `body`. Reaps the process and removes the identity directory on success or failure.
 func withFaultServer(_ mode: String, _ body: (FaultServer, URL) async throws -> Void) async throws {
     let binary = try #require(controlFaultsBinary)
     let process = Process()
@@ -265,8 +251,6 @@ func withFaultServer(_ mode: String, _ body: (FaultServer, URL) async throws -> 
     try await body(FaultServer(url: url), directory)
 }
 
-/// Starts the server and calls `body` while running `run()` on a client connected to it.
-/// Cancels `run()` afterward and waits for it to finish.
 func withFaultClient(
     _ mode: String, authKey: String? = nil, timeouts: ControlClient.Timeouts = .init(), observes: Bool = true,
     _ body: (FaultServer, FaultClient, URL) async throws -> Void
@@ -283,7 +267,6 @@ func withFaultClient(
     }
 }
 
-/// Runs `run()` and receives events. Observes only the public API (events and the `run()` result).
 struct FaultClient: Sendable {
     let client: ControlClient
     private let running: Task<ControlError?, Never>
@@ -299,7 +282,6 @@ struct FaultClient: Sendable {
         running = Task {
             do throws(ControlError) { try await client.run(); return nil } catch { return error }
         }
-        // Moves events into a separate stream. The client stream stays open even if a timeout cancels a wait.
         if observes {
             let (stream, continuation) = AsyncStream.makeStream(of: ControlClient.Event.self)
             observed = stream
@@ -317,7 +299,6 @@ struct FaultClient: Sendable {
         return try await nextEvent(observed, waitingFor: description, timeout: timeout)
     }
 
-    /// Waits for the next `registered` event. Skips intervening netmap and disconnected events.
     func registered(_ description: String, timeout: Duration = .seconds(5)) async throws -> NodePublicKey {
         let deadline = ContinuousClock.now + timeout
         while true {
@@ -334,7 +315,6 @@ struct FaultClient: Sendable {
         case timedOut
     }
 
-    /// Waits for `run()` to finish. Cancels first if `cancelling` is set. Throws a failure if it does not finish.
     func result(timeout: Duration = .seconds(5), cancelling: Bool = false) async throws -> ControlError? {
         if cancelling { running.cancel() }
         let running = running
@@ -345,7 +325,6 @@ struct FaultClient: Sendable {
                 return .timedOut
             }
             let first = await group.next() ?? .timedOut
-            // The group waits for remaining children before it ends, so on timeout, cancel run() first to release that child.
             if case .timedOut = first { running.cancel() }
             group.cancelAll()
             return first
@@ -354,7 +333,6 @@ struct FaultClient: Sendable {
         return error
     }
 
-    /// Cancels `run()` and waits for it to finish.
     func stop() async {
         running.cancel()
         _ = await running.value

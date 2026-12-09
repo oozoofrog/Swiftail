@@ -1,7 +1,3 @@
-/// An IP address and UDP port. Corresponds to Go `netip.AddrPort`.
-///
-/// Used for candidate addresses for direct connections (endpoints reported to the control server or advertised by peers) and for UDP destinations.
-/// The text form is `"192.0.2.1:41641"` for IPv4 and `"[2001:db8::1]:41641"` for IPv6. IPv6 requires square brackets.
 public struct IPEndpoint: Hashable, Sendable, LosslessStringConvertible {
     public var address: IPAddress
     public var port: UInt16
@@ -11,7 +7,6 @@ public struct IPEndpoint: Hashable, Sendable, LosslessStringConvertible {
         self.port = port
     }
 
-    /// Parses `"address:port"`. The port is a decimal number in 0~65535. Returns `nil` for bracketed IPv4 or unbracketed IPv6.
     public init?(_ description: String) {
         guard let colon = description.lastIndex(of: ":"),
               let port = Self.parsePort(description[description.index(after: colon)...])

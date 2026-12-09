@@ -1,5 +1,3 @@
-// Contract unit test 2: Present, absent, and invalid early payloads.
-
 import SwiftailBase
 import Testing
 
@@ -8,7 +6,6 @@ import Testing
 @Suite("early payload")
 struct EarlyPayloadTests {
     private let magic: [UInt8] = [0xFF, 0xFF, 0xFF, 0x54, 0x53]
-    /// Header of the server's first HTTP/2 SETTINGS frame (18-byte payload).
     private let settingsHeader: [UInt8] = [0x00, 0x00, 0x12, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00]
     private let challengeHex = String(repeating: "5a", count: 32)
 
@@ -39,7 +36,6 @@ struct EarlyPayloadTests {
         #expect(result.payload == expected)
         #expect(result.remainder == settingsHeader)
 
-        // The result is the same when magic, length, and JSON arrive separately as with the Go test server, or one byte at a time.
         var split = EarlyPayloadParser()
         var last: (payload: EarlyPayloadParser.EarlyPayload?, remainder: [UInt8])?
         for byte in bytes {
@@ -49,7 +45,6 @@ struct EarlyPayloadTests {
         }
         let splitResult = try #require(last)
         #expect(splitResult.payload == expected)
-        // The last JSON byte completes the decision, so the SETTINGS header has yet to arrive.
         #expect(splitResult.remainder.isEmpty)
     }
 

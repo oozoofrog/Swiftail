@@ -4,21 +4,17 @@ import SwiftailBase
 import Testing
 @testable import SwiftailPairing
 
-/// Tests the joiner state machine (contract behaviors J2–J5, §7 test 4).
 @Suite("Joiner state machine")
 struct JoinerSessionTests {
     private typealias Rehearsal = PairingRehearsal
     private typealias Approval = PairingJoinerSession.Approval
 
-    /// The T that the host builds using `Sample` values.
     private static func transcript() throws -> PairingTranscript {
         try Sample.transcript()
     }
 
-    /// The `challenge` that the host sends to continue.
     private static let challenge = [0] + Sample.hostCommitment
 
-    /// A `decision` with an HMAC matching its body.
     private static func signed(_ body: [UInt8]) throws -> [UInt8] {
         body + (try transcript()).decisionCode(for: body, secret: Sample.secret)
     }
@@ -27,7 +23,6 @@ struct JoinerSessionTests {
         [1, UInt8(truncatingIfNeeded: stableID.count)] + stableID + [UInt8(truncatingIfNeeded: name.count)] + name
     }
 
-    /// A connection waiting for a decision after a valid `accepted`.
     private static func waitingJoiner(at now: ContinuousClock.Instant = .now) throws -> PairingJoinerSession {
         var joiner = PairingJoinerSession(
             offer: Sample.offer(), deviceName: try Sample.deviceName(), nonce: Sample.joinerNonce,
@@ -38,8 +33,6 @@ struct JoinerSessionTests {
         #expect(waiting.confirmationCode == (try transcript()).confirmationCode(secret: Sample.secret))
         return joiner
     }
-
-    // MARK: challenge (J3)
 
     @Test("Status 1 in challenge returns rejected. An unknown status or extra bytes is a violation")
     func readsChallenge() throws {
@@ -63,7 +56,6 @@ struct JoinerSessionTests {
         let commitment = PairingTranscript.commitment(toJoinerNonce: Sample.joinerNonce)
         #expect(joiner.hello == Array("SWPR".utf8) + [3] + commitment + [17] + Array("rd-phone-5e6f7a8b".utf8))
         #expect(commitment != Sample.joinerNonce)
-        // The commitments have different labels, so each party commits differently even with the same nonce. A party cannot reflect the peer's commitment back.
         #expect(commitment != PairingTranscript.commitment(toHostNonce: Sample.joinerNonce))
 
         let proof = joiner.receive(Self.challenge, at: .now).sentBytes
@@ -84,8 +76,6 @@ struct JoinerSessionTests {
         #expect(waiting.connectionEnded() == [.finish(.failure(.protocolViolation))])
     }
 
-    // MARK: accepted (J4)
-
     @Test("An invalid accepted returns hostNotVerified and produces no SAS")
     func rejectsWrongAccepted() throws {
         var accepted = try Sample.accepted()
@@ -94,7 +84,6 @@ struct JoinerSessionTests {
         _ = joiner.receive(Self.challenge, at: .now)
         #expect(joiner.receive(accepted, at: .now) == [.finish(.failure(.hostNotVerified))])
 
-        // Sending back a value with a different label (proof) also fails.
         var echoed = try Rehearsal().joiner
         let proof = echoed.receive(Self.challenge, at: .now).sentBytes
         #expect(echoed.receive(Sample.hostNonce + proof.suffix(32), at: .now) == [.finish(.failure(.hostNotVerified))])
@@ -102,7 +91,6 @@ struct JoinerSessionTests {
 
     @Test("A nonceH in accepted that differs from the challenge commitment returns hostNotVerified even with a valid HMAC for that nonce")
     func rejectsHostNonceThatBreaksCommitment() throws {
-        // The host knows the secret and tries changing the nonce after seeing nonceJ to choose the SAS. It computes a valid HMAC using that nonce.
         var other = Sample.hostNonce
         other[0] ^= 1
         let forged = try Sample.proofTranscript().bytes + other
@@ -112,7 +100,6 @@ struct JoinerSessionTests {
         _ = joiner.receive(Self.challenge, at: .now)
         #expect(joiner.receive(other + Array(code), at: .now) == [.finish(.failure(.hostNotVerified))])
 
-        // The same construction is accepted with the committed nonce. The earlier rejection was due to the commitment.
         let honest = try Sample.proofTranscript().bytes + Sample.hostNonce
         let honestCode = HMAC<SHA256>.authenticationCode(
             for: Array("swiftail-pairing-3 host".utf8) + honest, using: SymmetricKey(data: Sample.secret))
@@ -146,8 +133,6 @@ struct JoinerSessionTests {
             ])
     }
 
-    // MARK: decision (J5)
-
     @Test("Approval, rejection, and timeout")
     func readsDecisions() throws {
         var approved = try Self.waitingJoiner()
@@ -173,19 +158,16 @@ struct JoinerSessionTests {
         var joiner = try Self.waitingJoiner()
         #expect(joiner.receive(flipped, at: .now) == [.finish(.failure(.hostNotVerified))])
 
-        // Attach the HMAC for rejection (2) to timeout (3).
         var swapped = try Self.signed([2])
         swapped[0] = 3
         var second = try Self.waitingJoiner()
         #expect(second.receive(swapped, at: .now) == [.finish(.failure(.hostNotVerified))])
 
-        // Change one character in the approval StableID.
         var renamed = try Self.signed(Self.approvedBody(stableID: Array("nEXAMPLEHOST".utf8), name: Array("mac".utf8)))
         renamed[2] = UInt8(ascii: "m")
         var third = try Self.waitingJoiner()
         #expect(third.receive(renamed, at: .now) == [.finish(.failure(.hostNotVerified))])
 
-        // An HMAC generated with a different secret.
         let foreign = [2] + (try Self.transcript()).decisionCode(for: [2], secret: [UInt8](repeating: 0x5B, count: 32))
         var fourth = try Self.waitingJoiner()
         #expect(fourth.receive(foreign, at: .now) == [.finish(.failure(.hostNotVerified))])
@@ -200,15 +182,15 @@ struct JoinerSessionTests {
     @Test(
         "Nonconforming content is a violation even with a valid HMAC",
         arguments: [
-            JoinerSessionTests.approvedBody(stableID: [], name: Array("mac".utf8)),                         // StableID length 0
-            JoinerSessionTests.approvedBody(stableID: Array("n\u{7F}".utf8), name: []),                     // Nonprintable ASCII
+            JoinerSessionTests.approvedBody(stableID: [], name: Array("mac".utf8)),
+            JoinerSessionTests.approvedBody(stableID: Array("n\u{7F}".utf8), name: []),
             JoinerSessionTests.approvedBody(stableID: Array("n\n".utf8), name: []),
-            JoinerSessionTests.approvedBody(stableID: Array("né".utf8), name: []),                          // Non-ASCII
-            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [UInt8](repeating: 0x61, count: 65)),   // 65-byte name
-            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [0xFF]),                       // Invalid UTF-8
-            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [0xED, 0xA0, 0x80]),           // Surrogate code point
-            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: Array("a\u{202E}b".utf8)),     // Cf
-            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: Array("a\u{1B}[2J".utf8)),     // Cc
+            JoinerSessionTests.approvedBody(stableID: Array("né".utf8), name: []),
+            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [UInt8](repeating: 0x61, count: 65)),
+            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [0xFF]),
+            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: [0xED, 0xA0, 0x80]),
+            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: Array("a\u{202E}b".utf8)),
+            JoinerSessionTests.approvedBody(stableID: Array("n".utf8), name: Array("a\u{1B}[2J".utf8)),
         ])
     func rejectsInvalidApproval(body: [UInt8]) throws {
         var joiner = try Self.waitingJoiner()
@@ -235,8 +217,6 @@ struct JoinerSessionTests {
         #expect(result == .success(Approval(stableID: String(repeating: "n", count: 255), name: String(repeating: "a", count: 64))))
     }
 
-    // MARK: Deadlines (J1, J4)
-
     @Test("The deadline before challenge is used as supplied, and passing it returns unreachable")
     func timesOutBeforeChallenge() throws {
         var rehearsal = try Rehearsal()
@@ -256,11 +236,8 @@ struct JoinerSessionTests {
         #expect(joiner.receive(try Self.signed([2]), at: start + .seconds(136)).isEmpty, "Discards bytes after completion")
     }
 
-    // MARK: Connection endpoints (§5, J2)
-
     @Test("If an intermediary forwards the bytes, the parties see different endpoints and the proof fails")
     func relayedProofDoesNotVerify() throws {
-        // The joiner sees the relay node (100.64.0.9) as the host, and the host sees the relay node as the joiner.
         var rehearsal = try Rehearsal(
             hostSees: try Sample.endpoints(joiner: "100.64.0.9:50000", host: "100.64.0.1:4747"),
             joinerSees: try Sample.endpoints(joiner: "100.64.0.2:49152", host: "100.64.0.9:4747"))
@@ -287,7 +264,6 @@ struct JoinerSessionTests {
         #expect(other.decisionCode(for: [2], secret: Sample.secret) != base.decisionCode(for: [2], secret: Sample.secret))
         #expect(other.confirmationCode(secret: Sample.secret) != base.confirmationCode(secret: Sample.secret))
 
-        // If the joiner sees a different endpoint, it also rejects the host's accepted.
         var session = PairingJoinerSession(
             offer: Sample.offer(), deviceName: try Sample.deviceName(), nonce: Sample.joinerNonce,
             endpoints: endpoints, challengeDeadline: .now + .seconds(60))
@@ -325,7 +301,6 @@ struct JoinerSessionTests {
             try Sample.endpoints(joiner: "[fd7a:115c:a1e0::2]:49152", host: "[fd7a:115c:a1e0::1]:4747")
                 .isOnTailnet(localAddresses: [local6]))
 
-        // A local network uses the same range with the tunnel off. Both endpoints are in 100.64.0.0/10, but the local endpoint is not this device's address.
         #expect(try !Sample.endpoints(joiner: "100.64.0.77:49152").isOnTailnet(localAddresses: [local]))
         #expect(try !Sample.endpoints(joiner: "[fd7a:115c:a1e0::2]:49152").isOnTailnet(localAddresses: [local]))
         #expect(try !Sample.endpoints(joiner: "192.168.0.7:49152").isOnTailnet(localAddresses: [local]))

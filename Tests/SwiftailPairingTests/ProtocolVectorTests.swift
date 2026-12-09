@@ -4,11 +4,6 @@ import SwiftailBase
 import Testing
 @testable import SwiftailPairing
 
-/// Fixed vectors for the entire flow (contract §7 test 2).
-///
-/// An independent implementation produced the expected values. The output of `Tools/interop/cmd/pairingvectors`, written using Go `crypto/hmac` and `crypto/sha256`,
-/// is in `Fixtures/pairing-vectors.json`. These tests compare each codec and calculation, then connect the two state machines
-/// and verify that the bytes on the wire match the vectors.
 @Suite("Fixed flow vectors match the Go implementation")
 struct ProtocolVectorTests {
     struct Vector: Decodable, Sendable, CustomTestStringConvertible {

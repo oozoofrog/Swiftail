@@ -2,10 +2,8 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Text representation of `AUMHash` (contract §7 test 3, note §§3.8 and 8.1).
 @Suite("AUMHash")
 struct AUMHashTests {
-    /// Note §8.1: hash of the genesis checkpoint.
     static let genesisText = "JJRRHYGNBVUWY77ZY436U35DVPHXPY4C5HPQZA2PHUPBNM5252UA"
     static let genesisHex = "4a6313e0cd0d696c7ff9c737ea6fa3abcf77e382e9df0c834f3d1e16b3baeea8"
 
@@ -49,7 +47,6 @@ struct AUMHashTests {
         for character in ["0", "1", "8", "9", "a", " ", "\n", "é"] {
             #expect(AUMHash(text: character + String(text.dropFirst())) == nil, "\(character)")
         }
-        // Go strips `\r` and `\n` before decoding, and Swiftail rejects them (Unverified Go outcomes in the report).
         #expect(AUMHash(text: String(text.dropLast()) + "\n") == nil)
     }
 

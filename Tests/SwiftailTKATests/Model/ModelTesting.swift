@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Shared data format test helpers under one name to avoid collisions with other units in the test target.
 enum ModelTesting {
     static func bytes(_ hex: String) -> [UInt8] {
         guard let bytes = CBORTesting.bytes(hex: hex) else {
@@ -14,7 +13,6 @@ enum ModelTesting {
 
     static func hex(_ bytes: [UInt8]) -> String { CBORTesting.hex(bytes) }
 
-    /// The `AUM(decoding:)` outcome: the value if accepted, otherwise the error.
     static func decodeAUM(_ hex: String) -> Result<AUM, TKAError> {
         Result { () throws(TKAError) in try AUM(decoding: bytes(hex)) }
     }
@@ -23,10 +21,6 @@ enum ModelTesting {
         Result { () throws(TKAError) in try NodeKeySignature(decoding: bytes(hex)) }
     }
 
-    // MARK: Generators
-
-    /// Random values for canonical encoding property tests. Generates only values that round-trip unchanged:
-    /// sets empty values omitted by encoding (empty `keyID` and `meta` collections) to nil and sets `State.lastAUMHash` to nil (behavior D8).
     struct Generator {
         var random: CBORTesting.Random
 
@@ -45,7 +39,6 @@ enum ModelTesting {
         mutating func meta() -> [MetaEntry] {
             var entries: [MetaEntry] = []
             for _ in 0..<Int.random(in: 0...4, using: &random) {
-                // Valid UTF-8: mix single-byte characters and a two-byte character (é).
                 let key = (0..<Int.random(in: 0...3, using: &random)).flatMap { _ in
                     Bool.random(using: &random) ? [UInt8.random(in: 0x61...0x7a, using: &random)] : [0xc3, 0xa9]
                 }
@@ -102,8 +95,6 @@ enum ModelTesting {
             )
         }
 
-        /// Noncanonical encoding that Go still accepts: use wider header arguments than necessary, shuffle map pairs, and
-        /// add one unknown field to structure maps (keys 8–11 are absent from every structure).
         mutating func looseEncoding(of value: CBORValue, isStructure: Bool = true) -> [UInt8] {
             switch value {
             case .unsigned(let number):
@@ -117,7 +108,6 @@ enum ModelTesting {
                     $0 + looseEncoding(of: $1)
                 }
             case .map(let pairs):
-                // A text-keyed map is `Meta`. Do not add unknown fields.
                 let isMeta = pairs.contains { if case .text = $0.key { true } else { false } }
                 var encodedPairs = pairs.map { looseEncoding(of: $0.key) + looseEncoding(of: $0.value) }
                 if isStructure, !isMeta, Bool.random(using: &random) {

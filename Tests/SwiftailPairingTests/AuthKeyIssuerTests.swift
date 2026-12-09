@@ -1,6 +1,3 @@
-// Contract §7 test 6 in `docs/contracts/SwiftailPairing.md` uses a fake transport to test request shape (K1), response and error classification (K6), validation (K4),
-// lifetime (K3), and redaction. The tests make no calls to the real management API.
-
 import Foundation
 import Testing
 
@@ -8,7 +5,6 @@ import Testing
 
 @Suite("Auth key issuance")
 struct AuthKeyIssuerTests {
-    // MARK: K1 Request shape
 
     @Test("Token request using the header: POST /api/v2/oauth/token, Basic(QueryEscape(id):QueryEscape(secret)), and a form body")
     func tokenRequestHeaderStyle() throws {
@@ -104,8 +100,6 @@ struct AuthKeyIssuerTests {
         #expect(transport.requests[3].authorization == Example.basic, "The second call also tries the header method first")
     }
 
-    // MARK: K3 Lifetime
-
     @Test("The lifetime is rounded down to whole seconds", arguments: [
         (Duration.milliseconds(1900), Int64(1)), (.seconds(600), 600), (.seconds(7_776_001), 7_776_001), (.seconds(Int64.max), Int64.max),
     ])
@@ -122,8 +116,6 @@ struct AuthKeyIssuerTests {
         await #expect(throws: AuthKeyIssueError.invalidLifetime) { try await issuer.issue(lifetime: lifetime) }
         #expect(transport.requests.isEmpty)
     }
-
-    // MARK: K6 Classification
 
     @Test("If both methods fail, the last token response determines the classification", arguments: [
         (Example.response(400, #"{"error":"invalid_client"}"#), AuthKeyIssueError.clientRejected),
@@ -193,8 +185,6 @@ struct AuthKeyIssuerTests {
         #expect(issued.expires == Date(timeIntervalSince1970: 1_767_226_200.5))
     }
 
-    // MARK: K4 Validation
-
     @Test("The client ID and secret accept only characters left unchanged by QueryEscape", arguments: [
         ("", Example.secret), ("id EXAMPLE", Example.secret), ("id:EXAMPLE", Example.secret), ("id+EXAMPLE", Example.secret),
         ("id\nEXAMPLE", Example.secret), ("아이디", Example.secret), (String(repeating: "a", count: 513), Example.secret),
@@ -258,8 +248,6 @@ struct AuthKeyIssuerTests {
         let request = AuthKeyExchange.tokenRequest(baseURL: try Example.url("https://api.invalid/prefix/"), client: Example.client, style: .header)
         #expect(request.url.absoluteString == "https://api.invalid/prefix/api/v2/oauth/token")
     }
-
-    // MARK: Redaction
 
     @Test("description and dump omit secrets and keys")
     func redaction() async throws {

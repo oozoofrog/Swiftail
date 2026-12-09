@@ -3,11 +3,9 @@ import AVFoundation
 import SwiftUI
 import VisionKit
 
-/// Reads one QR code with the camera. The decoded string stays in the app and bypasses OS link delivery (contract §3).
 struct QRScanner: UIViewControllerRepresentable {
     let onRead: (String) -> Void
 
-    /// Requests camera access and returns whether this device can scan.
     static func requestAccess() async -> Bool {
         guard DataScannerViewController.isSupported else { return false }
         return await AVCaptureDevice.requestAccess(for: .video)

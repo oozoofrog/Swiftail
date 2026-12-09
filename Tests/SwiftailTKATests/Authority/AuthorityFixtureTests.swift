@@ -4,8 +4,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Three arrays for the signing authority state machine (`chains`, `sync`, and `disablement`) and the `authorities` referenced by `disablement`,
-/// from `Fixtures/tka-fixtures.json` (outcomes from running Go `tka`, `tkafixtures` section of `Tools/interop/README.md`).
 struct AuthorityFixtureFile: Decodable {
     typealias KeyValue = ModelFixtureFile.KeyValue
 
@@ -57,9 +55,7 @@ struct AuthorityFixtureFile: Decodable {
         struct Missing: Decodable {
             let ok: Bool
             let count: Int
-            /// SHA-256 of the 32-byte hashes concatenated in order.
             let digest: String
-            /// Present only for counts of 100 or fewer.
             let hashes: [String]?
         }
 
@@ -70,7 +66,6 @@ struct AuthorityFixtureFile: Decodable {
 
     struct NamedAuthority: Decodable {
         let name: String
-        /// The first is the bootstrap, and the rest form one `Inform` group.
         let aums: [String]
         let head: String
     }
@@ -95,7 +90,6 @@ struct AuthorityFixtureFile: Decodable {
 
 @Suite("Signing authority state machine matches Go outcomes (tka-fixtures.json)")
 struct AuthorityFixtureTests {
-    /// All steps of the 19 chains match Go's bootstrap outcome, admission outcome, head, and state.
     @Test func chains() throws {
         let file = try AuthorityFixtureFile.load()
         #expect(file.chains.count == 20)
@@ -128,7 +122,6 @@ struct AuthorityFixtureTests {
         #expect(stepCount == 88)
     }
 
-    /// Names of synchronization cases (`group/case`) and disablement secret cases. Run each case independently for parallel verification (thousands of signatures are verified).
     static let syncCaseNames: [String] =
         (try? AuthorityFixtureFile.load()).map { file in
             file.sync.flatMap { group in group.cases.map { "\(group.name)/\($0.name)" } }
@@ -140,7 +133,6 @@ struct AuthorityFixtureTests {
         #expect(Self.disablementCaseNames.count == 9)
     }
 
-    /// The offers on both sides, `MissingAUMs` for the peer's offer, admission outcome for the peer's list, and head all match Go.
     @Test(arguments: syncCaseNames)
     func synchronization(_ name: String) throws {
         let file = try AuthorityFixtureFile.load()
@@ -163,7 +155,6 @@ struct AuthorityFixtureTests {
         receive(localSends, into: &remote, expected: syncCase.remote, "\(name) remote")
     }
 
-    /// Disablement secret outcomes match Go (reference `0xa5` × 32, one of several disablement values, an incorrect secret, an empty secret, and before and after a checkpoint).
     @Test(arguments: disablementCaseNames)
     func disablement(_ name: String) throws {
         let file = try AuthorityFixtureFile.load()
@@ -176,7 +167,6 @@ struct AuthorityFixtureTests {
         #expect(authority.isValidDisablement(secret: ModelTesting.bytes(entry.secret)) == entry.valid)
     }
 
-    /// Bootstrapping with the genesis checkpoint from the Go test file (note §7.1, `tka/aum_test.go:181`) makes its hash the head (note §8.1).
     @Test func goTestGenesis() throws {
         let file = try AuthorityFixtureFile.load()
         let chain = try #require(file.chains.first { $0.name == "bootstrap/go-test-genesis" })
@@ -189,8 +179,6 @@ struct AuthorityFixtureTests {
         #expect(authority.head.text == "JJRRHYGNBVUWY77ZY436U35DVPHXPY4C5HPQZA2PHUPBNM5252UA")
         #expect(authority.state.keys.count == 2 && authority.state.disablementValues.count == 10)
     }
-
-    // MARK: Comparison
 
     private func expect(_ offer: SyncOffer, matches expected: AuthorityFixtureFile.SyncGroup.Offer, _ label: String) {
         #expect(ModelTesting.hex(offer.head.bytes) == expected.head, "\(label) offered head")
@@ -215,7 +203,6 @@ struct AuthorityFixtureTests {
         }
     }
 
-    /// As with the Go tool, admit only when the peer's computation succeeded and its list is nonempty.
     private func receive(
         _ sent: Result<[AUM], TKAError>, into authority: inout Authority,
         expected: AuthorityFixtureFile.SyncGroup.Side, _ label: String

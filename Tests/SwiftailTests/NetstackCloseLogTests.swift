@@ -3,7 +3,6 @@ import SwiftailNetstack
 import Testing
 @testable import Swiftail
 
-/// The format of a single `Connection ended` log line (contract `docs/contracts/SwiftailNetstack.md`, "Connection Close Statistics Log").
 @Suite("Node TCP connection close log")
 struct NetstackCloseLogTests {
     private static func statistics(openedAt: ContinuousClock.Instant) -> TCPConnection.Statistics {

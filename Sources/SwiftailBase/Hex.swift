@@ -1,6 +1,4 @@
 extension Array where Element == UInt8 {
-    /// Converts a hexadecimal string to bytes. Accepts both uppercase and lowercase.
-    /// Returns `nil` for an odd length or a nonhexadecimal character.
     public init?(hex: String) {
         let digits = Array(hex.utf8)
         guard digits.count.isMultiple(of: 2) else { return nil }
@@ -13,14 +11,14 @@ extension Array where Element == UInt8 {
         self = bytes
     }
 
-    /// The lowercase hexadecimal string.
+    private static let hexDigits = Array("0123456789abcdef".utf8)
+
     public var hex: String {
-        let digits = Array("0123456789abcdef".utf8)
         var text: [UInt8] = []
         text.reserveCapacity(count * 2)
         for byte in self {
-            text.append(digits[Int(byte >> 4)])
-            text.append(digits[Int(byte & 0x0F)])
+            text.append(Self.hexDigits[Int(byte >> 4)])
+            text.append(Self.hexDigits[Int(byte & 0x0F)])
         }
         return String(decoding: text, as: UTF8.self)
     }

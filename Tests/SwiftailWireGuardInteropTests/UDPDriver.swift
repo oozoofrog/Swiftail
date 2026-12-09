@@ -3,7 +3,6 @@ import Foundation
 import SwiftailBase
 @testable import SwiftailWireGuard
 
-/// Handles only real time and UDP I/O. The actor serializes access to WireGuard state and hooks.
 actor UDPDriver {
     enum OutboundRule: Sendable { case pass, drop, flipBit, duplicate }
     struct Datagram: Sendable {
@@ -28,7 +27,6 @@ actor UDPDriver {
     private var outboundRule = OutboundRule.pass
     private var stopped = false
 
-    /// The Go peer's loopback source, `127.0.0.1:remotePort`. Checks on receipt that the source port is always remotePort.
     private var source: WireGuardDevice.Source {
         let port = remotePort ?? 0
         return WireGuardDevice.Source(address: [127, 0, 0, 1, UInt8(port & 0xFF), UInt8(port >> 8)], host: [127, 0, 0, 1])
@@ -56,7 +54,6 @@ actor UDPDriver {
         }
     }
 
-    /// Polls for UDP input without blocking and never sleeps past nextDeadline for timers.
     private func step() -> Duration {
         guard !stopped else { return .milliseconds(5) }
         do {
@@ -88,7 +85,6 @@ actor UDPDriver {
             case let .rejectedIPPacket(reason, from: _):
                 throw InteropFailure("Rejected an IP packet sent by Go: \(reason)")
             case let .cookieReply(bytes):
-                // Send back to the received datagram's source (the Go peer's loopback port).
                 guard let remotePort else { throw InteropFailure("No UDP destination") }
                 history.append(Datagram(bytes: bytes, time: .now, incoming: false, dropped: false))
                 try socket.send(bytes, to: remotePort)
@@ -118,18 +114,15 @@ actor UDPDriver {
     }
 
     func dropIncoming(_ count: Int) { inboundDrops = count }
-    /// Keeps the driver under load during the test by setting the decision result instead of actually crossing the threshold.
     func holdUnderLoad() { device.handshakeLoad.underLoadUntil = .now + .seconds(600) }
     func interceptNextTransport(_ rule: OutboundRule) { outboundRule = rule }
     func datagrams() -> [Datagram] { history }
     func receivedErrors() -> [WireGuardError] { errors }
 
-    /// Reinjects a captured Go datagram through the same public API as the network receive path.
     func reinject(_ datagram: [UInt8]) throws {
         try deliver(device.receive(datagram, from: source, at: .now))
     }
 
-    /// Resends a captured Swift datagram unchanged or sends bytes changed by the test.
     func transmit(_ datagram: [UInt8]) throws {
         guard let remotePort else { throw InteropFailure("No UDP destination") }
         try socket.send(datagram, to: remotePort)

@@ -1,12 +1,3 @@
-// Fake control server for tailnet lock tests. Simulates `GET /key`, the `POST /ts2021` upgrade, a Noise IK responder, and a minimal
-// HTTP/2 server over loopback TCP (same structure as `SetDNSFakeControlServer`). Adds two features.
-//
-// - Sends test-defined responses on the map stream: the first response when the stream opens and responses pushed onto the open stream.
-// - Answers the three TKA RPCs. The server uses a real `Authority` for its authority state, so the sync response (`MissingAUMs`) is actually computed.
-//   Each path can have a fixed response (`faults`) or a held response (`hold` and `release`). State uploads can be held too.
-//
-// Does not update flow-control windows (the client does not enforce the receive window).
-
 import CryptoKit
 import Foundation
 import Network
@@ -22,10 +13,8 @@ final class LockFakeControlServer: Sendable {
     static let bootstrapPath = "/machine/tka/bootstrap"
     static let syncOfferPath = "/machine/tka/sync/offer"
     static let syncSendPath = "/machine/tka/sync/send"
-    /// The paths for state uploads and the map stream. Setting `hold` in `faults` holds only state uploads (non-streaming requests).
     static let mapPath = "/machine/map"
 
-    /// A single HTTP/2 request received by the server.
     struct Request: Sendable {
         var connection: Int
         var method: String
@@ -34,30 +23,22 @@ final class LockFakeControlServer: Sendable {
         var body: [UInt8]
 
         func header(_ name: String) -> String? { headers.first { $0.name == name }?.value }
-        /// The body's JSON object. Empty if the body is not an object.
         var object: [String: Any] { (try? JSONSerialization.jsonObject(with: Data(body))) as? [String: Any] ?? [:] }
     }
 
     enum Reply: Sendable {
         case respond(status: Int, body: [UInt8])
-        /// Holds the request without responding. `release(_:)` responds with the server state at that time.
         case hold
 
         static func json(_ text: String) -> Reply { .respond(status: 200, body: Array(text.utf8)) }
     }
 
-    /// Server-side tailnet lock.
     struct Lock: Sendable {
-        /// The server's authority state. nil means tailnet lock is disabled.
         var authority: Authority?
-        /// The disablement secret returned by bootstrap after lock is disabled.
         var disablementSecret: [UInt8] = []
-        /// Path → fixed response. If present, send it instead of a response based on server state.
         var faults: [String: Reply] = [:]
     }
 
-    /// The send side of a single connection. Request handling and test pushes share it, so sealing and sending use one lock
-    /// (record nonce order must match send order).
     private final class Link: Sendable {
         let connection: NWConnection
         private let session: Mutex<ControlSession>
@@ -82,7 +63,6 @@ final class LockFakeControlServer: Sendable {
     private struct State {
         var lock = Lock()
         var requests: [Request] = []
-        /// The first response (JSON) on a new map stream. If nil, sends only headers and leaves the stream open.
         var mapResponse: String?
         var mapStreams: [(link: Link, stream: HTTP2StreamID)] = []
         var held: [(request: Request, link: Link, stream: HTTP2StreamID)] = []
@@ -92,7 +72,6 @@ final class LockFakeControlServer: Sendable {
 
     private let listener: NWListener
     private let state = Mutex(State())
-    /// The server's static Noise key. Test-only and generated fresh for each run.
     private let serverKey = Curve25519.KeyAgreement.PrivateKey()
 
     init() throws {
@@ -111,11 +90,8 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    // MARK: Test interface
-
     var requests: [Request] { state.withLock { $0.requests } }
     func requests(to path: String) -> [Request] { requests.filter { $0.path == path } }
-    /// TKA RPC paths in receipt order.
     var tkaPaths: [String] { requests.map(\.path).filter { $0.hasPrefix("/machine/tka/") } }
     var lock: Lock { state.withLock { $0.lock } }
     var openMapStreamCount: Int { state.withLock { $0.mapStreams.count } }
@@ -123,7 +99,6 @@ final class LockFakeControlServer: Sendable {
     func updateLock(_ body: (inout Lock) -> Void) { state.withLock { body(&$0.lock) } }
     func setMapResponse(_ json: String?) { state.withLock { $0.mapResponse = json } }
 
-    /// Pushes one response onto an open map stream.
     func push(_ json: String) {
         let payload = frame(json)
         for (link, stream) in state.withLock({ $0.mapStreams }) {
@@ -131,7 +106,6 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    /// Answers the held request for `path` with the current server state. Also clears any fixed response for that path.
     func release(_ path: String) {
         let answers = state.withLock { state in
             state.lock.faults[path] = nil
@@ -144,7 +118,6 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    /// Drops all connections. The client backs off and reconnects.
     func dropConnections() {
         let connections = state.withLock { state in
             state.mapStreams = []
@@ -179,16 +152,12 @@ final class LockFakeControlServer: Sendable {
         dropConnections()
     }
 
-    // MARK: TKA RPC responses
-
-    /// The response computed from server state. A fixed response takes precedence when set.
     private static func tkaReply(to request: Request, lock: inout Lock) -> Reply {
         if let fault = lock.faults[request.path] { return fault }
         let object = request.object
         let base64 = { (bytes: [UInt8]) in Data(bytes).base64EncodedString() }
         switch request.path {
         case mapPath:
-            // Reached only when releasing a held state upload.
             return .respond(status: 200, body: [])
         case bootstrapPath:
             guard let authority = lock.authority, let checkpoint = authority.aums.first else {
@@ -236,8 +205,6 @@ final class LockFakeControlServer: Sendable {
         ))
     }
 
-    // MARK: Single connection
-
     private func serve(_ connection: NWConnection, number: Int) async {
         var received: [UInt8] = []
         guard let (head, remainder) = await readHead(connection, buffer: &received) else { return }
@@ -253,13 +220,11 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    /// Runs the Noise responder with the initiation from the upgrade header and sends 101 and response. Closes the connection on failure.
-    /// `<- s ... -> e, es, s, ss <- e, ee, se`(`docs/protocol-notes/control-transport.md` 4.5).
     private func upgrade(_ connection: NWConnection, head: [String]) -> ControlSession? {
         let prefix = "x-tailscale-handshake:"
         guard let line = head.first(where: { $0.lowercased().hasPrefix(prefix) }),
               let initiation = Data(base64Encoded: line.dropFirst(prefix.count).trimmingCharacters(in: .whitespaces)).map(Array.init),
-              initiation.count == 5 + HandshakeInitiation.payloadSize,
+              initiation.count == 101,
               initiation[2] == NoiseMessageType.initiation
         else {
             connection.cancel()
@@ -355,8 +320,6 @@ final class LockFakeControlServer: Sendable {
             connection: connection, method: field(":method"), path: field(":path"),
             headers: pending.headers.filter { !$0.name.hasPrefix(":") }, body: pending.body
         )
-        // Choose and send the response under the same lock so `push` cannot intervene
-        // between registering the map stream and sending the first response, which would reverse their order.
         state.withLock { state in
             state.requests.append(request)
             switch request.path {
@@ -364,7 +327,6 @@ final class LockFakeControlServer: Sendable {
                 Self.send(.json(#"{"MachineAuthorized":true}"#), on: stream, over: link)
             case "/machine/map":
                 guard request.object["Stream"] as? Bool == true else {
-                    // State upload. Hold it if the fixed response (`hold`) is set.
                     if case .hold = state.lock.faults[request.path] {
                         state.held.append((request, link, stream))
                     } else {
@@ -388,8 +350,6 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    // MARK: Sockets
-
     private func receive(_ connection: NWConnection) async -> [UInt8]? {
         await withCheckedContinuation { continuation in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { data, _, _, _ in
@@ -402,7 +362,6 @@ final class LockFakeControlServer: Sendable {
         }
     }
 
-    /// Reads HTTP/1.1 headers through the blank line and splits them into lines. Also returns bytes already received after the headers.
     private func readHead(_ connection: NWConnection, buffer: inout [UInt8]) async -> ([String], [UInt8])? {
         let terminator = Array("\r\n\r\n".utf8)
         while true {

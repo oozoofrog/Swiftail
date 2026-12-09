@@ -4,8 +4,6 @@ import Testing
 import SwiftailBase
 import SwiftailWireGuard
 
-/// An IP packet with correct length fields and IPv4 checksum. Short sizes put a partial payload after the IP header.
-/// When a complete UDP header fits, also fills in its length and pseudo-header checksum to make it valid for IPv6.
 func ipPacket(fromSwift: Bool, size: Int = 36, ipv6: Bool = false, marker: UInt8 = 1) throws -> [UInt8] {
     let header = ipv6 ? 40 : 20
     guard size >= header, size <= 65_535 else { throw InteropFailure("Invalid test IP size") }
@@ -83,7 +81,6 @@ struct InteropPair: Sendable {
     }
 }
 
-/// If setup or the body fails, closes both I/O resources before throwing with diagnostics.
 func withInteropPair(_ body: @Sendable (InteropPair) async throws -> Void) async throws {
     let swiftKey = Curve25519.KeyAgreement.PrivateKey()
     let goKey = Curve25519.KeyAgreement.PrivateKey()

@@ -1,6 +1,3 @@
-// `ControlClient.setDNS(name:value:)`: contract `docs/contracts/SwiftailHost.md`, behavior D, unit test 2.
-// Runs against a fake control server (`SetDNSFakeControlServer`) over a real connection (upgrade → Noise → HTTP/2).
-
 import CryptoKit
 import Foundation
 import Testing
@@ -11,10 +8,8 @@ import SwiftailBase
 @Suite("Control client: set-dns", .timeLimit(.minutes(1)))
 struct SetDNSTests {
     static let name = "_acme-challenge.rd-mac-1a2b3c4d.tail0001.ts.net"
-    /// The shape of a DNS-01 TXT value (43 unquoted base64url characters). A fixed test value.
     static let value = "Zm9vYmFyLWFjbWUtY2hhbGxlbmdlLXZhbHVlLTEyMzQ"
 
-    /// Starts a fake server and client and runs `body`. Cancels the client's `run()` afterward.
     private func withClient<T>(
         timeouts: ControlClient.Timeouts = ControlClient.Timeouts(),
         storedIdentity: NodeIdentity? = nil,
@@ -37,7 +32,6 @@ struct SetDNSTests {
         return try await body(client, server)
     }
 
-    /// Wait for the map stream to open, which happens after registration and state upload finish.
     private func waitForMapStream(_ server: SetDNSFakeControlServer) async throws {
         try await server.wait("The map stream did not open") { !$0.openMapStreams.isEmpty }
     }
@@ -50,8 +44,6 @@ struct SetDNSTests {
             return error
         }
     }
-
-    // MARK: Requests
 
     @Test("Sends POST /machine/set-dns on a new stream over the connection carrying the map long poll, and leaves the map stream open")
     func requestOverOpenConnection() async throws {
@@ -67,7 +59,6 @@ struct SetDNSTests {
             #expect(request.connection == Int(mapStream[0]), "Sent on a different connection than the map stream")
             #expect(request.stream != mapStream[1])
             #expect(server.openMapStreams.contains(mapStream), "set-dns closed the map stream")
-            // Did not reconnect.
             #expect(server.keyRequests == 1)
         }
     }
@@ -94,8 +85,6 @@ struct SetDNSTests {
             #expect(Self.value.utf8.count == 43)
         }
     }
-
-    // MARK: Responses
 
     @Test("200 with a JSON object succeeds", arguments: ["{}", #"{"Unknown":1}"#, " { } "])
     func successfulObject(_ body: String) async throws {
@@ -132,7 +121,6 @@ struct SetDNSTests {
 
     @Test("Accepts a 200 body up to 4KiB and fails beyond that")
     func responseLimit() async throws {
-        // Pad `{"a":"…"}` to exactly 4,096 bytes.
         let exact = Array(#"{"a":""#.utf8) + [UInt8](repeating: UInt8(ascii: "x"), count: 4096 - 8) + Array(#""}"#.utf8)
         #expect(exact.count == ControlClient.maximumSetDNSResponseSize)
         try await withClient(prepare: { $0.setSetDNSReply(.respond(status: 200, body: exact)) }) { client, server in
@@ -149,8 +137,6 @@ struct SetDNSTests {
             }
         }
     }
-
-    // MARK: Deadline and connection
 
     @Test("If the server does not answer, the deadline ends the operation with connection, and the error omits the name and value")
     func noAnswer() async throws {
@@ -176,7 +162,6 @@ struct SetDNSTests {
     func waitsForConnection() async throws {
         let identity = NodeIdentity(machineKey: .init(), nodeKey: .init())
         try await withClient(storedIdentity: identity, prepare: { $0.setAcceptsConnections(false) }) { client, server in
-            // Once the first /key attempt arrives, run() has loaded the stored identity.
             try await server.wait("No connection attempt arrived") { $0.keyRequests >= 1 }
             async let sent: ControlError? = setDNSError(client)
             try await Task.sleep(for: .milliseconds(300))
@@ -236,7 +221,6 @@ struct SetDNSTests {
         }
     }
 
-    /// The error string (including associated values) omits the record name, domain, and value (contract behaviors K2 and K3).
     private static func expectNoSecrets(in error: ControlError?, sourceLocation: SourceLocation = #_sourceLocation) {
         let text = String(describing: error) + String(reflecting: error)
         for secret in [name, "tail0001", value] {

@@ -1,5 +1,3 @@
-// Key file reading (contract behaviors C4 and S3 ③): PKCS#8 (`PRIVATE KEY`) and SEC1 (`EC PRIVATE KEY`, written by Go).
-
 import CryptoKit
 import Testing
 
@@ -16,9 +14,6 @@ struct PrivateKeyPEMTests {
         #expect(read.rawRepresentation == key.rawRepresentation)
     }
 
-    /// SEC1 `ECPrivateKey` written by Go `x509.MarshalECPrivateKey` (RFC 5915 §3):
-    /// `SEQUENCE { INTEGER 1, OCTET STRING d, [0] EXPLICIT OID secp256r1, [1] EXPLICIT BIT STRING 04‖X‖Y }`.
-    /// An EXPLICIT tag is a constructed context tag containing one inner value, so its bytes match `[n] IMPLICIT SEQUENCE { inner value }`.
     private static func sec1(_ key: P256.Signing.PrivateKey) -> [UInt8] {
         DERValue.sequence([
             .integer(magnitude: [1]),
@@ -32,7 +27,6 @@ struct PrivateKeyPEMTests {
     func sec1() throws {
         let key = P256.Signing.PrivateKey()
         let pem = PEM.encode(PEMBlock(label: .ecPrivateKey, der: Self.sec1(key)))
-        // First verify the test-generated SEC1 with CryptoKit's PEM reader, the path verified with Go's SEC1 file in note §4.6.
         #expect(try P256.Signing.PrivateKey(pemRepresentation: pem).rawRepresentation == key.rawRepresentation)
         let read = try P256.Signing.PrivateKey(pemFile: Array(pem.utf8), maximumByteCount: Self.limit)
         #expect(read.rawRepresentation == key.rawRepresentation)

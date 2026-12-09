@@ -1,7 +1,3 @@
-// Records the cost of the transport packet path. There are no timing assertions. Run a release build to read the measurements.
-//
-//     eyebuild swift <purpose> -- test -c release -Xswiftc -enable-testing --filter TransportCostTests
-
 import Foundation
 import Testing
 
@@ -9,8 +5,6 @@ import SwiftailBase
 @testable import SwiftailWireGuard
 
 struct TransportCostTests {
-    /// Measures the mean time per `send` (seal) and `receive` (open) for a 1,280-byte IP packet between devices connected in memory.
-    /// This size needs no padding. Datagrams are prepared in advance to measure the two times separately.
     @Test func sealAndOpenOf1280ByteDatagrams() throws {
         var pair = Pair()
         try pair.establish()
@@ -52,7 +46,6 @@ struct TransportCostTests {
         )
     }
 
-    /// Measures cost at the given peer count as the mean time per `nextDeadline` and `advance(to:)` call when no deadline has expired.
     @Test func deadlineQueriesWithManyPeers() throws {
         var pair = Pair()
         try pair.establish()

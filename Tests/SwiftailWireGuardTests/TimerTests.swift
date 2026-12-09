@@ -1,5 +1,3 @@
-// Contract test 2 passes times directly to test timers and key rotation without waiting in real time.
-
 import Testing
 
 @testable import SwiftailWireGuard
@@ -12,12 +10,10 @@ struct TimerTests {
         try pair.establish()
         let oldIndex = try #require(pair.keypairs(of: .alice)?.current?.localIndex)
 
-        // At exactly 120 seconds, rekeying is not due yet ("older than").
         let at120 = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0 + .seconds(120))
         #expect(at120.messageTypes == [4])
         try pair.deliver(at120, from: .alice, at: t0 + .seconds(120))
 
-        // Hold back a packet bob sent under the old keypair.
         let late = pair.packet(from: .bob, payload: [0x1A])
         let lateOutputs = try pair.bob.send(late, to: pair.key(.alice), at: t0 + .seconds(120))
 
@@ -30,12 +26,10 @@ struct TimerTests {
         #expect(newIndex != oldIndex)
         #expect(pair.keypairs(of: .alice)?.previous?.localIndex == oldIndex)
 
-        // bob's new packet arrives with the new index.
         let fresh = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now)
         #expect(fresh.datagrams.first?.uint32(at: 4) == newIndex)
         try pair.deliver(fresh, from: .bob, at: now)
 
-        // Late packets under the old keypair (previous) are also accepted.
         #expect(lateOutputs.datagrams.first?.uint32(at: 4) == oldIndex)
         #expect(try pair.deliver(lateOutputs, from: .bob, at: now)[.alice] == [late])
     }
@@ -46,13 +40,11 @@ struct TimerTests {
         try pair.establish()
         let oldAliceIndex = try #require(pair.keypairs(of: .alice)?.current?.localIndex)
 
-        // The responder bob sends no initiation even after 120 seconds.
         let now = t0 + .seconds(121)
         let bobSend = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now)
         #expect(bobSend.messageTypes == [4])
         try pair.deliver(bobSend, from: .bob, at: now)
 
-        // alice rekeys. Deliver only the initiation to bob and hold back the response.
         let rekey = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: now)
         #expect(rekey.messageTypes == [4, 1])
         _ = try pair.bob.receive(rekey.datagrams[0], at: now)
@@ -60,11 +52,9 @@ struct TimerTests {
         #expect(response.messageTypes == [2])
         #expect(pair.keypairs(of: .bob)?.next != nil)
 
-        // Before confirmation, bob sends with its old current (receiver = alice's old index).
         let beforeConfirm = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now)
         #expect(beforeConfirm.datagrams.first?.uint32(at: 4) == oldAliceIndex)
 
-        // When the response reaches alice, alice's keepalive confirms bob's next.
         try pair.deliver(response, from: .bob, at: now)
         let newAliceIndex = try #require(pair.keypairs(of: .alice)?.current?.localIndex)
         #expect(newAliceIndex != oldAliceIndex)
@@ -72,7 +62,6 @@ struct TimerTests {
 
         let afterConfirm = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now)
         #expect(afterConfirm.datagrams.first?.uint32(at: 4) == newAliceIndex)
-        // A packet sent before confirmation is still accepted by alice's previous.
         try pair.deliver(beforeConfirm + afterConfirm, from: .bob, at: now)
     }
 
@@ -84,7 +73,6 @@ struct TimerTests {
 
         #expect(throws: WireGuardError.noSession) { try pair.alice.receive(old.datagrams[0], at: t0 + .seconds(181)) }
 
-        // On send, queue the packet and start a new handshake.
         let packet = pair.packet(from: .alice)
         let outputs = try pair.alice.send(packet, to: pair.key(.bob), at: t0 + .seconds(181))
         #expect(outputs.messageTypes == [1])
@@ -99,7 +87,6 @@ struct TimerTests {
         let bobSend = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now)
         let reply = try pair.alice.receive(bobSend.datagrams[0], at: now)
         #expect(reply.messageTypes == [1])
-        // Sends only once.
         let second = try pair.bob.send(pair.packet(from: .bob), to: pair.key(.alice), at: now + .seconds(6))
         #expect(try pair.alice.receive(second.datagrams[0], at: now + .seconds(6)).messageTypes == [])
     }
@@ -121,11 +108,9 @@ struct TimerTests {
             lastSent = deadline
         }
         #expect(initiations.count == 20)
-        // Each retry has a new sender index, ephemeral key, and timestamp ciphertext.
         #expect(Set(initiations.map { $0.uint32(at: 4) }).count == 20)
         #expect(Set(initiations.map { Array($0[8..<40]) }).count == 20)
 
-        // Giving up discards the queue and leaves only key material removal after 540 seconds.
         let peer = try #require(pair.alice.peers[pair.key(.bob)])
         #expect(peer.staged.isEmpty)
         let giveUp = try #require(pair.alice.nextDeadline)
@@ -142,7 +127,6 @@ struct TimerTests {
         try pair.establish()
         let pending = try pair.alice.send(pair.packet(from: .alice), to: pair.key(.bob), at: t0 + .seconds(1))
 
-        // For bob, only the 540-second timer remains after the 10-second keepalive goes out.
         let keepalive = pair.bob.advance(to: t0 + .seconds(10))
         #expect(keepalive.messageTypes == [4])
         #expect(pair.bob.nextDeadline == t0 + .seconds(540))
@@ -157,7 +141,6 @@ struct TimerTests {
         #expect(pair.bob.nextDeadline == nil)
         #expect(throws: WireGuardError.unknownPeer) { try pair.bob.receive(pending.datagrams[0], at: t0 + .seconds(540)) }
 
-        // A new handshake reconnects even after deletion.
         let packet = pair.packet(from: .alice)
         let outputs = try pair.alice.send(packet, to: pair.key(.bob), at: t0 + .seconds(600))
         #expect(outputs.messageTypes == [1])
@@ -175,7 +158,6 @@ struct TimerTests {
         #expect(pair.bob.nextDeadline == nil)
         #expect(throws: WireGuardError.unknownPeer) { try pair.bob.receive(pending.datagrams[0], at: t0 + .seconds(1)) }
 
-        // An initiation from an unknown peer also yields unknownPeer.
         var fresh = Pair()
         fresh.bob.removePeer(fresh.key(.alice))
         let initiation = try fresh.alice.send(fresh.packet(from: .alice), to: fresh.key(.bob), at: t0)

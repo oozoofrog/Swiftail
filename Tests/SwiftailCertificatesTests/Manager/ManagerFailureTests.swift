@@ -1,5 +1,3 @@
-// Contract behaviors R4, X5, C4, C8, and K, and H16: recording issuance failures, the next attempt, `retryNow()`, the account key, cancellation, and secrets.
-
 import CryptoKit
 import Foundation
 import Security
@@ -16,16 +14,12 @@ private typealias H = ManagerHarness
 struct ManagerFailureTests {
     struct FailureCase: Sendable, CustomTestStringConvertible {
         var testDescription: String
-        /// The error set-dns throws.
         var dnsError: ControlError?
-        /// Builds the script.
         var script: @Sendable (ManagerHarness) -> [ScriptedTransport.Entry]
         var expected: @Sendable (CertificateFailure) -> Bool
-        /// The interval until the next attempt. A nil value waits for the condition.
         var delay: TimeInterval?
     }
 
-    /// From newOrder up to set-dns, reading the authorization along the way.
     private static func untilTXT(_ h: ManagerHarness) -> [ScriptedTransport.Entry] {
         (Steps.accountFound + [Steps.newOrder(Body.order("pending")), .post(Fake.authorizationURL(1), 200, Body.authorization("pending"))])
             .map { ScriptedTransport.Entry(exchange: $0) }
@@ -160,7 +154,6 @@ struct ManagerFailureTests {
                 case .corrupt:
                     return Array("-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n".utf8)
                 case .rsa:
-                    // Go's old RSA account key (PKCS#1 `RSA PRIVATE KEY`).
                     let attributes: [CFString: Any] = [kSecAttrKeyType: kSecAttrKeyTypeRSA, kSecAttrKeySizeInBits: 2048]
                     let key = try #require(SecKeyCreateRandomKey(attributes as CFDictionary, nil))
                     let der = try #require(SecKeyCopyExternalRepresentation(key, nil) as Data?)

@@ -1,12 +1,9 @@
-// Contract §7 test 4 (encoding): base64url. Vectors from RFC 4648 §10 and values from RFC 7515 Appendix A.
-
 import Testing
 
 @testable import SwiftailCertificates
 
 @Suite("base64url")
 struct Base64URLTests {
-    /// The test vectors from RFC 4648 §10 with padding removed. These vectors contain neither `+` nor `/`, so the two alphabets are equivalent for them.
     @Test("RFC 4648 §10 vectors", arguments: [
         ("", ""), ("f", "Zg"), ("fo", "Zm8"), ("foo", "Zm9v"),
         ("foob", "Zm9vYg"), ("fooba", "Zm9vYmE"), ("foobar", "Zm9vYmFy"),

@@ -1,17 +1,37 @@
 import CryptoKit
 import SwiftailBase
+import SwiftailCrypto
 
-/// The two initiator steps of the control Noise handshake (Noise_IK_25519_ChaChaPoly_BLAKE2s).
-///
-/// The client already knows the server's static public key from `/key` (IK). One initiation and one response
-/// authenticate both parties and yield a transport key for each direction. The pattern is `<- s ... -> e, es, s, ss <- e, ee, se`.
-/// Each step is a pure function that takes keys and a message and returns a result. The ephemeral key is also an argument.
-///
-/// The protocol version appears in plaintext in the initiation header and is authenticated by mixing the prologue
-/// `"Tailscale Control Protocol v<decimal>"` into the transcript. The message type and length header itself is excluded from the transcript.
-///
-/// `docs/protocol-notes/control-transport.md` §4.5 steps 1~16
-/// (origin: `ClientDeferred` and `continueClientHandshake` in tailscale.com `control/controlbase/handshake.go`).
+enum NoiseMessageType {
+    static let initiation: UInt8 = 1
+    static let response: UInt8 = 2
+    static let error: UInt8 = 3
+    static let record: UInt8 = 4
+}
+
+struct HandshakeResponse: Equatable {
+    static let payloadSize = 48
+    static let size = 3 + payloadSize
+
+    var ephemeralPublicKey: [UInt8]
+    var tag: [UInt8]
+
+    init?(parsingPrefixOf bytes: [UInt8]) throws(ControlTransportError) {
+        guard bytes.count >= 3 else { return nil }
+        switch bytes[0] {
+        case NoiseMessageType.response:
+            guard UInt16(bigEndianBytes: bytes[1..<3]) == Self.payloadSize else { throw .malformed }
+            guard bytes.count >= Self.size else { return nil }
+            ephemeralPublicKey = Array(bytes[3..<35])
+            tag = Array(bytes[35..<Self.size])
+        case NoiseMessageType.error:
+            throw .handshakeFailed
+        default:
+            throw .malformed
+        }
+    }
+}
+
 enum NoiseIK {
     static let protocolName = "Noise_IK_25519_ChaChaPoly_BLAKE2s"
 
@@ -19,16 +39,12 @@ enum NoiseIK {
         Array("Tailscale Control Protocol v\(protocolVersion)".utf8)
     }
 
-    /// Steps 1~8 construct initiation.
-    ///
-    /// - Parameter ephemeral: A fresh ephemeral key used only for this connection.
-    /// - Returns: `nil` if DH (es, ss) with the server's static key is 0.
     static func makeInitiation(
         machineKey: Curve25519.KeyAgreement.PrivateKey,
         serverKey: MachinePublicKey,
         protocolVersion: UInt16,
         ephemeral: Curve25519.KeyAgreement.PrivateKey
-    ) -> (HandshakeInitiation, PendingHandshake)? {
+    ) -> (initiation: [UInt8], pending: PendingHandshake)? {
         var state = SymmetricState(protocolName: protocolName)
         state.mixHash(prologue(protocolVersion: protocolVersion))
         state.mixHash(serverKey.rawValue)
@@ -41,22 +57,14 @@ enum NoiseIK {
         guard let ssKey = state.mixDH(machineKey, serverKey.rawValue) else { return nil }
         let tag = state.encryptAndHash([], key: ssKey)
 
-        let initiation = HandshakeInitiation(
-            protocolVersion: protocolVersion,
-            ephemeralPublicKey: ephemeralPublic,
-            encryptedMachineKey: encryptedMachineKey,
-            tag: tag
-        )
-        return (initiation, PendingHandshake(state: state, machineKey: machineKey, ephemeral: ephemeral))
+        let bytes = protocolVersion.bigEndianBytes + [NoiseMessageType.initiation] + UInt16(96).bigEndianBytes
+            + ephemeralPublic + encryptedMachineKey + tag
+        return (bytes, PendingHandshake(state: state, machineKey: machineKey, ephemeral: ephemeral))
     }
 
-    /// Steps 11–15 open the Noise response, authenticate the server, and derive transport keys.
-    ///
-    /// - Returns: `nil` if DH (ee, se) is 0 or the tag does not match.
     static func consumeResponse(_ response: HandshakeResponse, pending: PendingHandshake) -> TransportKeys? {
         var state = pending.state
         state.mixHash(response.ephemeralPublicKey)
-        // For ee, discard the key and update only ck.
         guard state.mixDH(pending.ephemeral, response.ephemeralPublicKey) != nil,
               let seKey = state.mixDH(pending.machineKey, response.ephemeralPublicKey),
               state.decryptAndHash(response.tag, key: seKey) != nil
@@ -66,14 +74,12 @@ enum NoiseIK {
     }
 }
 
-/// The state while waiting for response after sending initiation.
 struct PendingHandshake: Sendable {
     let state: SymmetricState
     let machineKey: Curve25519.KeyAgreement.PrivateKey
     let ephemeral: Curve25519.KeyAgreement.PrivateKey
 }
 
-/// The transport keys produced by the handshake, one per direction.
 struct TransportKeys: Sendable {
     let send: SymmetricKey
     let receive: SymmetricKey

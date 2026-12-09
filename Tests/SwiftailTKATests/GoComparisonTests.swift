@@ -6,23 +6,10 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Compares Go `tka` outcomes (`Fixtures/tka-fixtures.json`) with Swift implementation outcomes for every row (contract §7, Go reference comparison, TL-5).
-///
-/// Written separately from the implementation sessions' unit tests using only the contract, fixtures, and tool. Gets results from the `package` surface used by later units (TL-6 and TL-7):
-/// `AUM(decoding:)`·`validate()`·`serialized()`·`hash`·`signatureHash`, `NodeKeySignature(decoding:)`, `AUMHash(text:)`,
-/// `Authority(bootstrappingWith:)`·`inform`·`syncOffer`·`missingAUMs`·`isValidDisablement`, `AuthorityState.authorize`·`admitted`,
-/// `WrappedAuthKey(parsing:)`, `keySignature(for:)`, and `NodeKeySignature.resigned`. Internal declarations (memberwise initializers and
-/// `binaryForm`) are used only to prepare test data.
-///
-/// Each test's comments state what must match per row. For intended differences defined by the contract, verify the expected Swift answer for the row
-/// and count it by ID (behavior or decision) without skipping it. Print rows, matches, intended differences by ID, and mismatches once per array.
 @Suite("Go comparison: every row in tka-fixtures.json")
 struct GoComparisonTests {
     typealias G = GoComparison
 
-    // MARK: Inventory
-
-    /// The fixture contains only top-level arrays known to this test, and their row counts sum to `caseCount`. No array is missing from the comparison.
     @Test("Array inventory and caseCount")
     func inventory() throws {
         let data = try Data(contentsOf: try GoFixture.url)
@@ -38,10 +25,6 @@ struct GoComparisonTests {
         )
     }
 
-    // MARK: Inputs (keys, authorities)
-
-    /// Test keys: seed = SHA-256(seed string), Ed25519 public key, node key (X25519) public key, and `nodekey:` text match Go.
-    /// This target has no surface for `tlpub:` text (SwiftailControl, TL-6 and TL-7).
     @Test("keys: Test key derivation")
     func keys() throws {
         let fixture = try GoFixture.load()
@@ -67,7 +50,6 @@ struct GoComparisonTests {
         }
     }
 
-    /// Trust state used for decisions: after bootstrap and one admission group, the head and state match Go.
     @Test("authorities: Trust state used for decisions")
     func authorities() throws {
         let fixture = try GoFixture.load()
@@ -83,19 +65,12 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: text
-
-    /// `AUMHash` text with line breaks. Go `UnmarshalText` measures the length before removing line breaks (`DecodedLen(52) = 32`),
-    /// then `base32.Decode` removes `\r` and `\n` and reads the remaining 50, 51, or 48 characters, filling only 31 or 30 bytes and leaving the rest zero (`tka/aum.go:33-41`).
-    /// The contract left this undecided (§5 TL-2, decide whether to match Go after comparison). Leave it as a mismatch.
     static let aumHashLineBreakRows: Set<String> = [
         "aum-hash-50-chars-crlf", "aum-hash-50-chars-lf-lf", "aum-hash-50-chars-cr-cr", "aum-hash-crlf-inside",
         "aum-hash-leading-lf-lf", "aum-hash-48-chars-4-lf", "aum-hash-51-chars-lf", "aum-hash-52-chars-lf",
         "aum-hash-52-chars-lf-inside",
     ]
 
-    /// `AUMHash` writing and reading (outcome and the same 32 bytes if accepted), and node key text and binary format (`np` ‖ 32 bytes).
-    /// `nlpub:`, `tlpub:`, and `nlpriv:` are SwiftailControl surfaces (TL-6. Checking the last 32 bytes of `nlpriv` is intended difference R1).
     @Test("text: AUMHash text and key text")
     func text() throws {
         let fixture = try GoFixture.load()
@@ -104,8 +79,6 @@ struct GoComparisonTests {
         }
     }
 
-    /// Go measures the character count before removing line breaks and decodes after removing them, filling only 31 or 30 bytes and accepting a **hash different from the original**
-    /// (`tka/aum.go:33-41`). Swiftail accepts only 52 characters from the alphabet (contract behavior D10).
     @Test("text: Rejects AUMHash text with line breaks (Go accepts a truncated hash, intended difference D10)")
     func aumHashLineBreaks() throws {
         let fixture = try GoFixture.load()
@@ -138,10 +111,6 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: encodings
-
-    /// Canonical bytes for a Key or State. Swift has no standalone encoding surface, so encode them within AUMs (AddKey `a3 0101 02f6 03 <Key>`,
-    /// Checkpoint `a3 0105 02f6 05 <State>`). Swiftail writes Go nil arrays (`f6`) as empty arrays (`80`, intended difference E6).
     @Test("encodings: Canonical Key and State bytes")
     func encodings() throws {
         let fixture = try GoFixture.load()
@@ -163,7 +132,6 @@ struct GoComparisonTests {
                 let written = G.hex(AUM(messageKind: 5, prevAUMHash: nil, state: state).serialized())
                 let goBytes = "a3010502f605" + item.encoded
                 if value.disablementValues == nil || value.keys == nil {
-                    // E6: State bytes must differ only in replacing Go nil arrays with `80` (a State with a null array has no elements).
                     var expected = item.encoded
                     if value.disablementValues == nil { expected = expected.replacingOccurrences(of: "02f6", with: "0280") }
                     if value.keys == nil { expected = expected.replacingOccurrences(of: "03f6", with: "0380") }
@@ -183,15 +151,8 @@ struct GoComparisonTests {
         )
     }
 
-    // MARK: cbor
-
-    /// Non-null `LastAUMHash` in checkpoint `State`: Go rejects it during static validation after reading it, and Swiftail rejects it during decoding (behavior D8).
     static let decodingD8: Set<String> = ["accept/checkpoint-last-aum-hash-2-bytes", "value/checkpoint-last-aum-hash"]
 
-    /// AUM: Swift decoding and passing static validation matches Go `accepted`. Decode outcomes also match, except for D8.
-    /// Inputs accepted by Go have identical rewritten bytes, `Hash`, and `SigHash` (behavior E5). Rewritten bytes for inputs both reject are not compared. Differences
-    /// count as E6 (contract §7: only compare outcomes for inputs failing static validation). NKS: Decode outcomes match, and decoded inputs have the same rewritten bytes
-    /// and `SigHash`.
     @Test("cbor: Decoding, static validation, canonical bytes, and hashes")
     func cbor() throws {
         let fixture = try GoFixture.load()
@@ -236,9 +197,6 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: chains
-
-    /// Per chain (one row): bootstrap outcome and initial state, then admission outcome, head, and state at each step (keys, Votes, Meta, disablement values, and StateID).
     @Test("chains: Bootstrap and per-step outcomes, head, and state")
     func chains() throws {
         let fixture = try GoFixture.load()
@@ -264,13 +222,9 @@ struct GoComparisonTests {
         return problems.isEmpty ? .same : .mismatch(problems.joined(separator: "; "))
     }
 
-    // MARK: sync
-
     static let syncCaseNames: [String] =
         (try? GoFixture.load()).map { $0.sync.flatMap { group in group.cases.map { "\(group.name)/\($0.name)" } } } ?? []
 
-    /// For each case: both offers (head, ancestor list, and base32 text), `MissingAUMs` for the peer's offer (success, count, list of hashes, and their SHA-256),
-    /// the outcome of admitting the peer's list, and the resulting head. As in Go, calculate both lists before admitting either (behaviors Y4 and Y5).
     @Test("sync: Offers, MissingAUMs, and head after admission", .timeLimit(.minutes(10)), arguments: syncCaseNames)
     func sync(_ name: String) throws {
         let fixture = try GoFixture.load()
@@ -324,10 +278,6 @@ struct GoComparisonTests {
         )
     }
 
-    // MARK: signatures
-
-    /// Per row: `authorize` outcome and, for accepted rotations, history (`PrevNodeKeys` order, first signature kind, and `WrappingPubkey`).
-    /// If Go decodes an NKS, Swift also decodes it and matches `SigHash`.
     @Test("signatures: NKS outcomes and history")
     func signatures() throws {
         let fixture = try GoFixture.load()
@@ -352,8 +302,6 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: peerSets
-
     static func peers(_ peers: [GoFixture.Peer]) throws -> [PeerCredential] {
         try peers.map {
             PeerCredential(nodeKey: try G.nodeKey($0.nodeKey), keySignature: G.bytes($0.signature), unsignedPeerAPIOnly: $0.unsignedPeerAPIOnly)
@@ -364,8 +312,6 @@ struct GoComparisonTests {
         zip(peers, state.admitted(peers)).filter(\.1).map { G.hex($0.0.nodeKey.rawValue) }
     }
 
-    /// Per row: node keys and order of peers retained by `admitted` match Go `tkaFilterNetmapLocked`. Go ran the same input `runs` times
-    /// and always gave the same answer, as verified by the tool.
     @Test("peerSets: Retained peers and order")
     func peerSets() throws {
         let fixture = try GoFixture.load()
@@ -376,8 +322,6 @@ struct GoComparisonTests {
         }
     }
 
-    /// Inputs where Go's answer varies by run (the same node key is in groups for different rotation keys, and `rotationTracker.obsoleteKeys` iterates a map).
-    /// Swift must give one of those answers (contract §5 TL-4: Swiftail processes groups in order of first appearance among peers).
     @Test("unorderedPeerSets: One of several Go outcomes")
     func unorderedPeerSets() throws {
         let fixture = try GoFixture.load()
@@ -390,11 +334,8 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: disablement
-
     static let disablementNames: [String] = (try? GoFixture.load())?.disablement.map(\.name) ?? []
 
-    /// Per row: membership of the Go `DisablementKDF` value among that state's disablement values matches `ValidDisablement`, and Swift `isValidDisablement` agrees.
     @Test("disablement: Disablement secret outcomes", .timeLimit(.minutes(5)), arguments: disablementNames)
     func disablement(_ name: String) throws {
         let fixture = try GoFixture.load()
@@ -408,26 +349,15 @@ struct GoComparisonTests {
         )
     }
 
-    // MARK: authKeys
-
-    /// Wrapped auth keys Go accepts and Swiftail rejects during decoding (behavior R3, decisions L12 and L13). Swiftail sends nothing to the server and
-    /// ends with `invalidConfiguration` (fails closed only for availability. This is unrelated to signing authority state decisions).
     static let authKeyRejections: [String: String] = [
-        // L12: Go returns the entire original string, including the private key, as an auth key.
         "missing-dash": "L12", "padded-base64": "L12", "url-alphabet-key": "L12", "extra-dash": "L12",
         "credential-not-cbor": "L12", "empty-parts": "L12",
-        // L12 (added by TL-4): Go `RawStdEncoding` ignores trailing bits, skips line breaks, and produces a signature. Swiftail accepts only canonical forms.
         "credential-trailing-bits": "L12", "key-trailing-bits": "L12", "credential-lf": "L12", "key-crlf": "L12",
         "key-trailing-lf": "L12",
-        // L13: If B is not 64 bytes, Go panics during signing. If the last 32 bytes differ, it produces an unverifiable signature.
         "key-63-bytes": "L13", "key-65-bytes": "L13", "key-32-bytes": "L13", "key-public-half-mismatch": "L13",
-        // R3: A that is not a credential, and a key different from A's WrappingPubkey.
         "credential-direct-kind": "R3", "credential-wrapping-other-key": "R3",
     ]
 
-    /// Per row: input without `--TL` is a plain auth key (nil). When Go decodes a wrapped key and signs, Swift decodes the same prefix and credential,
-    /// produces the same `SigHash` for a signature on the same node key, and matches Go's verification outcome in that state (CryptoKit signature bytes vary).
-    /// Check that Swift throws `invalidAuthKey` on rows with intended differences.
     @Test("authKeys: Wrapped auth key decoding and signing")
     func authKeys() throws {
         let fixture = try GoFixture.load()
@@ -461,20 +391,9 @@ struct GoComparisonTests {
         return .same
     }
 
-    // MARK: resign
-
-    /// Per row: when Go produces a signature, Swift does too, with identical original reuse, depth, and inner node keys, and identical `SigHash` when the chain was not shortened.
-    /// The Swift signature has the same outcome Go gave its own result. Swift throws if Go fails.
-    ///
-    /// Intended difference (contract §5, Fixes from independent review: Control flow (TL-11b), item 1): Swiftail resigns only chains already signed using its own NL key.
-    /// Go produces signatures without checking the old signature. For those rows, Swift throws `invalidSignature` (a rotation layer fails verification with the NL key)
-    /// or `untrustedSigner` (the innermost `WrappingPubkey` differs from the NL key). Go's output fails authorization even under Go's verification
-    /// (other nodes see the same outcome: both are locked out).
     static let resignIntended: [String: TKAError] = [
-        // The old direct rotation key is nl/0, and the resigning node's NL key is nl/1.
         "direct-wrapping-is-other-key": .untrustedSigner,
         "direct-no-wrapping": .untrustedSigner,
-        // The wrapped key (signed auth key) signed the rotation.
         "credential-chain": .invalidSignature,
     ]
 
@@ -528,21 +447,14 @@ struct GoComparisonTests {
         return .same
     }
 
-    // MARK: limits
-
     static let limitCaseNames: [String] = (try? GoFixture.load())?.limits.flatMap { g in g.cases.map { "\(g.name)/\($0.name)" } } ?? []
 
-    /// Intended difference F7: for every admission outside the fast path Go recomputes from the root with a limit of 2,000 iterations (`computeChainCandidates`,
-    /// `tka/tka.go:84-118`, after committing, so the failed AUM remains in storage). Swiftail puts no limit on recomputation from the root.
-    /// At that step, Swift accepts, and the head is the pool entry selected by the fork rule (same weight and kind, so the lower hash wins).
     static let limitF7Heads: [String: [[Int]]] = [
         "long-chain/fork-at-depth-2000": [[2000, 2004]],
         "long-chain/held-and-new-at-depth-2000": [[2000], [2000]],
         "long-chain/fork-parent-path-2000": [[2001, 2005]],
     ]
 
-    /// Per case: the same base (first `baseCount` pool entries) yields the same head, and each step matches Go's admission outcome and head. The F7 step follows the table above.
-    /// Go and Swift retain the parent state lookup limit (2,000 from the checkpoint succeeds and 2,001 fails).
     @Test("limits: Chains of more than 2,000 from the root", .timeLimit(.minutes(10)), arguments: limitCaseNames)
     func limits(_ name: String) throws {
         let fixture = try GoFixture.load()
@@ -569,14 +481,6 @@ struct GoComparisonTests {
         ComparisonTally.record(comparison, section: "limits", row: name, total: Self.limitCaseNames.count)
     }
 
-    // MARK: padded
-
-    /// Inputs exceeding Swiftail's byte limits (behavior M). Go has no such limit and accepts them all. The expected Swift outcomes are:
-    /// - NKS of 8,193 bytes: denies authorization (drops the peer). Fails closed (availability).
-    /// - Old signature of 8,193 bytes for resigning: `limitExceeded` (registers without a signature, behavior R5 ①). Fails closed (availability).
-    /// - AUM of 524,289 bytes: `limitExceeded` (decision L16). **Rejecting inputs Go accepts may prevent following the chain.** The padding is an unknown
-    ///   field, so the hash is the same. The control server could withhold the AUM entirely without appending anything, so this creates no new attack capability.
-    /// - Auth key with a credential of 8,193 bytes: `invalidAuthKey` (behaviors R3 and M). Fails closed (availability).
     static let paddedIntended: [String: String] = [
         "nks-direct-8193-bytes": "M", "resign-old-8193-bytes": "M·R5", "aum-noop-524289-bytes": "M·L16",
         "auth-key-credential-8193-bytes": "M",
@@ -630,11 +534,6 @@ struct GoComparisonTests {
         }
     }
 
-    // MARK: openedStates
-
-    /// State containing a key other than `Key25519` (Go opens it because `tka.Open` skips reverification. Swiftail revalidates on open and never holds such
-    /// a state, decision L14). Compare only the decision function `AuthorityState.authorize`. In a state created by decoding the checkpoint alone, it behaves like Go `GetKey`:
-    /// it denies authorization when the other key appears first, and authorizes when it appears later.
     @Test("openedStates: GetKey in state containing a key other than Key25519")
     func openedStates() throws {
         let fixture = try GoFixture.load()
@@ -644,16 +543,11 @@ struct GoComparisonTests {
             var comparison: Comparison = item.openOK
                 ? G.difference(state, nodeKey: try G.nodeKey(item.nodeKey), nks: G.bytes(item.nks), expected: verdict).map { .mismatch($0) } ?? .same
                 : .mismatch("Go could not open it (\(item.openError ?? ""))")
-            // Swiftail does not build state from this checkpoint because it fails static validation.
             if (try? Authority(bootstrappingWith: G.aum(item.checkpoint))) != nil { comparison = .mismatch("Swift bootstraps") }
             ComparisonTally.record(comparison, section: "openedStates", row: item.name, total: fixture.openedStates.count)
         }
     }
 
-    // MARK: Regeneration and comparison
-
-    /// Tool path printed by `sh Scripts/build-interop-tools.sh tkafixtures`. Run the tool in `Tools/interop` with the environment from the README
-    /// (`GOCACHE`, `GOMODCACHE`, and `GOFLAGS`). The peer set overlay build uses that go.mod.
     static let fixtureTool = ProcessInfo.processInfo.environment["SWIFTAIL_TKAFIXTURES"].flatMap { $0.isEmpty ? nil : $0 }
 
     @Test(

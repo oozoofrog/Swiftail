@@ -1,6 +1,3 @@
-// Names the types in the public API using only `import Swiftail`. This file imports no other module. If any alias is missing,
-// this file does not compile (`Sources/Swiftail/ReexportedTypes.swift`).
-
 import Swiftail
 import Testing
 

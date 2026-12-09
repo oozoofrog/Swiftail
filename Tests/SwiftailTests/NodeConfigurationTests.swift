@@ -2,10 +2,8 @@ import Foundation
 import Testing
 @testable import Swiftail
 
-/// Verifies that configuration and node values do not expose the auth key. Node API contract behavior 7.
 @Suite("Redacting secrets in node configuration")
 struct NodeConfigurationTests {
-    /// A fake auth key. It only mimics the real key format.
     private static let authKey = "tskey-auth-fake0000-swiftail0000"
 
     private static func configuration(stateDirectory: String = "file:///var/empty/swiftail-test/") throws -> NodeConfiguration {
@@ -42,7 +40,6 @@ struct NodeConfigurationTests {
     @Test("Calling run() twice yields invalidConfiguration")
     func runTwice() async throws {
         let node = try TailnetNode(configuration: try Self.configuration())
-        // The first call ends immediately because the state directory cannot be created and the identity file cannot be written. It still counts as a call.
         await #expect(throws: NodeError.self) { try await node.run() }
         do {
             try await node.run()

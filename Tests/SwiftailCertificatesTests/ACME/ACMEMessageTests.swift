@@ -1,6 +1,3 @@
-// Message parsing boundaries: two Retry-After forms (RFC 7231 7.1.3, three date formats in 7.1.1.1), problem document types (RFC 8555 6.7),
-// nonce, token, and URL rules, and no crash on arbitrary bytes.
-
 import Foundation
 import Testing
 
@@ -8,7 +5,7 @@ import Testing
 
 @Suite("ACME messages")
 struct ACMEMessageTests {
-    private let received = Date(timeIntervalSince1970: 784_111_777)  // Sun, 06 Nov 1994 08:49:37 GMT
+    private let received = Date(timeIntervalSince1970: 784_111_777)
 
     @Test("Retry-After: seconds")
     func retryAfterSeconds() {
@@ -22,7 +19,7 @@ struct ACMEMessageTests {
 
     @Test("Retry-After: three HTTP date formats (examples from RFC 7231 7.1.1.1)")
     func retryAfterDates() {
-        let later = received.addingTimeInterval(-60)  // Move the reference time earlier so the date follows the receipt time
+        let later = received.addingTimeInterval(-60)
         for value in ["Sun, 06 Nov 1994 08:49:37 GMT", "Sunday, 06-Nov-94 08:49:37 GMT", "Sun Nov  6 08:49:37 1994"] {
             #expect(RetryAfter.date(from: value, receivedAt: later) == received, "\(value)")
         }
@@ -41,10 +38,8 @@ struct ACMEMessageTests {
 
     @Test("Retry-After: parses RFC 850 two-digit years using the 50-year rule")
     func rfc850Years() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)  // Year 2027
-        // 2070 is 43 years ahead, so the year is 2070. The delay is capped at 7 days.
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
         #expect(RetryAfter.date(from: "Monday, 06-Jan-70 00:00:00 GMT", receivedAt: now) == now.addingTimeInterval(7 * 86_400))
-        // 2080 is 53 years ahead, so the year is 1980 (in the past).
         #expect(RetryAfter.date(from: "Sunday, 06-Jan-80 00:00:00 GMT", receivedAt: now) == Date(timeIntervalSince1970: 315_964_800))
     }
 
@@ -75,7 +70,6 @@ struct ACMEMessageTests {
         #expect(ACMEInputRules.isAcceptableURL("HTTPS://acme.invalid/x"))
         for invalid in ["http://acme.invalid/x", "ftp://acme.invalid", "https://", "//acme.invalid/x", "not a url",
                         "https://acme.invalid/" + String(repeating: "a", count: 2028),
-                        // Strings whose re-encoding makes the signed url differ from the actual request, and userinfo.
                         "https://acme.invalid/a b", "https://acme.invalid/%zz", "https://user@acme.invalid/x",
                         "https://user:secret@acme.invalid/x"] {
             #expect(!ACMEInputRules.isAcceptableURL(invalid), "\(invalid)")
@@ -109,7 +103,6 @@ struct ACMEMessageTests {
         for _ in 0..<2000 {
             var bytes: [UInt8]
             if Bool.random(using: &random), let seed = seeds.randomElement(using: &random) {
-                // Change a few bytes in a valid body.
                 bytes = seed
                 for _ in 0..<Int.random(in: 1...8, using: &random) {
                     bytes[Int.random(in: 0..<bytes.count, using: &random)] = UInt8.random(in: .min ... .max, using: &random)
@@ -124,7 +117,6 @@ struct ACMEMessageTests {
             _ = ProblemDocument(responseBody: bytes)
             _ = RetryAfter.date(from: String(decoding: bytes.prefix(40), as: UTF8.self), receivedAt: received)
         }
-        // Deeply nested JSON.
         let nested = Array((String(repeating: "[", count: 10_000) + String(repeating: "]", count: 10_000)).utf8)
         #expect(ACMEOrder(body: nested) == nil)
         #expect(ProblemDocument(responseBody: nested).type == "")

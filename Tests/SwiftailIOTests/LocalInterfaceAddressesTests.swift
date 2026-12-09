@@ -4,7 +4,6 @@ import SwiftailBase
 
 @testable import SwiftailIO
 
-/// Tests interface address selection (contract E1, Go `LocalAddresses` in `net/netmon/state.go`) and makes a live call.
 @Suite("Interface addresses")
 struct LocalInterfaceAddressesTests {
     private typealias Interface = LocalInterfaceAddresses.Interface
@@ -56,7 +55,7 @@ struct LocalInterfaceAddressesTests {
             Self.interface("ztabcdef", "10.147.17.5"),
             Self.interface("zt", "10.147.17.6"),
             Self.interface("wt0", "10.9.9.9"),
-            Self.interface("wt1", "10.8.8.8"),  // Filters only the exact name wt0
+            Self.interface("wt1", "10.8.8.8"),
             Self.interface("en0", "10.0.0.1"),
         ])
         #expect(Self.texts(result.regular) == ["10.0.0.1", "10.8.8.8"])
@@ -65,8 +64,8 @@ struct LocalInterfaceAddressesTests {
     @Test("Loopback interface addresses and 127/8 addresses count as loopback")
     func loopbackClassification() {
         let result = LocalInterfaceAddresses.select(from: [
-            Self.interface("lo0", loopback: true, "127.0.0.1", "10.99.0.1"),  // A regular address on a loopback interface also counts as loopback
-            Self.interface("en0", "127.0.0.2", "192.168.5.5"),  // A 127/8 address on a regular interface also counts as loopback
+            Self.interface("lo0", loopback: true, "127.0.0.1", "10.99.0.1"),
+            Self.interface("en0", "127.0.0.2", "192.168.5.5"),
         ])
         #expect(Self.texts(result.regular) == ["192.168.5.5"])
         #expect(Self.texts(result.loopback) == ["10.99.0.1", "127.0.0.1", "127.0.0.2"])
@@ -76,15 +75,15 @@ struct LocalInterfaceAddressesTests {
     func tailscaleRange() {
         let result = LocalInterfaceAddresses.select(from: [Self.interface(
             "en0",
-            "100.63.255.255",  // Immediately below the range: regular address
-            "100.64.0.0",  // First address in the range: excluded
-            "100.100.100.100",  // Excluded
-            "100.115.91.255",  // Immediately below the ChromeOS range: excluded (inside the Tailscale range)
-            "100.115.92.0",  // ChromeOS range: regular address
-            "100.115.93.255",  // End of the ChromeOS range: regular address
-            "100.115.94.0",  // Immediately above the ChromeOS range: excluded
-            "100.127.255.255",  // End of the range: excluded
-            "100.128.0.0"  // Immediately above the range: regular address
+            "100.63.255.255",
+            "100.64.0.0",
+            "100.100.100.100",
+            "100.115.91.255",
+            "100.115.92.0",
+            "100.115.93.255",
+            "100.115.94.0",
+            "100.127.255.255",
+            "100.128.0.0"
         )])
         #expect(Self.texts(result.regular) == ["100.63.255.255", "100.115.92.0", "100.115.93.255", "100.128.0.0"])
         #expect(result.loopback.isEmpty)
@@ -98,7 +97,6 @@ struct LocalInterfaceAddressesTests {
         let mixed = LocalInterfaceAddresses.select(from: [Self.interface("en0", "169.254.7.7"), Self.interface("en1", "192.168.0.4")])
         #expect(Self.texts(mixed.regular) == ["192.168.0.4"])
 
-        // A 169.x address outside 169.254 is not link-local.
         let edge = LocalInterfaceAddresses.select(from: [Self.interface("en0", "169.253.0.1", "169.255.0.1")])
         #expect(Self.texts(edge.regular) == ["169.253.0.1", "169.255.0.1"])
     }
@@ -140,7 +138,6 @@ struct LocalInterfaceAddressesTests {
         #expect(result.loopback.contains(Self.address("127.0.0.1")))
         #expect(!result.regular.contains(Self.address("127.0.0.1")))
         #expect(result.regular.allSatisfy { $0.isIPv4 })
-        // The list is in ascending order.
         #expect(result.regular.map(\.bytes) == result.regular.map(\.bytes).sorted { $0.lexicographicallyPrecedes($1) })
     }
 }

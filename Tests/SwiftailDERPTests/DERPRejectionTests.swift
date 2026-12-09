@@ -2,10 +2,8 @@ import SwiftailBase
 import SwiftailDERP
 import Testing
 
-/// Checks the error type, discarding received bytes, and reaching `closed` after failure when a server violates the spec or exceeds a limit.
 @Suite("DERP rejection and limits")
 struct DERPRejectionTests {
-    /// After a connection fails, all subsequent calls return `closed` and there are no outbound bytes.
     private func expectClosed(_ connection: inout DERPConnection, sourceLocation: SourceLocation = #_sourceLocation) throws {
         #expect(throws: DERPError.closed, sourceLocation: sourceLocation) { try connection.receive([0x06, 0, 0, 0, 0]) }
         #expect(throws: DERPError.closed, sourceLocation: sourceLocation) { try connection.send([1], to: DERPFixtures.nodeKey(1)) }
@@ -56,7 +54,6 @@ struct DERPRejectionTests {
             #expect(throws: DERPError.handshakeFailed) { try connection.receive(DERPFixtures.Server.upgradeResponse + DERPFixtures.Server.frame(0x01, body)) }
             try expectClosed(&connection)
         }
-        // Accepts exactly 1,024 bytes.
         var accepted = try DERPFixtures.connection()
         let events = try accepted.receive(DERPFixtures.Server.upgradeResponse + DERPFixtures.Server.frame(0x01, valid + [UInt8](repeating: 0, count: 1_024 - valid.count)))
         #expect(events == [.ready])
@@ -90,7 +87,6 @@ struct DERPRejectionTests {
         var accepted = try DERPFixtures.readyConnection()
         #expect(try accepted.receive(DERPFixtures.Server.frame(0xEE, [UInt8](repeating: 0, count: 1 << 20))).isEmpty)
 
-        // Rejects before even one byte of the body arrives. Memory does not grow beyond the limit.
         var connection = try DERPFixtures.readyConnection()
         let length = UInt32(1 << 20) + 1
         let head: [UInt8] = [0x05, UInt8(length >> 24), UInt8(truncatingIfNeeded: length >> 16), UInt8(truncatingIfNeeded: length >> 8), UInt8(truncatingIfNeeded: length)]
@@ -101,14 +97,12 @@ struct DERPRejectionTests {
     @Test("More than 64KiB of pending Pong replies yields tooManyPendingReplies. Pings are accepted again after takeOutboundBytes drains the replies")
     func pendingReplyLimit() throws {
         let ping = DERPFixtures.Server.frame(0x12, [UInt8](repeating: 7, count: 8))
-        // A Pong is 13 bytes, so up to 5,041 (65,533 bytes) fit.
         let allowed = 65_536 / 13
         var connection = try DERPFixtures.readyConnection()
         #expect(try connection.receive([UInt8]((0..<allowed).map { _ in ping }.joined())).isEmpty)
         #expect(connection.takeOutboundBytes().count == allowed * 13)
         #expect(try connection.receive([UInt8]((0..<allowed).map { _ in ping }.joined())).isEmpty)
 
-        // Adding one more without draining them exceeds the limit.
         #expect(throws: DERPError.tooManyPendingReplies) { try connection.receive(ping + ping) }
         try expectClosed(&connection)
     }
@@ -138,7 +132,6 @@ struct DERPRejectionTests {
     @Test("Failure also discards received bytes that have yet to form a frame")
     func failureDropsBufferedBytes() throws {
         var connection = try DERPFixtures.readyConnection()
-        // A valid frame following a frame header for more than 1MiB is never processed.
         let peer = try DERPFixtures.nodeKey(1)
         let bad: [UInt8] = [0x05, 0xFF, 0xFF, 0xFF, 0xFF]
         #expect(throws: DERPError.frameTooLarge) { try connection.receive(bad + DERPFixtures.Server.recvPacket(from: peer, [1])) }

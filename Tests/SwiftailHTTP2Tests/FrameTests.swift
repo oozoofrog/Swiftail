@@ -1,5 +1,3 @@
-// Contract test 2: Frames. Parsing each type, identical events with one-byte chunks, CONTINUATION assembly, and padding.
-
 import Testing
 
 @testable import SwiftailHTTP2
@@ -21,10 +19,8 @@ struct FrameParsingTests {
 
     @Test("Padded DATA excludes padding from content and counts it toward the flow-control length")
     func paddedData() throws {
-        // Pad Length 2, 3 content bytes, and 2 padding bytes.
         let frame = frameBytes(0, flags: 0x8, stream: 1, payload: [2, 7, 8, 9, 0, 0])
         #expect(try parse(frame) == .data(HTTP2StreamID(1), [7, 8, 9], endStream: false, flowControlledLength: 6))
-        // Padding can also take up all the content.
         #expect(try parse(frameBytes(0, flags: 0x8, stream: 1, payload: [1, 0])) == .data(HTTP2StreamID(1), [], endStream: false, flowControlledLength: 2))
     }
 
@@ -37,7 +33,6 @@ struct FrameParsingTests {
     @Test("HEADERS strips padding and priority fields")
     func headers() throws {
         #expect(try parse(frameBytes(1, flags: 0x5, stream: 3, payload: [0x82])) == .headers(HTTP2StreamID(3), blockFragment: [0x82], endStream: true, endHeaders: true))
-        // PADDED | PRIORITY | END_HEADERS: Pad Length 1, 5 priority bytes, block 0x82, and 1 padding byte.
         let payload: [UInt8] = [1, 0, 0, 0, 0, 16, 0x82, 0]
         #expect(try parse(frameBytes(1, flags: 0x8 | 0x20 | 0x4, stream: 3, payload: payload)) == .headers(HTTP2StreamID(3), blockFragment: [0x82], endStream: false, endHeaders: true))
         expectConnectionError(.frameSizeError, frameBytes(1, flags: 0x20, stream: 3, payload: [0, 0, 0]))
@@ -135,7 +130,6 @@ struct FrameParsingTests {
             .continuation(HTTP2StreamID(1), blockFragment: [4, 5, 6, 7], endHeaders: false),
             .continuation(HTTP2StreamID(1), blockFragment: [8, 9], endHeaders: true),
         ])
-        // Even when the block divides evenly, the last fragment carries END_HEADERS and there is no empty CONTINUATION.
         let exact = try parseFrames(FrameEncoder.headers(HTTP2StreamID(1), block: [1, 2, 3, 4], endStream: false, maximumPayloadLength: 2))
         #expect(exact == [
             .headers(HTTP2StreamID(1), blockFragment: [1, 2], endStream: false, endHeaders: false),
@@ -146,7 +140,6 @@ struct FrameParsingTests {
 
 @Suite("Frame boundaries and header block assembly")
 struct FrameBoundaryTests {
-    /// Server-side exchange: SETTINGS, connection window increase, response headers (two headers), two body chunks, and end of stream.
     private let transcript: [UInt8] = settingsBytes([(3, 250), (5, 16_384)])
         + windowUpdateBytes(stream: 0, increment: 983_041)
         + responseHeadBytes(stream: 1, headers: [HeaderField("content-type", "application/json"), HeaderField("x-n", "1")])

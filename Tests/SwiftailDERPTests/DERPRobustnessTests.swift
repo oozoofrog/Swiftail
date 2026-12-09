@@ -7,7 +7,6 @@ import Testing
 
 @Suite("DERP random input and secrets")
 struct DERPRobustnessTests {
-    /// No byte sequence or chunking causes a crash. The result is either events or a `DERPError`.
     private func feed(_ connection: inout DERPConnection, _ input: [UInt8], using generator: inout SplitMix64) {
         var rest = input[...]
         while !rest.isEmpty {

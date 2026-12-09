@@ -6,7 +6,6 @@ private let downloadSizes = [0, 1, 16_383, 16_384, 16_385, 65_535, 65_536, 1_048
 
 private func pattern(_ count: Int) -> [UInt8] { (0..<count).map { UInt8($0 % 251) } }
 
-/// Reports the first mismatch instead of dumping entire large arrays into the failure message.
 private func verify(_ response: H2Driver.Response, status: Int = 200, body: [UInt8]) throws {
     try #require(response.status == status)
     try #require(response.closed)
@@ -125,7 +124,6 @@ struct HTTP2InteropTests {
                 let size = index * 16_385
                 requests.append((try await driver.request("/bytes?size=\(size)"), size))
             }
-            // Start all 20 before awaiting responses. The actor continues receiving.
             for (id, size) in requests {
                 try verify(await driver.closed(id), body: pattern(size))
             }

@@ -4,15 +4,10 @@ import Testing
 
 @testable import SwiftailDERP
 
-/// Tests whether dialing one server's targets concurrently uses the first connection to succeed (Go's `dialNode`). Uses only fake loopback servers (plaintext).
-///
-/// An unreachable target is a loopback port with no listener (connection refused). A client that dials only an IPv4 literal cannot
-/// connect to a server reachable only over IPv6 (①). This does not reproduce how IPv4 literals fail on a real IPv6-only network (CLAT).
 @Suite("Concurrent dialing of DERP targets")
 struct DERPDialTests {
     private static let ipv4Loopback = IPAddress("127.0.0.1")!
     private static let ipv6Loopback = IPAddress("::1")!
-    /// Loopback literals for both address families. This is what the engine builds for a node with literals in its IPv4 and IPv6 fields.
     private static let bothFamilies: [DERPServer.Target] = [.address(ipv4Loopback), .address(ipv6Loopback)]
 
     private static func client(_ servers: [DERPServer], interface: NWInterface? = nil) throws -> DERPClient {
@@ -26,7 +21,6 @@ struct DERPDialTests {
         DERPServer(hostName: "localhost", targets: targets, port: port, verification: .noneForTests)
     }
 
-    /// A port briefly listened on at `127.0.0.1` and then closed. Returns after closure completes, so connections to the port are now refused.
     private static func closedPort() async throws -> UInt16 {
         let parameters = NWParameters.tcp
         parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
@@ -50,7 +44,6 @@ struct DERPDialTests {
         return try #require(port)
     }
 
-    /// A non-loopback interface. A loopback target can only be reached if the connection is not bound to this interface.
     private static func nonLoopbackInterface() async throws -> NWInterface {
         let monitor = NWPathMonitor()
         defer { monitor.cancel() }
@@ -62,7 +55,6 @@ struct DERPDialTests {
         return try #require(found, "No non-loopback interface found")
     }
 
-    /// Runs `client` while recording events and calls `body`. Cancels `run()` when finished.
     private static func running(_ client: DERPClient, _ body: (EventLog) async throws -> Void) async throws {
         let log = EventLog()
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -73,7 +65,6 @@ struct DERPDialTests {
         }
     }
 
-    /// Waits for `condition` to become true. Returns false if it is still false after `duration`.
     private static func eventually(within duration: Duration, _ condition: () -> Bool) async throws -> Bool {
         let deadline = ContinuousClock.now + duration
         while ContinuousClock.now < deadline {
@@ -83,8 +74,6 @@ struct DERPDialTests {
         return condition()
     }
 
-    /// Before the fix, dialing used only one IPv4 literal, so it never connected on a path where IPv4 was unreachable (IPv6-only cellular).
-    /// Also supplies an interface to verify that `::1` is recognized as loopback and the connection is not bound to the interface.
     @Test("Connects over IPv6 when the IPv4 target is unreachable and only IPv6 (::1) is reachable")
     func connectsOverIPv6WhenIPv4IsUnreachable() async throws {
         let ipv6 = try FakeDERPServer(.reading(keep: false), host: "::1")
@@ -151,7 +140,6 @@ struct DERPDialTests {
         }
     }
 
-    /// The backoff failure count resets to 1 after a connection receives a frame, so using it as-is would report the first failure after disconnect as the second.
     @Test("When the server disappears after connecting, the next failure is counted as the first")
     func attemptCountRestartsAfterConnection() async throws {
         let server = try FakeDERPServer(.reading(keep: false), host: "127.0.0.1")
@@ -177,7 +165,6 @@ struct DERPDialTests {
         let log = EventLog()
         let running = Task { await client.run() }
         let recording = Task { await log.record(client.events) }
-        // The server does not answer the handshake, so the client waits with its connection open.
         let opened = try await Self.eventually(within: .seconds(5)) { ipv4.acceptedCount + ipv6.acceptedCount >= 1 }
         try #require(opened, "The client did not reach the server")
         running.cancel()

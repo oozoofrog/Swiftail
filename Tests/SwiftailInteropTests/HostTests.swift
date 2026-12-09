@@ -1,8 +1,3 @@
-// M7 gate (a) without an account (items 1–10 in the table in the `docs/contracts/SwiftailHost.md` contract §7).
-//
-// The counterpart is the `tailnet` tool: testcontrol + DERP + STUN + two Go tsnet peers + pebble (local ACME) and challtestsrv. It does not reach
-// the real internet. Item 11 (importing Go state, M7-11) is unimplemented and unused. The lead session runs item 12 (the full test).
-
 import CryptoKit
 import Foundation
 import Swiftail
@@ -59,7 +54,6 @@ struct HostTests {
             let firstRequests = transport.count
             await stopManager(task)
 
-            // Item 2: the value the manager published and the value testcontrol received.
             let calls = gate.setDNS.all
             let call = try #require(calls.first)
             #expect(calls.count == 1)
@@ -73,7 +67,6 @@ struct HostTests {
             #expect(log.last?.value == call.value, "Item 2: the value in setDNSLog matches the TXT Swift computed")
             await gate.tool.checkpoint("M7 item 2: set-dns round trip \(call.seconds) seconds, matching name, type, and value in setDNSLog")
 
-            // Item 3: chain, name, and files.
             #expect(certificate.domain == Self.fqdn)
             #expect(try chainVerifies(certificate.chain, domain: Self.fqdn, anchor: gate.rootDER), "Item 3: the chain verifies with the pebble root")
             #expect(!certificate.chain.contains(gate.rootDER), "Item 3: chain excludes the root (behavior S6)")
@@ -93,7 +86,6 @@ struct HostTests {
                     == ["\(Self.fqdn).crt", "\(Self.fqdn).key", "acme-account.key.pem"].sorted())
             await gate.tool.checkpoint("M7 item 3: issuance \(seconds) seconds (manager start to first certificate), \(firstRequests) ACME requests, chain \(certificate.chain.count) certificates (\(blocks) in file), valid \(certificate.notAfter.timeIntervalSince(certificate.notBefore) / 86_400) days, certs/ 0700 and file 0600")
 
-            // Item 4: restart with the same state directory.
             let again = gate.makeTransport()
             let restarted = try gate.makeManager(transport: again)
             let (task2, reused, reuseSeconds) = try await runManager(restarted, waitingSeconds: 15)
@@ -114,7 +106,6 @@ struct HostTests {
             var badNonces = 0
             var requests = 0
             var issuances = 0
-            // After first issuance, reissue with the same account until badNonce appears at least once (up to ten times).
             while issuances < 2 || (badNonces == 0 && issuances < 10) {
                 if issuances > 0 { try gate.removeStoredCertificate() }
                 let transport = gate.makeTransport()
@@ -135,7 +126,6 @@ struct HostTests {
 
     @Test("Item 6: moving the test clock to the 2/3 point yields a new certificate with a new key and preserves connections on the old listener")
     func item6Renewal() async throws {
-        // Pebble v2.10.3 rarely reuses authorizations even at 0. Pin it to always reuse authorizations in the renewal gate.
         try await withHostGate(authzReuse: 100) { gate in
             let clock = TestClock()
             let transport = gate.makeTransport()
@@ -202,9 +192,7 @@ struct HostTests {
 
     @Test("Item 7: no cert domains or disabled MagicDNS waits without requests. Rejected set-dns and incorrect TXT use the R4 intervals")
     func item7Failures() async throws {
-        // Use a fresh ACME server for each scenario so the previous issuance's DNS-01 authorization does not bypass fault injection.
         try await withHostGate { gate in
-            // HTTPS disabled (empty cert domains).
             _ = try await gate.tool.command(.init(cmd: "setCertDomains", domains: []), expecting: "certDomains")
             try await netstackWait("Item 7: netmap with no cert domains") { gate.facts.latest?.certDomains.isEmpty == true }
             try await expectConditionWait(gate, failure: .httpsNotEnabled) {
@@ -212,7 +200,6 @@ struct HostTests {
             }
         }
 
-        // MagicDNS disabled.
         try await withHostGate { gate in
             _ = try await gate.tool.command(.init(cmd: "setDNSConfig", enabled: false), expecting: "dnsConfig")
             try await netstackWait("Item 7: netmap with MagicDNS disabled") { gate.facts.latest?.isMagicDNSEnabled == false }
@@ -221,7 +208,6 @@ struct HostTests {
             }
         }
 
-        // Rejected set-dns.
         try await withHostGate { gate in
             _ = try await gate.tool.command(.init(cmd: "setDNSFault", count: 1, status: 403), expecting: "setDNSFault")
             let rejected = try await failedAttempt(gate) { $0 == .controlRejected(status: 403) }
@@ -230,7 +216,6 @@ struct HostTests {
             await gate.tool.checkpoint("M7 item 7: set-dns 403 → controlRejected(403), next attempt in \(rejectedDelay) seconds")
         }
 
-        // Incorrect TXT.
         try await withHostGate { gate in
             _ = try await gate.tool.command(.init(cmd: "setDNSFault", count: 1, wrongTXT: true), expecting: "setDNSFault")
             let invalid = try await failedAttempt(gate) {
@@ -243,7 +228,6 @@ struct HostTests {
         }
     }
 
-    /// When a precondition fails (something the user must fix), no requests are sent and `nextAttempt` is nil. Issuance follows when `restore` restores the netmap.
     private func expectConditionWait(_ gate: HostGate, failure: CertificateFailure,
                                      restore: () async throws -> Void) async throws {
         let transport = gate.makeTransport()
@@ -270,7 +254,6 @@ struct HostTests {
         await stopManager(task)
     }
 
-    /// Triggers one failure with a new manager and observes the failure and the time of the next attempt.
     private func failedAttempt(_ gate: HostGate, matching predicate: @escaping @Sendable (CertificateFailure) -> Bool) async throws
         -> (failure: CertificateFailure, at: Date, next: Date) {
         let manager = try gate.makeManager(transport: gate.makeTransport())
@@ -305,26 +288,22 @@ struct HostTests {
                 let stableID = try requireValue(identity.stableID)
                 let computedName = try requireValue(identity.computedName)
 
-                // ① Pairing: the server identifies the peer from the bridge's Origin.peer.
                 let pair = try await gate.http("go-peer-a", path: "/pair", method: "POST", body: 32)
                 #expect(pair.status == 200)
                 #expect(pair.bodySHA256 == Self.digest(MinimalHTTPServer.pairBody(stableID: stableID, computedName: computedName)),
                         "Item 8: stableID and computedName in ① belong to that Go peer")
                 #expect(server.records.first { $0.request == "POST /pair" }?.stableID == stableID)
 
-                // ② Install session.
                 let created = try await gate.http("go-peer-a", path: "/sessions", method: "POST")
                 let session = try #require(sessions.issued.last)
                 #expect(created.status == 200)
                 #expect(session.stableID == stableID)
                 #expect(created.bodySHA256 == Self.digest(MinimalHTTPServer.sessionBody(token: session.token)))
 
-                // ③ Manifest.
                 let manifest = try await gate.http("go-peer-a", path: "/manifest?token=\(session.token)")
                 #expect(manifest.status == 200)
                 #expect(manifest.bodySHA256 == Self.digest(MinimalHTTPServer.manifestBody(domain: Self.fqdn, token: session.token)))
 
-                // ④ Transfer 100MiB of IPA in two ranges. Compute expected hashes before starting the measurement.
                 let half = length / 2
                 let parts = [(UInt64(0), half), (half, length - half)]
                 let expected = parts.map { Self.ipaDigest(offset: $0.0, length: $0.1) }
@@ -346,17 +325,14 @@ struct HostTests {
                 let peak = await sampler.stop()
                 await gate.tool.checkpoint("M7 item 8: 100MiB IPA (two ranges) hashes match, wall time \(seconds) seconds (\(Double(length) / seconds / 1_048_576) MiB/s), sum of Go elapsedMs \(goMilliseconds), process CPU \(cpu) seconds, phys_footprint initially \(before.footprint ?? 0) and peak sample \(peak) bytes")
 
-                // Reject another Go peer that uses the token from ②.
                 let stolen = try await gate.http("go-peer-b", path: "/ipa?token=\(session.token)", range: "bytes=0-1023")
                 #expect(stolen.status == 403, "Item 8: another peer requesting ④ with someone else's token gets 403")
                 let stolenManifest = try await gate.http("go-peer-b", path: "/manifest?token=\(session.token)")
                 #expect(stolenManifest.status == 403)
                 await gate.tool.checkpoint("M7 item 8: go-peer-b requested with go-peer-a's token → IPA \(stolen.status ?? 0), manifest \(stolenManifest.status ?? 0)")
 
-                // Item 9: direct TLS to the loopback port outside the bridge.
                 let handled = server.records.filter { $0.request != nil }.count
                 let probe = await DirectTLSProbe.run(port: server.port, domain: Self.fqdn)
-                // A tokenless connection never reaches the TLS handshake. The server-side connection ends without becoming `.ready`.
                 try await netstackWait("Item 9: tokenless connection ends on the server before readiness", seconds: 10) {
                     server.records.contains { $0.stateError != nil && $0.stableID == nil && $0.request == nil }
                 }
@@ -405,7 +381,6 @@ struct HostTests {
                     let token = try #require(sessions.issued.last).token
                     let download = try await gate.startHTTP(name, path: "/ipa?token=\(token)", scheme: scheme, port: port, timeout: 30)
                     try await netstackWait("Item 10 \(mode): IPA transfer paused at 8MiB") { hold.isReached }
-                    // The identity the server obtained and retained at `.ready` belongs to that Go peer.
                     let serving = try #require(server.records.first { $0.request == "GET /ipa" })
                     #expect(serving.stableID == (await gate.node.whoIs(try peer.address()))?.stableID, "Item 10 \(mode): identity of the connection transferring data")
                     #expect(serving.stableID != nil)
@@ -461,7 +436,6 @@ struct HostTests {
     static func ipaDigest(offset: UInt64, length: UInt64) -> String { ipa.digest(offset: offset, length: length) }
 }
 
-/// Measures peak `phys_footprint` by sampling every 250ms during a transfer.
 final class FootprintSampler: Sendable {
     private let peak = Mutex<UInt64>(0)
     private let task = Mutex<Task<Void, Never>?>(nil)

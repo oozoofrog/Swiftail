@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Lookup, opening, transfer, and closing between two connected stacks, batched ACKs, and output ordering.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S1·S3·S5·S6·S10 and test 11.
 @Suite("Stack lookup and transfer")
 struct StackLookupTests {
     @Test("Two stacks open over IPv4 and IPv6, send in both directions, and close", arguments: [false, true])
@@ -40,7 +38,6 @@ struct StackLookupTests {
         #expect(receivedUp == upload)
         #expect(receivedDown == download)
 
-        // The client finishes writing first, then the server closes. The client enters TIME-WAIT and leaves a record.
         pair.collect(pair.client.finishWriting(ids.client, at: pair.now), from: .client)
         try pair.deliver()
         #expect(pair.serverEvents.last == .endOfStream(ids.server))
@@ -90,7 +87,6 @@ struct StackLookupTests {
             from: IPEndpoint(address: WireHosts.v4a, port: 40_000),
             to: IPEndpoint(address: StackHosts.peer(9), port: 443), flags: [.syn])
         #expect(stack.receive(syn.packet, at: .now) == [.dropped(.notForUs)])
-        // The same holds for an IPv6 packet arriving at a stack with no IPv6 address.
         let syn6 = peerSegment(
             from: IPEndpoint(address: WireHosts.v6a, port: 40_000), to: IPEndpoint(address: WireHosts.v6b, port: 443),
             flags: [.syn])

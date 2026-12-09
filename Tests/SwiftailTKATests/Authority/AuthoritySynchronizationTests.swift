@@ -2,7 +2,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// Contract §7 test 9: synchronization calculation (behaviors Y1 and Y4). `sync`/`long` in `tka-fixtures.json` compares the 1,000 and 2,000 boundaries with Go.
 @Suite("Signing authority state machine: synchronization calculation")
 struct AuthoritySynchronizationTests {
     typealias T = AuthorityTesting
@@ -13,7 +12,6 @@ struct AuthoritySynchronizationTests {
         try Authority(bootstrappingWith: T.checkpoint(T.checkpointState([a.trusted()]), by: [a]))
     }
 
-    /// Ancestor list: the root alone if there are no checkpoints, otherwise checkpoint hashes from newest to oldest followed by the root.
     @Test func offerAncestors() throws {
         var authority = try start()
         #expect(authority.syncOffer() == SyncOffer(head: authority.bootstrap, ancestors: [authority.bootstrap]))
@@ -36,7 +34,6 @@ struct AuthoritySynchronizationTests {
         #expect(try authority.missingAUMs(for: authority.syncOffer()).isEmpty)
     }
 
-    /// Head intersection: if the peer's head is on the local chain, send what follows it.
     @Test func headIntersection() throws {
         let root = try start()
         let chain = T.noOpChain(after: root.head, count: 5, by: a)
@@ -45,13 +42,11 @@ struct AuthoritySynchronizationTests {
         var local = root
         try local.inform(chain)
         #expect(try local.missingAUMs(for: remote.syncOffer()) == Array(chain.dropFirst(2)))
-        // The side that is behind does not know the peer's head, so it sends its chain from the tail intersection (the root), as in Go `basic/behind`.
         #expect(try remote.missingAUMs(for: local.syncOffer()) == Array(chain.prefix(2)))
         try remote.inform(local.missingAUMs(for: remote.syncOffer()))
         #expect(remote.head == local.head)
     }
 
-    /// Tail intersection: peers on different branches send their own active chains starting after the common ancestor and omit losing branches.
     @Test func tailIntersection() throws {
         let b = T.Signer()
         var root = try Authority(
@@ -68,7 +63,6 @@ struct AuthoritySynchronizationTests {
         #expect(try local.missingAUMs(for: remote.syncOffer()) == [shared] + ours)
         #expect(try remote.missingAUMs(for: local.syncOffer()) == [shared, theirs])
 
-        // After mutual receipt, both converge on the same head (b's 2 votes win). The local side retains the peer's head on a losing branch.
         let toRemote = try local.missingAUMs(for: remote.syncOffer())
         let toLocal = try remote.missingAUMs(for: local.syncOffer())
         try local.inform(toLocal)
@@ -85,8 +79,6 @@ struct AuthoritySynchronizationTests {
         #expect(throws: TKAError.noIntersection) { try local.missingAUMs(for: SyncOffer(head: unknown, ancestors: [])) }
     }
 
-    /// Checks only the first 1,001 distinct peer ancestors (TL-11a item 3). Repeated ancestors do not count, and an intersection at 1,002 is
-    /// missed. Ancestors unknown locally also count.
     @Test func remoteAncestorsAreDeduplicatedAndCapped() throws {
         var authority = try start()
         let chain = T.noOpChain(after: authority.head, count: 2, by: a)
@@ -104,12 +96,10 @@ struct AuthoritySynchronizationTests {
         #expect(try authority.missingAUMs(for: atLimit) == chain)
         let pastLimit = SyncOffer(head: unknown, ancestors: fillers + [authority.bootstrap])
         #expect(throws: TKAError.noIntersection) { try authority.missingAUMs(for: pastLimit) }
-        // Counts only distinct ancestors even with duplicates interleaved.
         let mixed = SyncOffer(head: unknown, ancestors: fillers.dropLast().flatMap { [$0, $0] } + [authority.bootstrap])
         #expect(try authority.missingAUMs(for: mixed) == chain)
     }
 
-    /// Iteration limit boundary: a path including the checkpoint can reach the limit count, as counted by Go `computeStateAt` and `fastForward`.
     @Test func iterationLimitBoundaries() throws {
         var authority = try start()
         let chain = T.noOpChain(after: authority.head, count: 5, by: a)

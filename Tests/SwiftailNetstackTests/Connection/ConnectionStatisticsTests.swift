@@ -3,11 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Connection close statistics (contract "Connection Close Statistics Log"): a lossless transfer, one RTO, one fast retransmit, the count of received SACK options,
-/// and the values carried by the stack's `.closed`.
 @Suite("Connection close statistics")
 struct ConnectionStatisticsTests {
-    /// Drops only the first data segment (sequence number 1001) of the connected pair once.
     private func dropFirstDataSegment(_ pair: inout ConnectionPair) {
         var dropped = false
         pair.drop = { side, segment in
@@ -34,7 +31,6 @@ struct ConnectionStatisticsTests {
         #expect(statistics.slowStartThresholdReductions == 0)
         #expect(statistics.sackPermitted)
         #expect(statistics.maximumCongestionWindow > NewRenoCongestionControl.initialWindow(maximumSegmentSize: 1_240))
-        // The receive-only side sent nothing.
         #expect(pair.server.statistics.sentBytes == 0)
         #expect(pair.server.statistics.maximumCongestionWindow
             == NewRenoCongestionControl.initialWindow(maximumSegmentSize: 1_240))
@@ -44,8 +40,6 @@ struct ConnectionStatisticsTests {
     func retransmissionTimeout() throws {
         var pair = try ConnectionPair.established()
         dropFirstDataSegment(&pair)
-        // Two segments follow, so there are two ACKs carrying SACK (too few for fast retransmit). The first has a different window from the immediately preceding
-        // ACK (SYN-ACK, unscaled window field), so it is not a duplicate ACK (RFC 5681 2). That leaves one duplicate ACK.
         let data = patternBytes(count: 3 * 1_240)
         _ = pair.write(data, from: .client)
         try pair.run(for: .seconds(1))

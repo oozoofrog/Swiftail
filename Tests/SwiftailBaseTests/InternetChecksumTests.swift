@@ -2,10 +2,8 @@ import Testing
 
 import SwiftailBase
 
-/// Tests the Internet checksum (RFC 1071) against a specification example and a slow, independent calculation in the test.
 @Suite("Internet checksum")
 struct InternetChecksumTests {
-    /// Computes a reference checksum independently of the implementation by summing words, adding carries back, and taking the complement.
     private func referenceChecksum(_ bytes: [UInt8]) -> UInt16 {
         var sum = 0
         for index in stride(from: 0, to: bytes.count, by: 2) {
@@ -44,7 +42,6 @@ struct InternetChecksumTests {
     @Test("Folds repeated carries")
     func manyCarries() {
         #expect(InternetChecksum.checksum(of: [UInt8](repeating: 0xFF, count: 70_000)) == 0)
-        // Adding 3 words of 0xFFFF and 0x0001 gives 0x2FFFE, which folds to 0x10000 and then to 0x0001.
         #expect(InternetChecksum.checksum(of: [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x01]) == ~UInt16(0x0001))
     }
 
@@ -66,7 +63,6 @@ struct InternetChecksumTests {
                 checksum.add(bytes[split...])
                 #expect(checksum.value == referenceChecksum(bytes), "Length \(length), split at \(split)")
             }
-            // Three chunks, including an empty chunk in the middle.
             var checksum = InternetChecksum()
             checksum.add(bytes[..<(length / 3)])
             checksum.add([])
@@ -84,7 +80,6 @@ struct InternetChecksumTests {
         var checksum = InternetChecksum()
         checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: segment.count)
         checksum.add(segment)
-        // Manually concatenate source, destination, 0, protocol, and length (16 bits).
         let expected = source + destination + [0, 6, 0, 33] + segment
         #expect(checksum.value == referenceChecksum(expected))
     }
@@ -98,13 +93,11 @@ struct InternetChecksumTests {
         var checksum = InternetChecksum()
         checksum.addPseudoHeader(source: source, destination: destination, protocolNumber: 6, length: segment.count)
         checksum.add(segment)
-        // 70,000 = 0x0001_1170. The 32-bit length is followed by three 0 bytes and the next header.
         let expected = source + destination + [0x00, 0x01, 0x11, 0x70, 0, 0, 0, 6] + segment
         #expect(checksum.value == referenceChecksum(expected))
     }
 }
 
-/// Generates reproducible pseudorandom values (SplitMix64).
 struct SplitMix64: RandomNumberGenerator {
     private var state: UInt64
 

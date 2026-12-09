@@ -6,8 +6,6 @@ import Testing
 
 @testable import SwiftailTKA
 
-/// The complete `Fixtures/tka-fixtures.json` (outcomes from running Go `tka`. See the `tkafixtures` section of `Tools/interop/README.md` for the format).
-/// Only the comparison tests (`GoComparisonTests`) use this type. It reads the fixtures separately to avoid depending on other unit tests' fixture types.
 struct GoFixture: Decodable, Sendable {
     struct Reference: Decodable, Sendable {
         let go: String
@@ -30,7 +28,6 @@ struct GoFixture: Decodable, Sendable {
         let meta: [String: String]?
     }
 
-    /// Go Authority state (`Head`, `Keys`, and `StateIDs`, with disablement values from the checkpoint nearest the head).
     struct Snapshot: Decodable, Sendable {
         let head: String
         let keys: [KeyValue]
@@ -56,7 +53,6 @@ struct GoFixture: Decodable, Sendable {
     }
 
     struct Encoding: Decodable, Sendable {
-        /// Holds both Key and State fields. `type` selects between them.
         struct Value: Decodable, Sendable {
             let kind: UInt8?
             let votes: UInt64?
@@ -148,7 +144,6 @@ struct GoFixture: Decodable, Sendable {
         let initialWrappingPubkey: String?
     }
 
-    /// `NodeKeyAuthorizedWithDetails` outcome.
     struct Verdict: Decodable, Sendable {
         let authorized: Bool
         let error: String?
@@ -298,17 +293,14 @@ struct GoFixture: Decodable, Sendable {
     let limits: [LimitGroup]
     let padded: [Padded]
     let openedStates: [Opened]
-    /// Chains and NKS cases added by the TL-11a review and compared by `TKAReviewTests`.
     let reviewChains: [Chain]
     let reviewSignatures: [Signature]
 
-    /// Top-level array names. Any other array in the fixture contains rows left out of the comparison.
     static let sectionNames: Set<String> = [
         "keys", "authorities", "text", "encodings", "cbor", "chains", "sync", "signatures", "peerSets", "disablement",
         "authKeys", "resign", "unorderedPeerSets", "limits", "padded", "openedStates", "reviewChains", "reviewSignatures",
     ]
 
-    /// Row counts included in `caseCount`. Inputs `keys` and `authorities` do not count. `sync` and `limits` count nested `cases`.
     var countedRows: [String: Int] {
         [
             "text": text.count, "encodings": encodings.count, "cbor": cbor.count, "chains": chains.count,
@@ -328,7 +320,6 @@ struct GoFixture: Decodable, Sendable {
         let description: String
     }
 
-    /// Reads once (1.3MB). Stores failures as strings (`any Error` is not Sendable).
     static let loaded: Result<GoFixture, LoadError> = {
         do {
             return .success(try JSONDecoder().decode(GoFixture.self, from: Data(contentsOf: try url)))
@@ -340,23 +331,14 @@ struct GoFixture: Decodable, Sendable {
     static func load() throws -> GoFixture { try loaded.get() }
 }
 
-// MARK: Per-row results and totals
-
-/// The result of comparing one row.
 enum Comparison: Sendable {
-    /// Same outcome as Go, with identical bytes, head, and state for accepted inputs.
     case same
-    /// Go produces different answers across runs, and Swift gives one of them.
     case oneOfGoOutcomes
-    /// An intended difference specified by the contract (behavior and decision IDs). The comparison has already checked the expected Swift result for this row.
     case intended(String)
-    /// This test target has no Swift surface for this row. A unit in another target covers it.
     case noSurface(String)
-    /// Differs from Go without a contract provision. The test fails.
     case mismatch(String)
 }
 
-/// Counts compared rows per array and prints one summary after the last row, including for cases run in parallel.
 enum ComparisonTally {
     private struct Counts {
         var compared = 0
@@ -369,7 +351,6 @@ enum ComparisonTally {
 
     private static let counts = Mutex<[String: Counts]>([:])
 
-    /// Records one row for `section`. Records an issue on a mismatch. Prints the array summary on the `total`th recording.
     static func record(
         _ comparison: Comparison, section: String, row: String, total: Int, sourceLocation: SourceLocation = #_sourceLocation
     ) {
@@ -398,8 +379,6 @@ enum ComparisonTally {
         if let summary { print(summary) }
     }
 }
-
-// MARK: Helpers
 
 enum GoComparison {
     static func bytes(_ hex: String) -> [UInt8] {
@@ -440,7 +419,6 @@ enum GoComparison {
 
     static func nodeKey(_ hex: String) throws -> NodePublicKey { try #require(NodePublicKey(rawValue: bytes(hex))) }
 
-    /// Bootstraps with the first AUM and admits the rest in a group, as the tool builds a Go Authority.
     static func authority(_ aums: [AUM]) throws(TKAError) -> Authority {
         guard let first = aums.first else { throw .emptyUpdate }
         var authority = try Authority(bootstrappingWith: first)
@@ -453,7 +431,6 @@ enum GoComparison {
         return try authority(entry.aums.map { hex throws(TKAError) in try aum(hex) })
     }
 
-    /// Describes differences from the Go `Snapshot\). Returns nil for a match.
     static func difference(_ authority: Authority, _ expected: Snapshot) -> String? {
         let state = authority.state
         var differences: [String] = []
@@ -471,7 +448,6 @@ enum GoComparison {
         return differences.isEmpty ? nil : differences.joined(separator: ", ")
     }
 
-    /// Treats Go's nil and empty `Meta` as equivalent because encoding omits both.
     static func difference(_ key: TrustedKey, _ expected: KeyValue) -> String? {
         if key.kind != expected.kind || key.votes != expected.votes { return "kind and Votes" }
         if key.publicKey.map(hex) != expected.public { return "public key" }
@@ -482,7 +458,6 @@ enum GoComparison {
     typealias Snapshot = GoFixture.Snapshot
     typealias KeyValue = GoFixture.KeyValue
 
-    /// Compares Swift `authorize` to Go's outcome and history in Go's format. Returns nil for a match.
     static func difference(_ state: AuthorityState, nodeKey: NodePublicKey, nks: [UInt8], expected: GoFixture.Verdict) -> String? {
         let swift = Result { () throws(TKAError) in try state.authorize(nodeKey, keySignature: nks) }
         switch swift {
@@ -513,7 +488,6 @@ enum GoComparison {
         GoFixture.Verdict(authorized: authorized, error: error, rotation: rotation)
     }
 
-    /// Bytes matching the tool's `padTo`: map header + 1 ‖ base[1...] ‖ uint(padKey) ‖ bstr(0 × padLength).
     static func padded(_ item: GoFixture.Padded) -> [UInt8] {
         let base = bytes(item.base)
         guard let first = base.first, (0xa0...0xb6).contains(first) else {
@@ -526,13 +500,11 @@ enum GoComparison {
         return [first + 1] + base.dropFirst() + writer.bytes
     }
 
-    /// Looks up an Ed25519 private key by seed string in fixture `keys`.
     static func signingKey(seed: String, in fixture: GoFixture) throws -> Curve25519.Signing.PrivateKey {
         let key = try #require(fixture.keys.first { $0.seed == seed })
         return try Curve25519.Signing.PrivateKey(rawRepresentation: bytes(key.private))
     }
 
-    /// Writes standard base64 without padding (`RawStdEncoding`).
     static func rawBase64(_ bytes: [UInt8]) -> String {
         Data(bytes).base64EncodedString().replacingOccurrences(of: "=", with: "")
     }

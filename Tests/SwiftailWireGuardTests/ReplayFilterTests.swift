@@ -1,20 +1,3 @@
-// Contract test 3 covers the replay protection window.
-//
-// Origin is wireguard-go `replay/replay_test.go`
-// (github.com/tailscale/wireguard-go v0.0.0-20261106233718-9e0ab45c16ca). The original is a port of the Linux kernel implementation's test.
-// The 34 fixed cases and 6 bulk cases preserve their original order and expected results.
-//
-// SPDX-License-Identifier: MIT
-// Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved.
-//
-// Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
-// associated documentation files (the "Software"), to deal in the Software without restriction,
-// including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense,
-// and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so,
-// subject to the following conditions: The above copyright notice and this permission notice shall be
-// included in all copies or substantial portions of the Software.
-// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
-
 import Testing
 
 @testable import SwiftailWireGuard
@@ -32,43 +15,43 @@ struct ReplayFilterTests {
 
     @Test("34 fixed cases")
     func fixedSequence() {
-        let limit = Self.windowSize + 1 // T_LIM
+        let limit = Self.windowSize + 1
         let reject = Self.rejectAfterMessages
         let cases: [(counter: UInt64, accepted: Bool)] = [
-            (0, true),                        //  1
-            (1, true),                        //  2
-            (1, false),                       //  3
-            (9, true),                        //  4
-            (8, true),                        //  5
-            (7, true),                        //  6
-            (7, false),                       //  7
-            (limit, true),                    //  8
-            (limit - 1, true),                //  9
-            (limit - 1, false),               // 10
-            (limit - 2, true),                // 11
-            (2, true),                        // 12
-            (2, false),                       // 13
-            (limit + 16, true),               // 14
-            (3, false),                       // 15
-            (limit + 16, false),              // 16
-            (limit * 4, true),                // 17
-            (limit * 4 - (limit - 1), true),  // 18
-            (10, false),                      // 19
-            (limit * 4 - limit, false),       // 20
-            (limit * 4 - (limit + 1), false), // 21
-            (limit * 4 - (limit - 2), true),  // 22
-            (limit * 4 + 1 - limit, false),   // 23
-            (0, false),                       // 24
-            (reject, false),                  // 25
-            (reject - 1, true),               // 26
-            (reject, false),                  // 27
-            (reject - 1, false),              // 28
-            (reject - 2, true),               // 29
-            (reject + 1, false),              // 30
-            (reject + 2, false),              // 31
-            (reject - 2, false),              // 32
-            (reject - 3, true),               // 33
-            (0, false),                       // 34
+            (0, true),
+            (1, true),
+            (1, false),
+            (9, true),
+            (8, true),
+            (7, true),
+            (7, false),
+            (limit, true),
+            (limit - 1, true),
+            (limit - 1, false),
+            (limit - 2, true),
+            (2, true),
+            (2, false),
+            (limit + 16, true),
+            (3, false),
+            (limit + 16, false),
+            (limit * 4, true),
+            (limit * 4 - (limit - 1), true),
+            (10, false),
+            (limit * 4 - limit, false),
+            (limit * 4 - (limit + 1), false),
+            (limit * 4 - (limit - 2), true),
+            (limit * 4 + 1 - limit, false),
+            (0, false),
+            (reject, false),
+            (reject - 1, true),
+            (reject, false),
+            (reject - 1, false),
+            (reject - 2, true),
+            (reject + 1, false),
+            (reject + 2, false),
+            (reject - 2, false),
+            (reject - 3, true),
+            (0, false),
         ]
         var filter = ReplayFilter()
         for (number, testCase) in cases.enumerated() {
@@ -122,12 +105,10 @@ struct ReplayFilterTests {
         #expect(accept(&filter, Self.windowSize + 1))
     }
 
-    /// Extracts the result because #expect cannot use a mutating call.
     private func accept(_ filter: inout ReplayFilter, _ counter: UInt64) -> Bool {
         filter.accept(counter, limit: Self.rejectAfterMessages)
     }
 
-    /// Requires acceptance of every counter and reports only the first rejected counter on failure.
     private func expectAll(_ filter: inout ReplayFilter, _ counters: some Sequence<UInt64>) {
         let rejected = counters.first { !filter.accept($0, limit: Self.rejectAfterMessages) }
         #expect(rejected == nil, "Rejected counter: \(String(describing: rejected))")

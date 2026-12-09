@@ -75,7 +75,6 @@ struct CertificateBoundaryScenarios {
             config.directoryOrderURL = FakeACMEServer.base + "/new%2forder?literal=a%2Bb&other=%26"
             succeeds = true
         case .differentHost:
-            // Sends no requests to URLs with an origin different from the directory (contract X1. Initially accepted, then disallowed after review).
             config.directoryOrderURL = "https://other-acme.invalid/new-order"
         }
         let scenario = CertificateScenario(config)
@@ -120,7 +119,6 @@ struct CertificateBoundaryScenarios {
             if kind == .includeRoot { #expect(verified.receivedChain.contains(root)) }
         } catch {
             #expect(kind != .none && kind != .includeRoot)
-            // Every CertificateVerificationError case maps to the manager's invalidCertificate boundary.
             switch (kind, error) {
             case (.wrongKey, .keyMismatch), (.wrongName, .untrusted), (.expired, .untrusted), (.unknownRoot, .untrusted),
                  (.privateKey, .malformedChain), (.garbageAfter, .malformedChain), (.garbageBetween, .malformedChain),

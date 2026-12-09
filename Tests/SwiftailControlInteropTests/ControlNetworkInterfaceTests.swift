@@ -5,9 +5,6 @@ import Testing
 
 @testable import SwiftailControl
 
-/// Tests `ControlClient.setNetworkInterface` against a deliberately misbehaving control server (`Tools/interop/cmd/controlfaults`).
-/// Verifies events and the server's counts of connections, registrations, and map requests. The loopback server does not bind to an interface
-/// (`NetworkSocket.bindableInterface`). Checks only reconnection behavior. `SwiftailIOTests` verifies binding itself.
 @Suite("Control client: Interface change", .enabled(if: controlFaultsBinary != nil,
     "Skipping because SWIFTAIL_CONTROLFAULTS is missing"), .timeLimit(.minutes(2)))
 struct ControlNetworkInterfaceTests {
@@ -20,7 +17,6 @@ struct ControlNetworkInterfaceTests {
             #expect(try await server.probe().connections == 1)
 
             await client.client.setNetworkInterface(interface)
-            // The dropped connection is reported as disconnected, and the map stream on the new connection emits the full netmap again.
             try await client.nextDisconnected("Old connection dropped")
             try await client.nextNetmap("Netmap on the new connection")
             let probe = try await server.wait("Map stream on the second connection", timeout: .seconds(5)) { $0.connections == 2 && $0.maps >= 4 }
@@ -53,13 +49,11 @@ struct ControlNetworkInterfaceTests {
             try await Task.sleep(for: .milliseconds(500))
             let connections = try await server.probe().connections
             #expect((2...6).contains(connections), "Connection count \(connections)")
-            // Stops growing once stable.
             try await Task.sleep(for: .milliseconds(500))
             #expect(try await server.probe().connections == connections)
         }
     }
 
-    /// Changing the interface while the server holds registration (waiting for a response on the connection) still completes registration on the new connection.
     @Test("Changing interfaces while waiting for a registration response completes registration on the new connection with the same key")
     func changeDuringRegistration() async throws {
         let interface = try #require(await loopbackInterface(), "No loopback interface")
@@ -100,7 +94,6 @@ private func loopbackInterface() async -> NWInterface? {
 }
 
 extension FaultClient {
-    /// Waits for the next netmap. Skips other intervening events.
     func nextNetmap(_ description: String, timeout: Duration = .seconds(5)) async throws {
         let deadline = ContinuousClock.now + timeout
         while true {
@@ -108,7 +101,6 @@ extension FaultClient {
         }
     }
 
-    /// Waits for the next `disconnected` event. Skips other intervening events.
     func nextDisconnected(_ description: String, timeout: Duration = .seconds(5)) async throws {
         let deadline = ContinuousClock.now + timeout
         while true {

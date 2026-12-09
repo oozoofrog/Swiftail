@@ -1,10 +1,3 @@
-// TAI64N timestamp layout and nanosecond quantization.
-//
-// The quantization cases originate from wireguard-go `tai64n/tai64n_test.go` `TestMonotonic`
-// (github.com/tailscale/wireguard-go v0.0.0-20261106233718-9e0ab45c16ca).
-// SPDX-License-Identifier: MIT, Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved.
-// See the header of ReplayFilterTests.swift for the full license text.
-
 import Foundation
 import Testing
 

@@ -32,7 +32,6 @@ struct GoFixtureTests {
                     var responses: [MapResponse] = []
                     var offset = 0
                     while offset < bytes.count {
-                        // Split the prefix as well and split within JSON. Use a fixed seed for reproducibility.
                         let count = min(Int.random(in: 1...113, using: &random), bytes.count - offset)
                         responses += try framer.receive(Array(bytes[offset..<offset + count]))
                         offset += count
@@ -42,12 +41,9 @@ struct GoFixtureTests {
                     #expect(response == (try JSONDecoder().decode(MapResponse.self, from: raw)),
                             "\(context): the framer and raw decoder produced different results")
                 } else {
-                    // Do not re-encode the fixture response. Preserve omissions, null, and empty arrays.
                     response = try JSONDecoder().decode(MapResponse.self, from: raw)
                 }
                 let update = try session.apply(response, receivedAt: now)
-                // Go's netmap contains `TKAEnabled`. Swift keeps it outside the netmap in `serverLock`, so Go reports
-                // a "change" if the netmap changes or the server-reported lock enabled state changes.
                 let changed = update.netmap != nil || update.serverLock.isEnabled != wasLockEnabled
                 wasLockEnabled = update.serverLock.isEnabled
                 current = update.netmap ?? current
@@ -92,7 +88,6 @@ struct GoFixtureTests {
                     var session = MapSession()
                     _ = try session.apply(response, receivedAt: Date(timeIntervalSince1970: 0))
                 } catch {
-                    // Allow errors for truncated JSON, an invalid type, or a missing initial self node. The test checks that the process survives.
                 }
                 var framer = MapResponseFramer()
                 do { _ = try framer.receive(goFrame(bytes)) } catch { }
@@ -127,7 +122,6 @@ private func goFrame(_ bytes: [UInt8]) -> [UInt8] {
     (0..<4).map { UInt8(truncatingIfNeeded: bytes.count >> (8 * $0)) } + bytes
 }
 
-/// Uses a fixed seed to choose a nested value and change exactly one JSON type. Also mutates empty containers.
 private func changeGoValueType(_ value: GoFixtureJSON, random: inout SeededRandom) -> GoFixtureJSON {
     switch value {
     case .object(var fields) where !fields.isEmpty:
@@ -144,7 +138,6 @@ private func changeGoValueType(_ value: GoFixtureJSON, random: inout SeededRando
     }
 }
 
-/// Explicitly fills unspecified input fields with Go zero values instead of Swift initializer defaults.
 private func encodeGoRequest(_ fixture: GoRequestCase) throws -> Data {
     let input = fixture.input
     let hostInput = try input.field("Hostinfo", default: GoFixtureJSON.null)

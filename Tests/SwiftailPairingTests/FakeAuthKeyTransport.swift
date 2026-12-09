@@ -4,7 +4,6 @@ import Testing
 
 @testable import SwiftailPairing
 
-/// Records requests and returns preset responses in order.
 final class FakeAuthKeyTransport: AuthKeyTransport {
     private let state: Mutex<(requests: [AuthKeyHTTPRequest], responses: [Result<AuthKeyHTTPResponse, AuthKeyIssueError>])>
 
@@ -24,7 +23,6 @@ final class FakeAuthKeyTransport: AuthKeyTransport {
     }
 }
 
-/// Test values that are obviously fake.
 enum Example {
     static let clientID = "kEXAMPLE-client"
     static let secret = "tskey-client-EXAMPLE"

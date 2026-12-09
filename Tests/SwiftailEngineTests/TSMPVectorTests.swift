@@ -1,7 +1,3 @@
-// Compare TSMP disco key advertisement bytes and received packet parsing against Go (`tailscale.com` v1.104.6 `packet.TSMPDiscoKeyAdvertisement`,
-// `Parsed.Decode`).
-// `Tools/interop/cmd/tsmpvectors` generates the data in `Fixtures/tsmp-vectors.json`.
-
 import Foundation
 import Testing
 
@@ -47,10 +43,7 @@ struct TSMPVectorTests {
         #expect(advertisement.bytes.hex == vector.packet)
     }
 
-    /// Cases where the verdict differs from Go and why. Each vector's `key` preserves Go's verdict.
     private static let knownDifferences: [String: String] = [
-        // `IPPacket` drops all IPv6 extension headers, including fragment headers, per the engine contract. Go's `decode6Fragment` accepts TSMP in the first
-        // fragment. Go peers send the 73-byte advertisement unfragmented, so this difference causes no missed advertisements.
         "ipv6-first-fragment-more": "Drops the first IPv6 fragment",
         "ipv6-first-fragment-last": "Drops packets with an IPv6 fragment header",
     ]

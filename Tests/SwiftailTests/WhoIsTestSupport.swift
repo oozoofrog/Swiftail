@@ -1,12 +1,8 @@
-// Shared `whoIs` test helpers for netmaps with configurable nodes and user profiles.
-// The fields of tailcfg values are inaccessible externally, so create the values by decoding the same JSON the control server sends.
-
 import Foundation
 import SwiftailControl
 import Testing
 
 enum WhoIsTestSupport {
-    /// One node to include in a netmap. Defaults to a regular node created by user 101.
     struct TestNode {
         var id: Int64
         var stableID: String
@@ -14,12 +10,10 @@ enum WhoIsTestSupport {
         var user: Int64 = 101
         var key: UInt8
         var addresses: [String]
-        /// A nil value means the control server omitted `AllowedIPs`, so it is the same as `addresses`.
         var allowedIPs: [String]?
         var hostname: String = ""
         var tags: [String] = []
         var expired = false
-        /// The key expiration time. A nil value means it does not expire.
         var keyExpiry: Date?
         var online = true
     }
@@ -35,7 +29,6 @@ enum WhoIsTestSupport {
 
     static let alice = (id: Int64(101), loginName: "alice@example.com")
 
-    /// A netmap with `selfNode` and `peers`. Only users in `profiles` are in the netmap's `userProfiles`.
     static func netmap(
         selfNode: TestNode = selfNode, peers: [TestNode] = [], profiles: [(id: Int64, loginName: String)] = [alice]
     ) throws -> Netmap {

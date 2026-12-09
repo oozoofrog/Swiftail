@@ -1,11 +1,3 @@
-// MagicDNS responder tests. Contract `docs/contracts/SwiftailTunnel.md` behavior D and "Tests" item 2, and `dns-state-node.md` notes 3.1 and 4.2.
-//
-// Go produced the vectors for the test that matches Go responder bytes. A temporary program in the `Tools/interop` module (tailscale.com v1.104.6)
-// used `resolver.New`, `SetConfig(LocalDomains: baseZones)` with the baseZones below, and `SetMagicDNSHosts` with the same fixed table as the netmap below (self
-// 100.64.0.1, peer 100.64.0.2, PTR 100.64.0.1 → self, fd7a:115c:a1e0::2 → peer), called `Query(…, "udp", …)`, and printed the queries and
-// responses in hex. The SOA SERIAL was changed to 1_800_000_000 (0x6b49d200). The other tests take their expected results from contract behavior D and
-// the rules in the notes (Go sources).
-
 import Foundation
 import Testing
 
@@ -15,10 +7,8 @@ import SwiftailControl
 
 @Suite("MagicDNS responder")
 struct MagicDNSResolverTests {
-    /// The time that yields SOA SERIAL 1_800_000_000.
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// The zones computed by behavior S5 for a tailnet with MagicDNS enabled. Includes the suffix, the ULA reverse zone, and 64 reverse zones for 100.64/10.
     private static let baseZones = ["tail0001.ts.net.", "0.e.1.a.c.5.1.1.a.7.d.f.ip6.arpa."]
         + (64...127).map { "\($0).100.in-addr.arpa." }
 
@@ -31,7 +21,6 @@ struct MagicDNSResolverTests {
         return #"{"ID":\#(id),"Name":"\#(name)","Key":"\#(key)","Addresses":[\#(list)]\#(extra)}"#
     }
 
-    /// A netmap with self (IPv4 and IPv6) and one peer (IPv4 and IPv6). `dnsConfig` is the `DNSConfig` JSON.
     private static func netmap(
         selfNode: String = node(id: 1, name: selfName, addresses: ["100.64.0.1/32", "fd7a:115c:a1e0::1/128"]),
         peers: [String] = [node(id: 2, name: peerName, addresses: ["100.64.0.2/32", "fd7a:115c:a1e0::2/128"])],
@@ -54,8 +43,6 @@ struct MagicDNSResolverTests {
     private func address(_ text: String) throws -> [UInt8] {
         try #require(IPAddress(text)).bytes
     }
-
-    // MARK: Byte-for-byte comparison with the Go responder
 
     struct GoVector: CustomTestStringConvertible, Sendable {
         let label: String
@@ -146,7 +133,6 @@ struct MagicDNSResolverTests {
 
     @Test("A query with a short header returns FORMERR with ID 0 and no question")
     func truncatedHeader() throws {
-        // Go includes the previous question left in a parser reused from the pool (a defect). Contract behavior D2 specifies no question.
         let response = Self.resolver(try Self.netmap()).response(to: [0x12, 0x34, 0x01], at: now)
         #expect(response == [0, 0, 0x84, 0x01, 0, 0, 0, 0, 0, 0, 0, 0])
         #expect(Self.resolver(nil, zones: []).response(to: [], at: now) == response)
@@ -184,8 +170,6 @@ struct MagicDNSResolverTests {
         #expect(response.questionName == Self.selfName)
         #expect(response.answer?.data == (try address("100.64.0.1")))
     }
-
-    // MARK: Forward names
 
     @Test("Answer queries for short and mixed-case peer names")
     func shortAndMixedCaseNames() throws {
@@ -225,7 +209,6 @@ struct MagicDNSResolverTests {
         #expect(response.authority?.name == "tail0001.ts.net.")
     }
 
-    /// Before the fix, an unnamed node entered the index, so an A query for `.` returned that node's address.
     @Test("Unnamed nodes stay out of the index. A query for the root name returns SERVFAIL because it is outside the zone")
     func namelessNodeIsNotIndexed() throws {
         let peer = Self.node(id: 3, name: "", addresses: ["100.64.0.3/32"])
@@ -258,7 +241,6 @@ struct MagicDNSResolverTests {
                                  extra: #","CapMap":{"magicdns-aaaa":null}"#)
         let resolver = Self.resolver(try Self.netmap(selfNode: selfNode))
         #expect(try ask(resolver, Self.peerName, type: 28).answer?.data == (try address("fd7a:115c:a1e0::2")))
-        // ANY still returns the target's first address in Addresses order.
         #expect(try ask(resolver, Self.peerName, type: 255).answer?.data == (try address("100.64.0.2")))
     }
 
@@ -310,7 +292,6 @@ struct MagicDNSResolverTests {
         """#
         let resolver = Self.resolver(try Self.netmap(dnsConfig: dnsConfig))
         #expect(try ask(resolver, Self.selfName, type: 1).answer?.data == (try address("100.64.9.9")))
-        // Combine records with the same name. AAAA filtering applies only to nodes.
         #expect(try ask(resolver, "svc.tail0001.ts.net.", type: 1).answer?.data == (try address("100.64.9.10")))
         #expect(try ask(resolver, "svc.tail0001.ts.net.", type: 28).answer?.data == (try address("fd7a:115c:a1e0::99")))
         #expect(try ask(resolver, "skip.tail0001.ts.net.", type: 1).responseCode == 3)
@@ -324,8 +305,6 @@ struct MagicDNSResolverTests {
         #expect(try ask(resolver, "MagicDNS.localhost-tailscale-daemon.", type: 1).answer?.data == [100, 100, 100, 100])
         #expect(try ask(resolver, "magicdns.localhost-tailscale-daemon.", type: 16).responseCode == 2)
     }
-
-    // MARK: Out-of-zone names and failures
 
     @Test("Out-of-zone Bonjour discovery names return NXDOMAIN even for non-PTR queries. If RD=0, RA is also 0")
     func bonjourOutsideZones() throws {
@@ -359,7 +338,6 @@ struct MagicDNSResolverTests {
         let resolver = Self.resolver(try Self.netmap(), zones: ["TS.net", "Tail0001.ts.net", "not a zone"])
         let response = try ask(resolver, "nope.tail0001.ts.net.", type: 1)
         #expect(response.responseCode == 3)
-        // In byte order with trailing dots, "tail0001.ts.net." < "ts.net."
         #expect(response.authority?.name == "tail0001.ts.net.")
         #expect(response.authority?.data.prefix(17) == DNSWire.name("tail0001.ts.net.")[...])
     }
@@ -373,8 +351,6 @@ struct MagicDNSResolverTests {
         #expect(Array(data[34..<38]) == [0x49, 0x96, 0x02, 0xD2])
         #expect(Array(data[38...]) == [0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10, 0, 0, 0, 10])
     }
-
-    // MARK: Reverse lookups
 
     @Test("PTR for the IPv6 service IP and the local IPv6 address")
     func ipv6Pointers() throws {
@@ -405,11 +381,8 @@ struct MagicDNSResolverTests {
         #expect(try ask(resolver, "1.0.168.192.in-addr.arpa.", type: 12).responseCode == 2)
     }
 
-    // MARK: UDP size
-
     @Test("Without EDNS, TC is clear through 512 bytes and set at 513 bytes")
     func truncationAt512() throws {
-        // NXDOMAIN for a zone with a 100-byte presentation form (101 bytes in wire format) takes 47 + the length of the question's first label + 4 × 101 bytes.
         let zone = String(repeating: "a", count: 49) + "." + String(repeating: "b", count: 49) + "."
         let resolver = Self.resolver(nil, zones: [zone])
         let fits = resolver.response(to: DNSWire.query(String(repeating: "x", count: 61) + "." + zone, type: 1), at: now)
@@ -424,8 +397,6 @@ struct MagicDNSResolverTests {
         #expect(edns[2] & 0x02 == 0)
         #expect(try DecodedResponse(edns).additionalCount == 0)
     }
-
-    // MARK: Random input
 
     @Test("Return a response with a header without trapping, even for random bytes and partially modified queries")
     func randomInput() throws {

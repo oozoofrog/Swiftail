@@ -5,9 +5,6 @@ import Testing
 
 @testable import SwiftailIO
 
-/// Tests the socket operations used by the loopback bridge (contract `docs/contracts/SwiftailHost.md` §8, behaviors B4·B5·B6, first adopter review result 7).
-///
-/// The peer is a plaintext `NWListener` in the test. Check whether the peer sees a "clean EOF" (`isComplete` without an error) or an error.
 @Suite("Socket loopback operations", .timeLimit(.minutes(1)))
 struct NetworkSocketLoopbackTests {
     @Test("A ready socket's localPort is the source port seen by the listener")
@@ -36,7 +33,6 @@ struct NetworkSocketLoopbackTests {
         socket.finishWriting()
         #expect(await accepted.readToEnd() == .end(Array("request".utf8)))
 
-        // The peer that received FIN sends a response.
         let response = [UInt8](repeating: 0x5A, count: 300_000)
         try await accepted.send(response, final: true)
         var received: [UInt8] = []
@@ -44,8 +40,6 @@ struct NetworkSocketLoopbackTests {
         #expect(received == response)
     }
 
-    /// `NWConnection` reports the last bytes together with EOF and ends the next receive with an `ENODATA` error. Before the fix,
-    /// a normal close appeared as `readFailed`.
     @Test("receive returns nil on the next call even if EOF (FIN) comes with the last bytes")
     func endArrivingWithLastBytes() async throws {
         let server = try await PlainLoopbackServer.start()
@@ -54,15 +48,12 @@ struct NetworkSocketLoopbackTests {
         defer { socket.close() }
         let peer = try await server.next()
         try await peer.send([1, 2, 3], final: true)
-        // Receive after both the bytes and FIN have arrived.
         try await Task.sleep(for: .milliseconds(100))
         #expect(try await socket.receive() == [1, 2, 3])
         #expect(try await socket.receive() == nil)
         #expect(try await socket.receive() == nil)
     }
 
-    /// Tests the test helper (`PeerConnection.read`). Before the fix it missed EOF arriving with the last bytes, so the next receive failed with `ENODATA`
-    /// and the bridge test was flaky under load.
     @Test("Test server: readToEnd ends with a clean EOF even if EOF (FIN) arrives with the last bytes")
     func peerSeesEndArrivingWithLastBytes() async throws {
         let server = try await PlainLoopbackServer.start()
@@ -72,7 +63,6 @@ struct NetworkSocketLoopbackTests {
         let peer = try await server.next()
         #expect(await socket.writeAccepted([1, 2, 3]))
         socket.finishWriting()
-        // Receive after both the bytes and FIN have arrived.
         try await Task.sleep(for: .milliseconds(100))
         #expect(await peer.readToEnd() == .end([1, 2, 3]))
     }
@@ -85,10 +75,8 @@ struct NetworkSocketLoopbackTests {
         let aborted = try await NetworkSocket.connectLoopback(port: server.port)
         let abortedPeer = try await server.next()
         #expect(await aborted.writeAccepted([1, 2, 3]))
-        // Abort after the peer receives the earlier bytes (aborting before receipt can discard them).
         #expect(await abortedPeer.read() == .bytes([1, 2, 3]))
         aborted.abort()
-        // forceCancel emits RST, so the peer's read ends with ECONNRESET (verified on macOS in 2026-11).
         guard case .failed(_, let error) = await abortedPeer.readToEnd() else {
             Issue.record("The peer's read did not end with an error after abort")
             return
@@ -115,7 +103,6 @@ struct NetworkSocketLoopbackTests {
         try await Task.sleep(for: .milliseconds(50))
         reader.cancel()
         #expect(await reader.value == "failed")
-        // The peer does not see EOF, and writes still go through.
         #expect(await socket.writeAccepted([7]))
         #expect(await peer.read(within: .milliseconds(300)) == .bytes([7]))
         #expect(await peer.read(within: .milliseconds(200)) == nil)
@@ -140,9 +127,6 @@ struct NetworkSocketLoopbackTests {
     }
 }
 
-// MARK: Test server
-
-/// Provides a plaintext loopback listener within the test (`127.0.0.1`, with a system-assigned port). Yields accepted connections in order.
 final class PlainLoopbackServer: Sendable {
     let port: UInt16
     private let listener: NWListener
@@ -178,7 +162,6 @@ final class PlainLoopbackServer: Sendable {
         return PlainLoopbackServer(listener: listener, port: port, accepted: accepted)
     }
 
-    /// A port that was opened briefly and then closed. Nothing is listening unless something else takes it immediately.
     static func unusedPort() async throws -> UInt16 {
         let server = try await start()
         server.close()
@@ -186,7 +169,6 @@ final class PlainLoopbackServer: Sendable {
         return server.port
     }
 
-    /// Returns the next accepted connection. Waits until it is ready.
     func next() async throws -> PeerConnection {
         for await connection in accepted {
             all.withLock { $0.append(connection) }
@@ -204,29 +186,21 @@ final class PlainLoopbackServer: Sendable {
     }
 }
 
-/// Represents one connection accepted by the listener.
 struct PeerConnection: Sendable {
-    /// The result of one receive.
     enum Received: Equatable, Sendable {
         case bytes([UInt8])
-        /// EOF without an error (FIN). Includes bytes received up to that point.
         case end([UInt8])
-        /// EOF with an error (such as RST). Includes the number of bytes received up to that point.
         case failed(received: Int, error: String)
     }
 
-    /// The peer's EOF (FIN) arrived with the last bytes. `NWConnection` reports EOF only once and ends the next receive with `ENODATA`,
-    /// so `read()` uses this flag to return `.end` after returning those bytes.
     private final class EndSeen: Sendable {
         let value = Mutex(false)
     }
 
     let connection: NWConnection
-    /// The peer's source port (the socket on the bridge side).
     let remotePort: UInt16
     private let endSeen = EndSeen()
 
-    /// Starts the connection and waits until it is ready. If the waiting Task is canceled, closes the connection (the wait ends with an error).
     static func start(_ connection: NWConnection) async throws -> PeerConnection {
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
@@ -248,7 +222,6 @@ struct PeerConnection: Sendable {
         return PeerConnection(connection: connection, remotePort: port.rawValue)
     }
 
-    /// Receives once. Returns `.end([])` at EOF. If the waiting Task is canceled, closes the connection (the receive ends with an error).
     func read() async -> Received {
         if endSeen.value.withLock({ $0 }) { return .end([]) }
         let endSeen = endSeen
@@ -273,10 +246,8 @@ struct PeerConnection: Sendable {
         }
     }
 
-    /// Receives once within `duration`. Returns nil if nothing arrives in that time. Leaves the pending receive in place (it takes the next bytes).
     func read(within duration: Duration) async -> Received? {
         let (stream, sink) = AsyncStream.makeStream(of: Received?.self)
-        // Leave the Task performing the receive running (canceling it closes the connection).
         Task { sink.yield(await read()) }
         let timer = Task {
             try? await Task.sleep(for: duration)
@@ -287,7 +258,6 @@ struct PeerConnection: Sendable {
         return nil
     }
 
-    /// Receives until EOF.
     func readToEnd() async -> Received {
         var received: [UInt8] = []
         while true {
@@ -299,7 +269,6 @@ struct PeerConnection: Sendable {
         }
     }
 
-    /// Sends data and waits for the network stack to accept it. If `final` is set, closes the write direction (FIN).
     func send(_ bytes: [UInt8], final: Bool) async throws {
         let connection = connection
         try await withTaskCancellationHandler {

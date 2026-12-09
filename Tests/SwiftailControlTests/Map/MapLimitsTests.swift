@@ -1,6 +1,3 @@
-// Receive-side resource limits: Frame nesting depth and value count, the buffer of a failed framer, and how much state a session retains.
-// This must run in iOS network extensions with tight memory limits, so no input can kill the process or accumulate without bound.
-
 import Foundation
 import Testing
 
@@ -8,14 +5,12 @@ import Testing
 
 @Suite("Map limits")
 struct MapLimitsTests {
-    /// Payload with V in `{"Node":{"CapMap":{"cap/x":[V]}}}` filled with `[`×k + `0` + `]`×k. The total depth is 4 + k.
     private static func nestedCapMap(depth: Int) -> String {
         let inner = depth - 4
         return #"{"Node":{"CapMap":{"cap/x":["# + String(repeating: "[", count: inner) + "0"
             + String(repeating: "]", count: inner) + "]}}}"
     }
 
-    /// Runs the framer on a helper thread with a stack of stackSize bytes.
     private static func receiveOnThread(stackSize: Int, _ bytes: [UInt8]) async -> Result<[MapResponse], MapError> {
         await withCheckedContinuation { continuation in
             let thread = Thread {
@@ -26,8 +21,6 @@ struct MapLimitsTests {
             thread.start()
         }
     }
-
-    // MARK: Nesting depth
 
     @Test("Decodes up to the depth limit and returns malformed before decoding beyond it")
     func nestingDepth() throws {
@@ -65,8 +58,6 @@ struct MapLimitsTests {
         String.Encoding.utf16LittleEndian, .utf16BigEndian, .utf32LittleEndian, .utf32BigEndian, .utf16, .utf32,
     ])
     func rejectsNonUTF8(_ encoding: String.Encoding) throws {
-        // When scanning as UTF-8, the `]` after `"\""` appear outside the string, and the deep array appears inside it.
-        // Decoding as UTF-16 reverses this, letting an array beyond the depth limit pass the check and reach the decoder.
         let deep = 500
         let text = #"{"Node":{"CapMap":{"cap/x":["\""# + String(repeating: "]", count: deep)
             + #"","# + String(repeating: "[", count: deep) + "0" + String(repeating: "]", count: deep) + "]}}}"
@@ -92,14 +83,10 @@ struct MapLimitsTests {
         #expect(response.domain == String(repeating: #"[{,"\"#, count: 200))
         #expect(response.node?.id == 1)
 
-        // A quote after an escaped backslash ends the string. Count the brackets that follow
-        // (An incorrect count would treat them as inside the string and let them pass, and the decoder accepts depth 100 as-is).
         let closesString = #"{"Domain":"a\\","# + Self.nestedCapMap(depth: 100).dropFirst()
         var other = MapResponseFramer()
         #expect(throws: MapError.malformed) { try other.receive(frame(closesString)) }
     }
-
-    // MARK: Value count
 
     @Test("Accepts up to the value limit and returns malformed for even one extra value")
     func valueCountBoundary() throws {
@@ -111,13 +98,11 @@ struct MapLimitsTests {
         try MapResponseFramer.checkShape(of: array(limit))
         #expect(throws: MapError.malformed) { try MapResponseFramer.checkShape(of: array(limit + 1)) }
 
-        // Object members are values too. Empty containers do not add values.
         let members = "{" + (0..<limit).map { #""k\#($0)":{}"# }.joined(separator: ",") + "}"
         try MapResponseFramer.checkShape(of: ArraySlice(Array(members.utf8)))
         let oneMore = "{" + (0...limit).map { #""k\#($0)":[]"# }.joined(separator: ",") + "}"
         #expect(throws: MapError.malformed) { try MapResponseFramer.checkShape(of: ArraySlice(Array(oneMore.utf8))) }
 
-        // Commas inside strings do not count.
         let commas = #"[""# + String(repeating: ",", count: limit + 1) + #""]"#
         try MapResponseFramer.checkShape(of: ArraySlice(Array(commas.utf8)))
     }
@@ -130,7 +115,6 @@ struct MapLimitsTests {
         var framer = MapResponseFramer()
         #expect(throws: MapError.malformed) { try framer.receive(frame(payload)) }
 
-        // The review example (20,000 empty nodes, 60,021 bytes) is within the limit and decodes.
         let small = #"{"Node":{},"Peers":["# + Array(repeating: "{}", count: 20_000).joined(separator: ",") + "]}"
         #expect(small.utf8.count == 60_021)
         var other = MapResponseFramer()
@@ -150,28 +134,21 @@ struct MapLimitsTests {
         }
     }
 
-    // MARK: Frame size
-
-    /// Before the fix, the limit was 64MiB, so it also accepted a frame of 8MiB + 1 byte.
     @Test("Decodes frames up to exactly 8MiB and returns frameTooLarge at 8MiB + 1 byte without waiting for the payload")
     func frameSizeBoundary() throws {
         let limit = 8 << 20
         #expect(MapResponseFramer.maximumFrameSize == limit)
-        // An 8MiB payload padded with spaces. Decodes one value.
         let json = #"{"Domain":"x"}"#
         var payload = Array(json.utf8)
         payload += [UInt8](repeating: UInt8(ascii: " "), count: limit - payload.count)
         var atLimit = MapResponseFramer()
         #expect(try atLimit.receive(frame(payload)).map(\.domain) == ["x"])
 
-        // Reject a length over the limit from the 4-byte header alone before the payload arrives.
         var over = MapResponseFramer()
         let header = (0..<4).map { UInt8(truncatingIfNeeded: (limit + 1) >> (8 * $0)) }
         #expect(throws: MapError.frameTooLarge) { try over.receive(header) }
         #expect((Mirror(reflecting: over).descendant("buffer") as? [UInt8])?.isEmpty == true)
     }
-
-    // MARK: Failed framer
 
     @Test("Rejecting a length drops the accumulated bytes and remembers only the same error")
     func failureDropsBuffer() throws {
@@ -187,13 +164,10 @@ struct MapLimitsTests {
         #expect(throws: MapError.malformed) { try malformed.receive(frame(#"{"KeepAlive":true}"#)) }
     }
 
-    // MARK: Session state
-
     private static func ids(_ range: Range<Int>, _ body: (Int) -> String) -> String {
         range.map(body).joined(separator: ",")
     }
 
-    /// A session that exceeds the limit clears its state and returns the same error on later calls.
     private func expectEnded(_ session: inout MapSession) throws {
         #expect(session.netmap == nil)
         #expect(throws: MapError.stateTooLarge) { try session.apply(mapResponse(#"{"Node":\#(selfNodeJSON)}"#), receivedAt: receivedAt) }
@@ -206,7 +180,6 @@ struct MapLimitsTests {
         var session = MapSession()
         let full = #"{"Node":\#(selfNodeJSON),"Peers":[\#(Self.ids(2..<limit + 2) { #"{"ID":\#($0)}"# })]}"#
         #expect(try session.apply(mapResponse(full), receivedAt: receivedAt).netmap?.peers.count == limit)
-        // Changing and removing peers does not increase the count.
         _ = try session.apply(mapResponse(#"{"PeersRemoved":[2],"PeersChanged":[{"ID":1000000}]}"#), receivedAt: receivedAt)
         #expect(throws: MapError.stateTooLarge) {
             try session.apply(mapResponse(#"{"PeersChanged":[{"ID":1000001}]}"#), receivedAt: receivedAt)
@@ -224,7 +197,6 @@ struct MapLimitsTests {
             let profiles = Self.ids(start..<start + 10_000) { #"{"ID":\#($0 + 1000)}"# }
             _ = try session.apply(mapResponse(#"{"UserProfiles":[\#(profiles)]}"#), receivedAt: receivedAt)
         }
-        // Updating an existing profile does not increase the count.
         _ = try session.apply(mapResponse(#"{"UserProfiles":[{"ID":1000,"DisplayName":"Updated"}]}"#), receivedAt: receivedAt)
         #expect(throws: MapError.stateTooLarge) {
             try session.apply(mapResponse(#"{"UserProfiles":[{"ID":1}]}"#), receivedAt: receivedAt)
@@ -241,7 +213,6 @@ struct MapLimitsTests {
         for index in 0..<limit {
             _ = try session.apply(mapResponse(#"{"PacketFilters":{"n\#(index)":[{}]}}"#), receivedAt: receivedAt)
         }
-        // As in Go, null removes that name and "*": null removes all names. After removal, there is room for new entries.
         _ = try session.apply(mapResponse(#"{"PacketFilters":{"n0":null}}"#), receivedAt: receivedAt)
         _ = try session.apply(mapResponse(#"{"PacketFilters":{"other":[]}}"#), receivedAt: receivedAt)
         #expect(throws: MapError.stateTooLarge) {
@@ -281,13 +252,11 @@ struct MapLimitsTests {
         expected.controlTime = Date(timeIntervalSince1970: 1_767_323_045)
         #expect(session.netmap == expected)
 
-        // Before the first response, still yields missingSelfNode.
         var fresh = MapSession()
         #expect(throws: MapError.missingSelfNode) { try fresh.apply(mapResponse("{}"), receivedAt: receivedAt) }
     }
 }
 
-/// Reads only original responses from the Go fixtures.
 private struct GoFixtureScenarioResponses: Decodable {
     struct Step: Decodable { var response: String }
     var steps: [Step]

@@ -1,13 +1,8 @@
-// Some reference bytes and hashes come from Go tests:
-//   `TestSerialization` in `tka/aum_test.go` and `TestApplyUpdatesChain` in `tka/state_test.go` from tailscale.com v1.104.7.
-//   Copyright (c) Tailscale Inc & contributors, SPDX-License-Identifier: BSD-3-Clause.
-
 import SwiftailCrypto
 import Testing
 
 @testable import SwiftailTKA
 
-/// Canonical AUM encoding and hashing (contract behaviors E2–E6, §7 test 3, note §§3.1, 3.7, 7.1, and 8.1).
 @Suite("AUM encoding and hashing")
 struct AUMEncodingTests {
     @Test("Reference bytes for behavior E4 (note §8.1)")
@@ -28,7 +23,6 @@ struct AUMEncodingTests {
         #expect(ModelTesting.hex(aum.serialized()) == "a4010402f604410107a3" + "616160" + "616360" + "62626260")
     }
 
-    /// Go `TestSerialization`(`tka/aum_test.go:17-159`).
     @Test("Same bytes as AddKey, RemoveKey, and UpdateKey in Go TestSerialization")
     func goSerialization() throws {
         let cases: [(AUM, String)] = [
@@ -46,15 +40,12 @@ struct AUMEncodingTests {
         }
     }
 
-    /// Go `TestSerialization` Checkpoint and Signature encode Go nil as null (`DisablementValues` and `Signature`).
-    /// Swiftail treats nil and empty values alike for both fields (behavior E6), so it rewrites different bytes. Both examples fail static validation.
     @Test("Checkpoint and Signature from Go TestSerialization decode and fail static validation")
     func goSerializationNilFields() throws {
         let checkpoint = "a3010502420102" + "05a3015820" + String(repeating: "00", count: 32) + "02f6038" + "1a3010102000342 0506"
         let signature = "a3010102f61781a20141010 2f6"
         for hex in [checkpoint, signature] {
             let input = ModelTesting.bytes(hex.replacingOccurrences(of: " ", with: ""))
-            // The checkpoint has `LastAUMHash`, so behavior D8 rejects it during decoding.
             let result = Result { () throws(TKAError) in try AUM(decoding: input) }
             switch result {
             case .success(let aum):
@@ -66,8 +57,6 @@ struct AUMEncodingTests {
         }
     }
 
-    /// AUM hashes recorded by Go `TestApplyUpdatesChain` (`tka/state_test.go:96-164`). The checkpoint (`57343671…`) has Go nil
-    /// `DisablementValues` (null), so it was omitted (behavior E6).
     @Test("AUM hashes from Go TestApplyUpdatesChain")
     func goChainHashes() {
         let addKey1234 = AUM(messageKind: 1, prevAUMHash: nil, key: TrustedKey(kind: 1, votes: 0, publicKey: [1, 2, 3, 4]))

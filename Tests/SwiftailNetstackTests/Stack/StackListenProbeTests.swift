@@ -3,11 +3,8 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// A listening port answers non-SYN segments exactly as a non-listening port does. The inbound filter checks only SYN against the ACL (contract behavior X), so if replies
-/// differ, a peer blocked by the ACL can identify listening ports using FIN-only segments. Contract `docs/contracts/SwiftailNetstack.md` behavior S3.
 @Suite("Stack replies on listening and non-listening ports")
 struct StackListenProbeTests {
-    /// The reply without its ports.
     struct Reply: Equatable {
         var flags: TCPSegment.Flags
         var sequenceNumber: SequenceNumber
@@ -16,7 +13,6 @@ struct StackListenProbeTests {
         var payloadCount: Int
     }
 
-    /// The replies to the same segment delivered to a listening port (443) and a non-listening port (444).
     func replies(
         flags: TCPSegment.Flags, payload: [UInt8]
     ) throws -> (listening: [Reply], closed: [Reply], listeningPorts: [UInt16]) {
@@ -49,7 +45,6 @@ struct StackListenProbeTests {
         let payload = [UInt8](repeating: 0x41, count: payloadCount)
         let result = try replies(flags: flags, payload: payload)
         let length = UInt32(payloadCount) + (flags.contains(.fin) ? 1 : 0)
-        // RFC 9293 3.10.7.1: <SEQ=0><ACK=SEG.SEQ+SEG.LEN><CTL=RST,ACK>.
         #expect(result.closed == [
             Reply(
                 flags: [.rst, .ack], sequenceNumber: SequenceNumber(0),

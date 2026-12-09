@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Connection establishment: active and passive opens, MSS and window scaling negotiation, refusal, and SYN and SYN-ACK retransmission.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors T3·T4·T5, F2, R3·R4, X9, and tests 3·4.
 @Suite("Connection establishment")
 struct ConnectionOpeningTests {
     @Test("Active open SYN: MSS 1240, Window Scale 3, unscaled window, ISS")
@@ -47,7 +45,6 @@ struct ConnectionOpeningTests {
         #expect(synAck.sequenceNumber == SequenceNumber(900_000))
         #expect(synAck.windowScale == 3)
         #expect(synAck.maximumSegmentSize == 1_240)
-        // The final ACK is one pure ACK.
         let finalACK = pair.clientSent[1].segment
         #expect(finalACK.flags == [.ack])
         #expect(finalACK.sequenceNumber == SequenceNumber(1_001))
@@ -62,7 +59,6 @@ struct ConnectionOpeningTests {
         #expect(peer.connection.offersWindowScale == false)
         #expect(peer.connection.receiveWindowShift == 0)
         #expect(peer.connection.sendWindow == 40_000)
-        // The advertised window cannot exceed 65,535 (256KiB buffer, shift 0).
         let outputs = peer.send(flags: [.ack, .psh], payload: patternBytes(count: 3_000))
         let ack = try #require(outputs.segments.last)
         #expect(ack.acknowledgmentNumber == peer.peerNext)
@@ -95,7 +91,6 @@ struct ConnectionOpeningTests {
         var pair = try ConnectionPair.established()
         _ = pair.write(patternBytes(count: 100), from: .client)
         let segment = try #require(pair.toServer.first)
-        // 256KiB >> 3 = 32768
         #expect(segment.window == 32_768)
     }
 
@@ -291,7 +286,6 @@ struct ConnectionOpeningTests {
         _ = client.receive(try #require(synAck.segments.first), at: arrival + .milliseconds(5))
         #expect(client.state == .established)
         #expect(client.retransmissionTimeout == .seconds(3))
-        // The server did not retransmit SYN-ACK. The 10ms round-trip sample gives RTO = 10 + 4·5 = 30ms → 200ms floor.
         var acceptedServer = server
         _ = acceptedServer.receive(
             TCPSegment(

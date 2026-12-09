@@ -1,5 +1,3 @@
-// `TailnetLockStore`: contract `docs/contracts/SwiftailTailnetLock.md`, behaviors T and M, decisions L6 and L14, unit test 20.
-
 import Foundation
 import Testing
 
@@ -11,18 +9,15 @@ import SwiftailCrypto
 struct TailnetLockStoreTests {
     private let signer = LockTesting.Signer()
 
-    /// Runs `body` with a store in a temporary directory.
     private func withStore<T>(_ body: (TailnetLockStore, URL) throws -> T) throws -> T {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-lock-store-\(UUID().uuidString)")
         defer {
-            // Restore permissions so tests that made the directory read-only can also clean it up.
             try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
             try? FileManager.default.removeItem(at: directory)
         }
         return try body(TailnetLockStore(directory: directory), directory)
     }
 
-    /// A checkpoint followed by one AddKey.
     private func chain() throws -> (authority: Authority, aums: [AUM]) {
         let genesis = try LockTesting.checkpoint(trusting: [signer], signedBy: signer)
         var authority = try Authority(bootstrappingWith: genesis)
@@ -31,7 +26,6 @@ struct TailnetLockStoreTests {
         return (authority, [genesis, added])
     }
 
-    /// Builds the on-disk bytes directly (the `TailnetLockStore` comment describes the format).
     private func file(version: UInt64 = 1, bootstrap: [UInt8], aums: [[UInt8]], digest: ([UInt8]) -> [UInt8] = { BLAKE2s.hash($0) }) -> Data {
         var writer = CBORWriter()
         writer.mapHeader(count: 3)
@@ -71,7 +65,6 @@ struct TailnetLockStoreTests {
             let attributes = try FileManager.default.attributesOfItem(atPath: store.fileURL.path)
             #expect(attributes[.posixPermissions] as? Int == 0o600)
             #expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == [TailnetLockStore.fileName])
-            // The contents match the documented format: a map and its BLAKE2s-256.
             let expected = file(bootstrap: authority.bootstrap.bytes, aums: aums.map { $0.serialized() })
             #expect(try Data(contentsOf: store.fileURL) == expected)
         }
@@ -124,10 +117,8 @@ struct TailnetLockStoreTests {
     func tampered() throws {
         let (authority, aums) = try chain()
         let bytes = aums.map { $0.serialized() }
-        // AddKey with one signature byte changed (the last 64 bytes are the signature).
         var forged = bytes[1]
         forged[forged.count - 1] ^= 0x01
-        // A different signing device's checkpoint. A valid chain on its own.
         let other = LockTesting.Signer()
         let foreign = try LockTesting.checkpoint(trusting: [other], signedBy: other)
         let cases: [(String, Data)] = [
@@ -145,7 +136,6 @@ struct TailnetLockStoreTests {
                 #expect("\(name)", performing: { try store.load() }, throws: isStorageError)
             }
         }
-        // A valid chain substituted in full opens because initial trust is TOFU, so signatures cannot prevent it and file permissions provide protection.
         try withStore { store, directory in
             try write(file(bootstrap: foreign.hash.bytes, aums: [foreign.serialized()]), to: store, in: directory)
             #expect(try store.load()?.head == foreign.hash)
@@ -164,7 +154,6 @@ struct TailnetLockStoreTests {
     @Test("Does not follow a symlink at the state file path")
     func refusesSymbolicLink() throws {
         try withStore { store, directory in
-            // A valid state file is located elsewhere, and the file in the state directory is a link to it.
             let elsewhere = TailnetLockStore(directory: directory.appending(path: "elsewhere"))
             try elsewhere.save(try chain().authority)
             try FileManager.default.createSymbolicLink(at: store.fileURL, withDestinationURL: elsewhere.fileURL)

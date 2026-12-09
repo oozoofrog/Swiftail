@@ -6,10 +6,8 @@ import SwiftailEngine
 import Testing
 @testable import Swiftail
 
-/// Node device, startup validation, and shutdown. Contract `docs/contracts/SwiftailTunnel.md` behaviors U·C 4·E 5, public API.
 @Suite("Node tunnel device")
 struct TailnetNodeDeviceTests {
-    // MARK: Initializer validation (behaviors U1, C 4)
 
     @Test("The initializer rejects non-utun descriptors (-1, pipe) with invalidConfiguration and leaves the caller's descriptor open")
     func rejectsNonUTUN() throws {
@@ -29,7 +27,6 @@ struct TailnetNodeDeviceTests {
     func rejectsMTU(mtu: Int) throws {
         let configuration = try NodeTestSupport.unusedConfiguration()
         Self.expectInvalidConfiguration(containing: "MTU", configuration, device: .memory(mtu: mtu))
-        // MTU validation precedes descriptor validation (the message is about MTU even for a non-utun descriptor).
         Self.expectInvalidConfiguration(containing: "MTU", configuration, device: .utun(fileDescriptor: -1, mtu: mtu))
     }
 
@@ -56,8 +53,6 @@ struct TailnetNodeDeviceTests {
         #expect(NodeConfiguration(stateDirectory: URL(filePath: "/var/empty"), hostname: "h").controlURL
             == URL(string: "https://controlplane.tailscale.com"))
     }
-
-    // MARK: Memory device (behaviors U7, L)
 
     @Test("The response to a MagicDNS query sent to the service IP on the memory device appears on inboundPackets")
     func magicDNSOverMemoryDevice() async throws {
@@ -131,8 +126,6 @@ struct TailnetNodeDeviceTests {
         }
     }
 
-    // MARK: Status (NodeStatus)
-
     @Test("status contains the state and the latest netmap's local addresses, name, StableID, and peer count")
     func status() async throws {
         let node = try TailnetNode(configuration: try NodeTestSupport.unusedConfiguration())
@@ -150,8 +143,6 @@ struct TailnetNodeDeviceTests {
         #expect(after.peerCount == 1)
         #expect(after.networkSettings?.mtu == 1280)
     }
-
-    // MARK: DERP send queue (behavior M)
 
     @Test("The DERP send queue drops the oldest entries first above the limits of 256 entries and 1MiB, and ends on close")
     func derpOutboxBounds() async throws {
@@ -189,7 +180,6 @@ struct TailnetNodeDeviceTests {
 }
 
 private extension TailnetNode {
-    /// Create only the engine, without registering. The engine alone is enough to produce the service IP response.
     func installEngineForTesting() {
         engine = TailnetEngine(nodeKey: Curve25519.KeyAgreement.PrivateKey(), discoKey: .zero, now: .now, wallClock: Date())
     }

@@ -3,23 +3,13 @@ import Testing
 import SwiftailBase
 @testable import SwiftailMagicsock
 
-// Models a real device observation (on the same Wi-Fi, the downloading device saw `relayed` about 100 seconds after direct was established and `direct` 5.8 seconds later)
-// in the state machine. See "Investigation results" under "`relayed` about 100 seconds after direct was established" in `docs/contracts/SwiftailMagicsock.md`.
-
-/// Patterns of periodic netmap delivery.
 enum NetmapRefresh: CaseIterable, Sendable {
-    /// Arrives once at startup.
     case none
-    /// The same list arrives every 30 seconds.
     case same
-    /// The peer's endpoint list changes every 30 seconds (unreachable addresses are added, removed, and reordered). The reachable address is always present.
     case changing
-    /// The device's netmap lacks the host's reachable address, and the host cannot send CallMeMaybe because it has no STUN region and does not know its own endpoints.
-    /// The device learns the address only from the source of the host's Ping (a candidate removed 45 seconds after the last Ping).
     case pingLearned
 }
 
-/// Node 0 ("host") sends the download. Node 1 ("device") receives it and sends rarely, like ACKs. Both are on the same LAN with home region 7.
 private struct DownloadSession {
     var network: TestNetwork
     let host: TestIdentity
@@ -43,7 +33,6 @@ private struct DownloadSession {
         network.setRegions(1, [region])
     }
 
-    /// Applies the current netmap to both nodes. With `changing`, the list changes on every call.
     mutating func applyNetmap() {
         var hostEndpoints = [host.address], phoneEndpoints = [phone.address]
         switch refresh {
@@ -62,7 +51,6 @@ private struct DownloadSession {
         network.setPeers(1, [host.peer(homeDERP: 7, endpoints: hostEndpoints)])
     }
 
-    /// Runs for `seconds`. If `refresh` is other than `.none`, reapplies netmap every 30 seconds.
     mutating func run(seconds: Int64) {
         let end = network.now + .seconds(seconds)
         while refresh != .none, nextRefresh <= end {
@@ -76,7 +64,6 @@ private struct DownloadSession {
         sockT0 + .seconds(30 * Int64(refreshCount))
     }
 
-    /// Runs one download with one request from the device, then sends from the host every 20 ms and the device every 100 ms for `seconds`.
     mutating func download(seconds: Int64) {
         network.send(from: 1, to: 0)
         network.sendRepeatedly(from: 0, to: 1, every: .milliseconds(20))
@@ -86,12 +73,10 @@ private struct DownloadSession {
         network.sendRepeatedly(from: 1, to: 0, every: nil)
     }
 
-    /// Returns the peer path events emitted by node `node`.
     func events(_ node: Int) -> [(time: ContinuousClock.Instant, path: PeerPath?)] {
         network.pathEvents(node, peer: 1 - node)
     }
 
-    /// Returns the times at which the device received the host's Pongs over UDP.
     var pongsAtPhone: [ContinuousClock.Instant] {
         network.discoLog.filter { $0.from == 0 && $0.to == 1 && !$0.viaDERP && $0.message.isPong }.map(\.time)
     }
@@ -126,15 +111,11 @@ struct MagicsockLongSessionTests {
         #expect(session.network.deadlineViolations == 0)
     }
 
-    /// Follows Go's rules. The heartbeat Pings `bestAddr` every 3 seconds (`endpoint.go:926-930`), and a Pong extends trust by 6.5 seconds
-    /// (`:2003-2019`). After trust expires, it also sends over DERP (`:635-652`). Thus, if the receiving side loses two consecutive Pongs, it becomes relayed
-    /// 6.5 seconds after the last Pong (heartbeat time + 0.5 seconds + round-trip delay) and returns to direct on the first Ping that gets a Pong again.
     @Test("If host Pongs stop during a download, the path becomes relayed 6.5 seconds after the last Pong (trust expires) and direct on a Ping within 5 seconds after the interruption ends")
     func pongLossDuringDownload() throws {
         var session = try DownloadSession(latency: .milliseconds(10), refresh: .none)
         session.run(seconds: 1)
         session.download(seconds: 74)
-        // As in measurement 1, lose Pongs for three heartbeats (about 9 seconds) while the download continues.
         let lossStart = session.network.now, lossEnd = lossStart + .seconds(9)
         session.network.pongLoss = (from: 0, during: lossStart..<lossEnd)
         session.download(seconds: 26)
@@ -149,7 +130,6 @@ struct MagicsockLongSessionTests {
         #expect(recovered.path == .direct(session.host.address))
         #expect(recovered.time == session.pongsAtPhone.first { $0 >= lossEnd })
         #expect(recovered.time <= lossEnd + PeerPathState.pingInterval + .milliseconds(20))
-        // The host stays direct because it receives the device's Pongs.
         #expect(session.events(0).allSatisfy { $0.time < lossStart })
         #expect(session.network.deadlineViolations == 0)
     }
@@ -164,7 +144,6 @@ struct MagicsockLongSessionTests {
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == .direct(session.host.address))
         #expect(session.network.nodes[1].sock.downgrade(of: host) == nil)
 
-        // Trust expiration. Drop the host's Pongs.
         session.network.pongLoss = (from: 0, during: session.network.now..<(session.network.now + .seconds(10)))
         session.run(seconds: 9)
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == .relayed(derpRegion: 7))
@@ -172,7 +151,6 @@ struct MagicsockLongSessionTests {
         session.run(seconds: 8)
         #expect(session.network.nodes[1].sock.downgrade(of: host) == nil, "Returning to direct clears the reason")
 
-        // Candidate removal. Netmap removes the netmap candidate that is `bestAddr`.
         let elsewhere = try #require(IPEndpoint("203.0.113.9:41641"))
         session.network.setPeers(1, [session.host.peer(homeDERP: 7, endpoints: [elsewhere])])
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == .relayed(derpRegion: 7))
@@ -180,7 +158,6 @@ struct MagicsockLongSessionTests {
         session.network.setPeers(1, [session.host.peer(homeDERP: 7, endpoints: [session.host.address])])
         session.run(seconds: 6)
 
-        // Rebinding.
         var random = PathTestRandom(state: 9)
         _ = session.network.nodes[1].sock.rebind(
             localPort: session.phone.address.port, localAddresses: [], loopbackAddresses: [],
@@ -190,19 +167,16 @@ struct MagicsockLongSessionTests {
         session.run(seconds: 6)
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == .direct(session.host.address))
 
-        // Disco key change. The first TSMP advertisement triggers path rediscovery even if it matches the netmap key (as in Go). Clearing send history yields nil.
         session.network.advertiseDiscoKey(from: 0, to: 1)
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == nil)
         #expect(session.network.nodes[1].sock.downgrade(of: host) == .discoKeyChanged)
 
-        // Idleness. 45 seconds after the last send.
         session.run(seconds: 1)
         session.network.sendRepeatedly(from: 1, to: 0, every: nil)
         session.run(seconds: 46)
         #expect(session.network.nodes[1].sock.path(to: host, at: session.network.now) == nil)
         #expect(session.network.nodes[1].sock.downgrade(of: host) == .idle)
 
-        // Peer removal.
         session.network.setPeers(1, [])
         #expect(session.network.nodes[1].sock.downgrade(of: host) == .peerRemoved)
     }

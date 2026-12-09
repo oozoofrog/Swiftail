@@ -2,8 +2,6 @@ import SwiftailBase
 import SwiftailDERP
 import Testing
 
-/// Connects two `DERPClient` instances with distinct keys to the Go DERP server (`tailnet` tool, self-signed TLS).
-/// Interop tests 1–5 under "Tests" in the `docs/contracts/SwiftailDERP.md` contract.
 @Suite("DERP interop with the Go DERP server", .enabled(if: tailnetBinary != nil, "Skipping because SWIFTAIL_TAILNET is missing"))
 struct DERPInteropTests {
     private func binary() throws -> String {
@@ -60,7 +58,6 @@ struct DERPInteropTests {
                     try await establishPath(from: a, to: b, receiverWatcher: &watchB)
 
                     await a.client.send(samplePacket(size: 1_280), to: nobody.publicKey)
-                    // Round trips still work on the same connection afterward. A disconnect would have produced a `disconnected` event.
                     let packet = samplePacket(size: 100)
                     await a.client.send(packet, to: b.publicKey)
                     _ = try await watchB.waitForPacket(packet)
@@ -88,10 +85,8 @@ struct DERPInteropTests {
                     _ = try await watchA.waitForPacket(packet)
                 }
 
-                // Canceling B's `run()` closed the socket. The server sends PeerGone to A, which previously received a packet from B.
                 try await watchA.waitForPeerGone(b.publicKey)
 
-                // Restart B with the same key.
                 let returned = DERPTestNode(server: server, privateKey: b.privateKey)
                 var watchReturned = DERPWatcher(returned)
                 try await running(returned) {
@@ -119,7 +114,6 @@ struct DERPInteropTests {
                     try await watchB.waitForConnected()
                     try await establishPath(from: a, to: b, receiverWatcher: &watchB)
 
-                    // Wait for time to pass. A disconnect during this interval leaves a `disconnected` event in the event stream.
                     try await Task.sleep(for: .seconds(72), clock: .continuous)
 
                     let packet = samplePacket(size: 512)

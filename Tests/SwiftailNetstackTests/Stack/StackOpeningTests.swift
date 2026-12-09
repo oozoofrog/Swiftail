@@ -3,8 +3,6 @@ import Testing
 
 @testable import SwiftailNetstack
 
-/// Tests ISN (RFC 6528 3) and address and port selection for outbound connections.
-/// Contract `docs/contracts/SwiftailNetstack.md` behaviors S7·S8, K1, and test 11.
 @Suite("Stack ISN and ports")
 struct StackOpeningTests {
     static let local = IPEndpoint(address: WireHosts.v4a, port: 49_152)
@@ -21,7 +19,6 @@ struct StackOpeningTests {
         #expect(oneSecond.distance(from: first) == 250_000)
         #expect(fourMicroseconds.distance(from: first) == 1)
         #expect(generator.clockComponent(at: start + .microseconds(3)) == 0)
-        // Wraps at 2³² after roughly 4.7 hours without overflowing.
         #expect(generator.clockComponent(at: start + .seconds(17_180)) == UInt32(truncatingIfNeeded: UInt64(17_180) * 250_000))
         _ = generator.clockComponent(at: start - .seconds(1))
     }
@@ -70,7 +67,7 @@ struct StackOpeningTests {
         var dumped = ""
         dump(stack, to: &dumped)
         let described = String(describing: stack) + String(reflecting: stack) + dumped
-        #expect(!described.contains("195"))  // 0xC3
+        #expect(!described.contains("195"))
         #expect(!described.lowercased().contains("c3"))
         #expect(!described.contains("SymmetricKey"))
         #expect(described.contains("secret redacted"))
@@ -92,7 +89,7 @@ struct StackOpeningTests {
     @Test("Skips a 4-tuple used by a connection or TIME-WAIT record, and reuses the port for a different peer")
     func skipsUsedTuples() throws {
         var stack = StackHosts.makeStack(addresses: StackHosts.clientAddresses, now: .now)
-        _ = try stack.connect(to: Self.remote, at: .now)  // 49152
+        _ = try stack.connect(to: Self.remote, at: .now)
         stack.addTimeWaitRecord(
             TimeWaitRecord(
                 sendNext: SequenceNumber(1), receiveNext: SequenceNumber(2), deadline: .now + .seconds(60),

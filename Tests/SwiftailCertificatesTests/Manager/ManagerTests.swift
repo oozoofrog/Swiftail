@@ -1,6 +1,3 @@
-// Contract §7 unit tests 8 (the manager's part), 10, and 12, and behaviors C1–C3, C8–C11, S4, R, and K. Runs `CertificateManager` without a node, using fake interfaces and
-// a manually advanced clock.
-
 import CryptoKit
 import Foundation
 import Testing
@@ -21,7 +18,6 @@ struct ManagerTests {
     }
 
     static let conditionCases: [ConditionCase] = [
-        // C1 order: earlier conditions take precedence.
         .init(testDescription: "Before running", facts: H.facts(running: false, certDomains: [], magicDNS: false), failure: .nodeNotRunning),
         .init(testDescription: "MagicDNS disabled", facts: H.facts(certDomains: [], magicDNS: false), failure: .magicDNSDisabled),
         .init(testDescription: "HTTPS disabled", facts: H.facts(certDomains: []), failure: .httpsNotEnabled),
@@ -127,7 +123,6 @@ struct ManagerTests {
         var certificates = h.manager.certificates.makeAsyncIterator()
         let certificate = try #require(await certificates.next())
 
-        // A new account key was generated and stored with mode 0600. The TXT value uses that key's thumbprint (RFC 8555 8.4).
         let accountKeyFile = try h.scratch.contents("acme-account.key.pem")
         let accountKey = try P256.Signing.PrivateKey(pemRepresentation: String(decoding: accountKeyFile, as: UTF8.self))
         #expect(try h.scratch.mode("acme-account.key.pem") == 0o600)
@@ -135,7 +130,6 @@ struct ManagerTests {
         #expect(h.dns.calls.map(\.name) == ["_acme-challenge." + H.name])
         #expect(h.dns.calls.map(\.value) == [value])
 
-        // The chain and key use this attempt's certificate key, leaf, and intermediate. The files have mode 0600, and the key file contains that key.
         let key = try #require(h.certificateKeys.last)
         #expect(h.certificateKeys.count == 1)
         #expect(certificate.domain == H.name)
@@ -169,7 +163,6 @@ struct ManagerTests {
 
         let renewal = TestPKI.now + 60 * H.day
         try await eventually { h.clock.deadlines == [renewal] }
-        // The second attempt orders directly with the known account URL (the script has no newAccount).
         h.transport.append(h.issuance(firstAttempt: false))
         h.clock.advance(to: renewal)
         try await eventually { await h.status().notAfter == renewal + H.lifetime }
@@ -192,7 +185,6 @@ struct ManagerTests {
         let newName = "rd-mac-9z8y7x6w.tail0001.ts.net"
         h.dns.hold()
         h.transport.append(h.issuance())
-        // Check every emitted certificate. The issuance that finished under the old name must be stored without being emitted.
         let emitted = Task { () -> [String] in
             var domains: [String] = []
             for await certificate in h.manager.certificates { domains.append(certificate.domain) }

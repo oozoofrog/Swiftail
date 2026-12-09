@@ -4,10 +4,6 @@ import Testing
 import SwiftailBase
 @testable import SwiftailMagicsock
 
-// Active key selection on receipt of a TSMP disco key advertisement (the "TSMP disco key advertisement" contract, behaviors T3–T5).
-// Expected values come from tailscale.com v1.104.7 `wgengine/magicsock/endpoint.go` (`updateDiscoKey`, `updateTSMPDiscoKey`,
-// `checkAndUpdateDiscoKey`) and `magicsock.go` (`HandleDiscoKeyAdvertisement`, BSD-3-Clause).
-
 private func discoKey(_ byte: UInt8) -> DiscoPublicKey {
     DiscoPublicKey(rawValue: [UInt8](repeating: byte, count: 32))!
 }
@@ -143,7 +139,6 @@ struct MagicsockDiscoAdvertisementTests {
     let a: TestIdentity
     let b: TestIdentity
     let c: TestIdentity
-    /// The new disco key b creates on restart. It is only for sealing and opening, so the node key is ignored (b's node key is supplied separately).
     let restartedB: TestIdentity
 
     init() throws {
@@ -159,7 +154,6 @@ struct MagicsockDiscoAdvertisementTests {
         return sock
     }
 
-    /// Sends data to `peer` to emit a Ping and returns a Pong to establish a direct path.
     private func establishDirect(_ sock: inout Magicsock, with peer: TestIdentity, at time: ContinuousClock.Instant, random: inout PathTestRandom) throws {
         let outputs = sock.send(testDatagram(1), to: peer.nodeKey, at: time, using: &random)
         let ping = try #require(outputs.compactMap(\.discoPacket).first { $0.udp == peer.address })
@@ -189,7 +183,6 @@ struct MagicsockDiscoAdvertisementTests {
             Issue.record("Expected a Pong")
             return
         }
-        // Outgoing Ping is also sealed with the new key.
         let sent = sock.send(testDatagram(2), to: b.nodeKey, at: sockTime(4), using: &random)
         let newPing = try #require(sent.compactMap(\.discoPacket).first { $0.udp == b.address })
         guard case .ping = try restartedB.open(newPing.bytes) else {
@@ -209,7 +202,6 @@ struct MagicsockDiscoAdvertisementTests {
         #expect(sock.peers[b.nodeKey]?.path.sentPings.isEmpty == true)
         #expect(sock.receiveDiscoKeyAdvertisement(restartedB.discoPublicKey, from: b.nodeKey, at: sockTime(11)).isEmpty)
 
-        // When the TSMP key changes again, the previous TSMP key is forgotten (the netmap key remains).
         let third = try TestIdentity(10, address: "192.0.2.2:41641")
         _ = sock.receiveDiscoKeyAdvertisement(third.discoPublicKey, from: b.nodeKey, at: sockTime(12))
         #expect(Set(sock.discoPeers.keys) == [b.discoPublicKey, third.discoPublicKey])
@@ -233,19 +225,16 @@ struct MagicsockDiscoAdvertisementTests {
         var sock = makeSock(peers: [b.peer(endpoints: [b.address]), c.peer(endpoints: [c.address])])
         var random = PathTestRandom(state: 7)
         try establishDirect(&sock, with: b, at: sockT0, random: &random)
-        // c advertises b's netmap key. It becomes c's TSMP key, while b's keys, path, and trust stay intact.
         #expect(sock.receiveDiscoKeyAdvertisement(b.discoPublicKey, from: c.nodeKey, at: sockTime(1)).isEmpty)
         #expect(sock.discoPeers[b.discoPublicKey]?.nodes == [b.nodeKey, c.nodeKey])
         #expect(sock.peers[c.nodeKey]?.discoKey == b.discoPublicKey)
         #expect(sock.peers[b.nodeKey]?.discoKey == b.discoPublicKey)
         #expect(sock.path(to: b.nodeKey, at: sockTime(1)) == .direct(b.address))
 
-        // The same holds for a key b holds via TSMP. b's active key stays the same when c advertises it.
         _ = sock.receiveDiscoKeyAdvertisement(restartedB.discoPublicKey, from: b.nodeKey, at: sockTime(2))
         _ = sock.receiveDiscoKeyAdvertisement(restartedB.discoPublicKey, from: c.nodeKey, at: sockTime(3))
         #expect(sock.discoPeers[restartedB.discoPublicKey]?.nodes == [b.nodeKey, c.nodeKey])
         #expect(sock.peers[b.nodeKey]?.discoKey == restartedB.discoPublicKey)
-        // Even when c releases its previous TSMP key (b's netmap key), b still holds it.
         #expect(sock.discoPeers[b.discoPublicKey]?.nodes == [b.nodeKey])
     }
 
@@ -274,7 +263,6 @@ struct MagicsockDiscoAdvertisementTests {
         let outputs = sock.receiveDERP(callMeMaybe, from: b.nodeKey, region: 1, at: sockTime(2), using: &random)
         #expect(!outputs.contains(.dropped(.misroutedDisco)))
         #expect(sock.peers[b.nodeKey]?.discoKey == b.discoPublicKey)
-        // A CallMeMaybe sealed with a key other than the DERP sender's (another peer's key) is still dropped.
         let stranger = try c.seal(.callMeMaybe([c.address]), to: a.discoPublicKey)
         #expect(sock.receiveDERP(stranger, from: b.nodeKey, region: 1, at: sockTime(3), using: &random) == [.dropped(.misroutedDisco)])
     }
@@ -294,8 +282,6 @@ struct MagicsockDiscoAdvertisementTests {
     }
 }
 
-/// Tests whose state incoming disco changes when multiple peers hold one disco key (decision table for T5 in the "TSMP disco key advertisement" contract).
-/// c holds the same key because it advertised b's netmap key. c cannot seal with it because c lacks its private key.
 @Suite("Magicsock peers that hold the same disco key")
 struct MagicsockSharedDiscoKeyTests {
     let a: TestIdentity
@@ -310,7 +296,6 @@ struct MagicsockSharedDiscoKeyTests {
         restartedB = try TestIdentity(9, address: "192.0.2.2:41641")
     }
 
-    /// Adds b and c to netmap and has c advertise b's netmap key so both hold it.
     private func squatted() -> Magicsock {
         var sock = a.magicsock()
         _ = sock.setPeers([b.peer(endpoints: [b.address]), c.peer(endpoints: [c.address])], at: sockT0)
@@ -346,7 +331,6 @@ struct MagicsockSharedDiscoKeyTests {
         var random = PathTestRandom(state: 7)
         let bBefore = sock.peers[b.nodeKey]?.discoKeys
         let bCandidates = sock.peers[b.nodeKey]?.path.candidates.map(\.address)
-        // c seals with its own key and sets the node key to b.
         let forged = try c.seal(.ping(try txID(4), nodeKey: b.nodeKey), to: a.discoPublicKey)
         let outputs = sock.receiveUDP(forged, from: try #require(IPEndpoint("203.0.113.30:41641")), at: sockTime(1), using: &random)
         #expect(outputs.contains { $0.discoPacket != nil })

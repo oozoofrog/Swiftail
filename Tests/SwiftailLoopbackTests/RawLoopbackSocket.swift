@@ -1,9 +1,5 @@
-// A POSIX TCP socket that simulates another process on the same device. Binds to a chosen source port (`SO_REUSEADDR`) and connects to a loopback
-// listener. The pointer that views `sockaddr_in` as `sockaddr` lives only inside `withSocketAddress` (the kernel API only accepts that form).
-
 import Darwin
 
-/// One POSIX TCP socket used by the test. Dropping it closes it.
 final class RawLoopbackSocket: Sendable {
     struct Failure: Error, CustomStringConvertible {
         var call: String
@@ -13,7 +9,6 @@ final class RawLoopbackSocket: Sendable {
 
     private let descriptor: Int32
 
-    /// A socket bound to `127.0.0.1:<sourcePort>`. If `sourcePort` is 0, the system chooses it. Does not connect.
     init(boundTo sourcePort: UInt16, reuseAddress: Bool) throws(Failure) {
         let descriptor = Darwin.socket(AF_INET, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw Failure(call: "socket", code: errno) }
@@ -35,7 +30,6 @@ final class RawLoopbackSocket: Sendable {
         Darwin.close(descriptor)
     }
 
-    /// The bound source port.
     var localPort: UInt16 {
         var address = sockaddr_in()
         var length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -45,13 +39,11 @@ final class RawLoopbackSocket: Sendable {
         return named == 0 ? UInt16(bigEndian: address.sin_port) : 0
     }
 
-    /// Connects to `127.0.0.1:<port>` (blocking).
     func connect(to port: UInt16) throws(Failure) {
         let connected = Self.withSocketAddress(port: port) { Darwin.connect(descriptor, $0, $1) }
         guard connected == 0 else { throw Failure(call: "connect", code: errno) }
     }
 
-    /// Sends all bytes (blocking). Throws if the peer already disconnected.
     func send(_ bytes: [UInt8]) throws(Failure) {
         var offset = 0
         while offset < bytes.count {
@@ -61,7 +53,6 @@ final class RawLoopbackSocket: Sendable {
         }
     }
 
-    /// Waits up to `seconds` seconds for the peer to end the connection (blocking). Returns true on EOF (FIN) or RST, and false if the connection stays open until then.
     func seesEnd(within seconds: Int) -> Bool {
         var limit = timeval(tv_sec: seconds, tv_usec: 0)
         guard setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &limit, socklen_t(MemoryLayout<timeval>.size)) == 0 else { return false }
@@ -73,12 +64,10 @@ final class RawLoopbackSocket: Sendable {
         }
     }
 
-    /// Closes the write direction (FIN).
     func finishWriting() {
         _ = shutdown(descriptor, SHUT_WR)
     }
 
-    /// Passes the `sockaddr_in` for `127.0.0.1:<port>` as `sockaddr *`.
     private static func withSocketAddress(port: UInt16, _ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)

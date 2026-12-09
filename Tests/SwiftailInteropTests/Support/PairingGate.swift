@@ -1,7 +1,3 @@
-// Harness for pairing gate (a) (docs/contracts/SwiftailPairing.md §7, 9–11) with the `tailnet` tool (testcontrol + DERP + STUN),
-// `.inProcess` Swift nodes, and the host state machine attached to a loopback listener. Like the existing gates, it starts a fresh tool and nodes for each test and
-// cleans them up on success, failure, or cancellation (the state directory is under TMPDIR). It starts no Go peers.
-
 import Foundation
 import Network
 import Swiftail
@@ -11,7 +7,6 @@ import Testing
 
 @testable import SwiftailPairing
 
-/// One Swift node in the gate.
 final class PairingNode: Sendable {
     let node: TailnetNode
     private let run: Task<Void, any Error>
@@ -24,7 +19,6 @@ final class PairingNode: Sendable {
         self.node = node
     }
 
-    /// Stops and joins `run()`. Returns a description if it ended for a reason other than cancellation.
     @discardableResult
     func stop() async -> String? {
         run.cancel()
@@ -35,9 +29,7 @@ final class PairingNode: Sendable {
     }
 }
 
-/// The pairing gate for one test.
 struct PairingGate: Sendable {
-    /// The started nodes. Stops them all when the gate ends.
     final class Registry: Sendable {
         let nodes = Mutex<[PairingNode]>([])
     }
@@ -54,7 +46,6 @@ struct PairingGate: Sendable {
         return node
     }
 
-    /// Waits until both nodes are `.running` and see each other in their netmaps.
     func waitUntilPeers(_ first: PairingNode, _ second: PairingNode) async throws {
         try await netstackWait("Both Swift nodes appear in each other's netmaps") {
             for (node, other) in [(first, second), (second, first)] {
@@ -67,7 +58,6 @@ struct PairingGate: Sendable {
         }
     }
 
-    /// Creates the host and calls `body` while `run()` runs. Cancels and joins `run()` afterward.
     func withHost(
         _ node: PairingNode, port: UInt16 = 4_747, approver: Approver,
         _ body: (PairingHost) async throws -> Void
@@ -96,7 +86,6 @@ struct PairingGate: Sendable {
     }
 }
 
-/// Starts and cleans up one pairing gate. If given `authKey`, the test control server accepts registration only with that key.
 func withPairingGate(authKey: String? = nil, _ body: (PairingGate) async throws -> Void) async throws {
     let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-m9-\(UUID().uuidString)")
     let tool = GoTailnet(temporaryDirectory: directory)
@@ -133,11 +122,9 @@ func withPairingGate(authKey: String? = nil, _ body: (PairingGate) async throws 
     }
 }
 
-/// Acts as the host app's approval screen. Records requests and responds as configured.
 final class Approver: Sendable {
     enum Answer: Sendable {
         case approve, deny
-        /// Does not respond. Waits for cancellation (the edge cancels this Task when the other side disconnects).
         case wait
     }
 
@@ -150,7 +137,6 @@ final class Approver: Sendable {
     private let state = Mutex(State())
 
     var requests: [PairingRequest] { state.withLock { $0.requests } }
-    /// The number of decisions canceled while waiting for a response.
     var cancelledCount: Int { state.withLock { $0.cancelledCount } }
 
     func set(_ answer: Answer) {
@@ -173,7 +159,6 @@ final class Approver: Sendable {
     }
 }
 
-/// Collects the SAS that the joiner receives via `awaitingApproval`.
 final class ConfirmationCodes: Sendable {
     private let codes = Mutex<[String]>([])
     private let arrivals: AsyncStream<Void>
@@ -190,13 +175,11 @@ final class ConfirmationCodes: Sendable {
         continuation.yield()
     }
 
-    /// Waits for the next SAS.
     func next() async {
         for await _ in arrivals { return }
     }
 }
 
-/// The `PairingError` thrown by `body`, or nil if it does not throw. Any other error fails the test.
 func pairingFailure<T>(_ body: () async throws -> T) async -> PairingError? {
     do {
         _ = try await body()
@@ -209,17 +192,11 @@ func pairingFailure<T>(_ body: () async throws -> T) async -> PairingError? {
     }
 }
 
-/// A host state machine attached to a loopback (`127.0.0.1`) listener (gate 11). There is no tailnet or node.
-///
-/// Verifies that the joiner's OS socket path (`NWConnection`) completes the procedure over real TCP. Because both endpoints have loopback addresses,
-/// a test-only switch disables the joiner's address range checks. This path bypasses name resolution and the tunnel.
 actor LoopbackPairingHost {
-    /// The result of running one connection.
     struct Served: Sendable {
         var confirmationCode: String?
         var saved: PairedPeer?
         var ending: PairingHostMachine.Ending?
-        /// The number of bytes received from the joiner.
         var receivedByteCount = 0
     }
 
@@ -273,7 +250,6 @@ actor LoopbackPairingHost {
         listener.cancel()
     }
 
-    /// Opens a new offer. Uses the loopback address in place of the hostname (both sides just need to put the same string into T).
     func openOffer() -> PairingOffer {
         let offer = PairingOffer(
             host: "127.0.0.1", port: port, expires: Date().addingTimeInterval(300), authKey: nil,
@@ -284,7 +260,6 @@ actor LoopbackPairingHost {
 
     var hasOpenOffer: Bool { machine.hasOpenOffer }
 
-    /// Accepts one more connection and runs the procedure to completion.
     func serveNext(approving: Bool) async throws -> Served {
         var connection: NWConnection?
         for await next in accepted {

@@ -1,23 +1,3 @@
-// Independently compares the TCP segment codec with Go (gVisor) reference fixtures.
-//
-// The fixtures (`Fixtures/tcp-segments.json`) include 62 IP packets built by `Tools/interop/cmd/tcpfixtures` with gVisor's `header` package and
-// the decoded result for each case. Each case has `go` (the actual gVisor return value) and `swiftail` (the expectation defined by the contract). When they differ,
-// `swiftailDiffers` explains why. A different session from the one that wrote the codec wrote this test without reading the codec source to fit the expectations.
-//
-// Comparison rules (checked against README "tcpfixtures"):
-// - `error` is an empty string (success) or one of `malformed`·`badChecksum`·`notTCP`, matching the names in `TCPSegment.ParseError`.
-// - For error cases, `decoded` is a diagnostic value read by Go and is excluded from comparison. For successful cases only, compare addresses, ports, sequence numbers, flags, window, MSS, Window Scale, and
-//   payload length. `flags` is Go's raw 8-bit value, and the codec keeps only the 5 low bits used by the state machine, so compare with `& 0x1F`.
-// - `mss` is the SYN's **effective MSS** (including the default if the option is missing), and `windowScale` is -1 if the option is absent. Both are null for non-SYN segments.
-//   The codec leaves unadvertised values as `nil` (see `TCPSegment.maximumSegmentSize` docs). For a SYN without the MSS option, the fixture's
-//   default therefore differs from `nil`. For such cases (`withoutMSSOption`), check that the codec returns `nil` and that applying contract T5's interpretation rule
-//   (use 536 for IPv4 and 1220 for IPv6 when the option is absent) matches the fixture.
-// - For marked differences (`swiftailDiffers`), compute the fields where `go` and `swiftail` differ, check that they match the listed fields, and confirm that the codec result
-//   matches `swiftail` and differs from `go` in those fields.
-// - `sackPermitted` is a bool only on SYN and otherwise null. `sackBlocks` is a list of `[left edge, right edge]` only on non-SYN segments and is
-//   null on SYN. The codec leaves `sackBlocks` empty on SYN and `sackPermitted` empty on non-SYN segments (added in M6-10a. This part
-//   was also updated by the session that wrote the codec).
-
 import Foundation
 import Testing
 
@@ -25,9 +5,6 @@ import SwiftailBase
 
 @testable import SwiftailNetstack
 
-// MARK: - Fixtures
-
-/// One decoded result from the fixture file (`go` or `swiftail`).
 private struct FixtureResult: Decodable, Equatable {
     struct Decoded: Decodable, Equatable {
         var ipVersion: Int
@@ -71,7 +48,6 @@ private struct FixtureDocument: Decodable {
     var cases: [FixtureCase]
 }
 
-/// Reads the fixture file. Throws if the file is missing or has a different format (so the test does not pass silently).
 private func loadTCPSegmentFixture() throws -> FixtureDocument {
     let url = try #require(
         Bundle.module.url(forResource: "tcp-segments", withExtension: "json", subdirectory: "Fixtures"),
@@ -101,9 +77,6 @@ private func bytes(fromHex text: String) -> [UInt8]? {
     return result
 }
 
-// MARK: - Comparing decoded and expected results
-
-/// The codec result represented by an error name and segment.
 private enum ParseOutcome {
     case segment(TCPSegment)
     case failure(String)
@@ -128,15 +101,11 @@ private enum ParseOutcome {
     }
 }
 
-/// How to compare MSS.
 private enum MSSReading {
-    /// Compares codec output directly with the fixture (nil if not advertised, default value in the fixture).
     case literal
-    /// Applies the contract T5 rule: if SYN has no MSS option, use 536 for IPv4 and 1220 for IPv6.
     case effective
 }
 
-/// Differences between the successfully parsed segment and expected `decoded`. An empty list means they match. Entries use `field: expected=… actual=…`.
 private func differences(of segment: TCPSegment, from expected: FixtureResult.Decoded, mss: MSSReading) -> [String] {
     var found: [String] = []
     func check<T: Equatable>(_ field: String, expected: T, actual: T) {
@@ -166,7 +135,6 @@ private func differences(of segment: TCPSegment, from expected: FixtureResult.De
     return found
 }
 
-/// Names of fields with different values in `go` and `swiftail`.
 private func differingFields(_ go: FixtureResult, _ swiftail: FixtureResult) -> Set<String> {
     var fields: Set<String> = []
     if go.error != swiftail.error { fields.insert("error") }
@@ -188,31 +156,24 @@ private func differingFields(_ go: FixtureResult, _ swiftail: FixtureResult) -> 
     return fields
 }
 
-// MARK: - Tests
-
 @Suite("Comparing the TCP segment codec with Go (gVisor) reference fixtures")
 struct GoSegmentComparisonTests {
-    /// The 11 cases with `swiftailDiffers` and the differing fields. Taken from the reasons recorded by the fixture tool (`tcpfixtures`) and the README explanation.
     private static let markedDifferences: [String: Set<String>] = [
-        "ipv4-mss-zero": ["windowScale"],  // Go stops parsing options at MSS 0 and skips the subsequent WS
-        "ipv6-mss-zero": ["mss", "windowScale"],  // Same as above, and the default MSS also differs (536 versus 1220)
-        "ipv6-no-options": ["mss"],  // Default MSS (Go 536, contract 1220)
-        "small-mss": ["mss"],  // Go raises it to 48 and the codec keeps 1
+        "ipv4-mss-zero": ["windowScale"],
+        "ipv6-mss-zero": ["mss", "windowScale"],
+        "ipv6-no-options": ["mss"],
+        "small-mss": ["mss"],
         "unknown-length-zero": ["error"],
         "unknown-length-one": ["error"],
         "unknown-length-outside": ["error"],
         "missing-option-length": ["error"],
         "mss-outside": ["error"],
-        "sack-outside": ["error"],  // Go only stops parsing at a SACK that extends past the header
+        "sack-outside": ["error"],
         "sack-five-blocks": ["error"],
     ]
 
-    /// SYNs without the MSS option. The fixture's `mss` is effective MSS (including the default) and the codec field is "nil when not advertised."
-    /// The state machine interprets this as the default (contract T5). These cases check that the codec yields nil and interpretation using the default matches the fixture.
     private static let withoutMSSOption: Set<String> = ["ipv4-no-options", "ipv6-no-options", "mss-length-three", "ws-length-two"]
 
-    /// Cases where the original has the same form as Swiftail's `ipPacket()` output. The resulting bytes must match the original.
-    /// IPv4 uses IHL 5, DF, identifier 0, and TTL 64. Options appear only on SYN, in the order MSS + NOP + Window Scale.
     private static let swiftailShapedOriginals: Set<String> = [
         "ipv4-syn-mss-ws", "ipv4-synack", "ipv4-odd-payload", "ipv4-checksum-carries", "ipv4-fin-ack", "ipv4-rst",
         "ipv6-syn-mss-ws", "ipv6-synack", "ipv6-odd-payload", "ipv6-checksum-carries", "ipv6-fin-ack", "ipv6-rst",
@@ -247,7 +208,6 @@ struct GoSegmentComparisonTests {
             #expect(differingFields(item.go, item.swiftail) == expected,
                     "\(item.name): expected=differing fields \(expected.sorted()) actual=\(differingFields(item.go, item.swiftail).sorted())")
         }
-        // Error names are limited to the codec's three errors and success.
         #expect(["", "malformed", "badChecksum", "notTCP"].contains(item.swiftail.error), "\(item.name): expected=known error name actual=\(item.swiftail.error)")
         if item.swiftail.error.isEmpty { #expect(item.swiftail.decoded != nil, "\(item.name): expected=decoded present on success actual=nil") }
     }
@@ -270,7 +230,6 @@ struct GoSegmentComparisonTests {
             #expect(literal.isEmpty, "\(item.name): \(literal.joined(separator: "; "))")
         }
 
-        // Marked difference: the codec matches swiftail and differs from go in the differing fields.
         if item.swiftailDiffers != nil, let goDecoded = item.go.decoded {
             if goDecoded.mss != decoded.mss, !Self.withoutMSSOption.contains(item.name) {
                 #expect(segment.maximumSegmentSize == decoded.mss && segment.maximumSegmentSize != goDecoded.mss,
@@ -295,7 +254,6 @@ struct GoSegmentComparisonTests {
             let outcome = ParseOutcome(packet: packet)
             var differs = outcome.errorName != item.go.error
             if case .segment(let segment) = outcome, let goDecoded = item.go.decoded, item.go.error.isEmpty {
-                // Compare effective MSS. Using the default for an unadvertised MSS means the same as in Go, so do not count that as a difference.
                 differs = differs || !differences(of: segment, from: goDecoded, mss: .effective).isEmpty
             }
             if differs { codecDiffersFromGo.append(item.name) }

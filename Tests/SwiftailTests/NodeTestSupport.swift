@@ -1,6 +1,3 @@
-// Shared node test helpers: netmap JSON, configuration, a temporary state directory, and IPv4 UDP packets.
-// The fields of tailcfg values are inaccessible externally, so create the values by decoding the same JSON the control server sends.
-
 import Foundation
 import SwiftailBase
 import SwiftailControl
@@ -14,8 +11,6 @@ enum NodeTestSupport {
         "nodekey:" + [UInt8](repeating: byte, count: 32).hex
     }
 
-    /// A netmap for the local node (ID 1). An empty `addresses` gives a local node with no addresses. `regions` is the JSON inside the DERPMap's `Regions`,
-    /// and `dnsConfig` is `DNSConfig` JSON.
     static func netmap(
         addresses: [String] = ["100.64.0.1/32"],
         machineAuthorized: Bool = true,
@@ -37,7 +32,6 @@ enum NodeTestSupport {
         return try #require(try session.apply(response, receivedAt: Date()).netmap)
     }
 
-    /// Configuration using a loopback port with no control server (9, discard). The connection fails and the node backs off and retries.
     static func configuration(stateDirectory: URL) throws -> NodeConfiguration {
         NodeConfiguration(
             stateDirectory: stateDirectory,
@@ -46,12 +40,10 @@ enum NodeTestSupport {
         )
     }
 
-    /// A state directory in which files cannot be created. Use in tests that do not call `run()`.
     static func unusedConfiguration() throws -> NodeConfiguration {
         try configuration(stateDirectory: try #require(URL(string: "file:///var/empty/swiftail-test/")))
     }
 
-    /// Creates an empty temporary directory, passes it to `body`, and deletes it afterward.
     static func withTemporaryDirectory<T>(_ body: (URL) async throws -> T) async throws -> T {
         let directory = FileManager.default.temporaryDirectory.appending(path: "swiftail-node-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -59,7 +51,6 @@ enum NodeTestSupport {
         return try await body(directory)
     }
 
-    /// An IPv4 UDP packet. The checksum is 0 (the engine does not check it).
     static func udp(from source: [UInt8], _ sourcePort: UInt16, to destination: [UInt8], _ destinationPort: UInt16, payload: [UInt8]) -> [UInt8] {
         let udpLength = 8 + payload.count
         let total = 20 + udpLength
@@ -69,7 +60,6 @@ enum NodeTestSupport {
         return ip + udp + payload
     }
 
-    /// A DNS query (RD=1, one question, class IN).
     static func dnsQuery(_ name: String, type: UInt16, id: UInt16) -> [UInt8] {
         var bytes: [UInt8] = [UInt8(id >> 8), UInt8(id & 0xFF), 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0]
         for label in name.split(separator: ".") {
@@ -80,7 +70,6 @@ enum NodeTestSupport {
         return bytes
     }
 
-    /// Reads until the stream ends.
     static func drain<Element>(_ stream: AsyncStream<Element>) async -> [Element] {
         var elements: [Element] = []
         for await element in stream { elements.append(element) }
