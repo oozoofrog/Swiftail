@@ -11,7 +11,6 @@ import Testing
        .serialized, .timeLimit(.minutes(240)))
 struct NetstackBenchmarkTests {
     private static let large: UInt64 = 104_857_600
-    private static let impairedSize: UInt64 = 20_971_520
 
     @Test("Direct path: 100MiB one-way Swift→Go, Go→Swift, Go→Go and 100MiB×2 bidirectional Swift↔Go, Go↔Go, interleaved")
     func directOneWayAndBidirectional() async throws {
@@ -39,16 +38,21 @@ struct NetstackBenchmarkTests {
         }
     }
 
-    @Test("25ms RTT with 0%, 1%, and 5% loss through the same UDP impairment proxy: 20MiB one-way Swift→Go, Go→Swift, Go→Go, interleaved")
+    @Test("25ms RTT with 0%, 1%, and 5% loss through the same UDP impairment proxy: one-way Swift→Go, Go→Swift, Go→Go, interleaved")
     func impairedLoss25msRTT() async throws {
         let settings = try BenchSettings()
         try await withBenchGate(impaired: true, neverDirectUDP: false) { gate in
             let fqdn = try await netstackPrepare(gate)
             try await benchConfirmPaths(gate, .proxied, fqdn: fqdn)
-            for loss in [0.0, 0.01, 0.05] {
-                let impairment = BenchImpairment(loss: loss, oneWayDelayMs: 12.5)
-                var report = BenchReport(scenario: "impaired-rtt25ms-loss\(Int(loss * 100))pct", settings: settings)
-                try await report.run(gate, arms: [.swiftToGo, .goToSwift, .goToGo], size: Self.impairedSize, impairment: impairment)
+            let cases: [(loss: Double, size: UInt64)] = [
+                (0.0, settings.impairedBytes),
+                (0.01, settings.loss1Bytes),
+                (0.05, settings.loss5Bytes),
+            ]
+            for entry in cases {
+                let impairment = BenchImpairment(loss: entry.loss, oneWayDelayMs: 12.5)
+                var report = BenchReport(scenario: "impaired-rtt25ms-loss\(Int(entry.loss * 100))pct", settings: settings)
+                try await report.run(gate, arms: [.swiftToGo, .goToSwift, .goToGo], size: entry.size, impairment: impairment)
                 try await benchConfirmPaths(gate, .proxied, fqdn: fqdn)
                 report.summarize()
             }
@@ -78,7 +82,7 @@ struct NetstackBenchmarkTests {
                 try #require(warm.status == 206 && warm.bodyLength == warmup)
                 var report = BenchReport(scenario: "loopback-bridge-tls", settings: settings)
                 report.environment()
-                for run in 1...settings.runs {
+                for run in 1...settings.bridgeRuns {
                     let probe = try await BenchProbe.start(gate.tool)
                     let started = ContinuousClock.now
                     let response = try await gate.http("go-peer-a", path: "/ipa?token=\(token)", timeout: 3_600)
@@ -105,11 +109,21 @@ struct NetstackBenchmarkTests {
 
 private struct BenchSettings: Sendable {
     let runs: Int
+    let bridgeRuns: Int
     let bridgeBytes: UInt64
+    let impairedBytes: UInt64
+    let loss1Bytes: UInt64
+    let loss5Bytes: UInt64
 
     init(environment: [String: String] = ProcessInfo.processInfo.environment) throws {
-        runs = Int(try Self.value(environment, "SWIFTAIL_BENCH_RUNS", default: 5, range: 1...1_000))
+        let count = Int(try Self.value(environment, "SWIFTAIL_BENCH_RUNS", default: 5, range: 1...1_000))
+        runs = count
+        bridgeRuns = Int(try Self.value(environment, "SWIFTAIL_BENCH_BRIDGE_RUNS", default: UInt64(count), range: 1...1_000))
         bridgeBytes = try Self.value(environment, "SWIFTAIL_BRIDGE_BYTES", default: 4_294_967_296, range: 1...4_294_967_296)
+        let impaired = try Self.value(environment, "SWIFTAIL_BENCH_IMPAIRED_BYTES", default: 20_971_520, range: 65_536...104_857_600)
+        impairedBytes = impaired
+        loss1Bytes = try Self.value(environment, "SWIFTAIL_BENCH_LOSS1_BYTES", default: impaired, range: 65_536...104_857_600)
+        loss5Bytes = try Self.value(environment, "SWIFTAIL_BENCH_LOSS5_BYTES", default: impaired, range: 65_536...104_857_600)
     }
 
     private static func value(_ environment: [String: String], _ name: String, default fallback: UInt64,
