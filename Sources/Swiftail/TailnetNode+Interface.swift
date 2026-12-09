@@ -7,18 +7,21 @@ struct DefaultLink: Sendable, Equatable {
     var name: String
     var index: Int
     var addresses: [IPAddress]
-    var loopbackAddresses: [IPAddress]
 
     enum Change: Sendable, Equatable {
         case ignore, restartSTUN, rebind
     }
 
-    init(name: String, index: Int, addresses: [IPAddress], loopbackAddresses: [IPAddress]) {
-        (self.name, self.index, self.addresses, self.loopbackAddresses) = (name, index, addresses, loopbackAddresses)
+    init(name: String, index: Int, addresses: [IPAddress]) {
+        (self.name, self.index, self.addresses) = (name, index, addresses)
     }
 
-    init(_ interface: NWInterface, addresses: (regular: [IPAddress], loopback: [IPAddress])) {
-        self.init(name: interface.name, index: interface.index, addresses: addresses.regular, loopbackAddresses: addresses.loopback)
+    init(_ interface: NWInterface) {
+        self.init(
+            name: interface.name,
+            index: interface.index,
+            addresses: (try? LocalInterfaceAddresses.addresses(forInterfaceNamed: interface.name)) ?? []
+        )
     }
 
     func change(from previous: DefaultLink?, tunnelName: String?) -> Change {
@@ -32,7 +35,7 @@ extension TailnetNode {
     static let rebindRetryInterval = Duration.milliseconds(20)
 
     public func setDefaultInterface(_ interface: NWInterface) {
-        let link = DefaultLink(interface, addresses: (try? LocalInterfaceAddresses.current()) ?? ([], []))
+        let link = DefaultLink(interface)
         let change = link.change(from: defaultLink, tunnelName: tunnelName)
         guard change != .ignore else { return }
         guard isRunning else {
@@ -41,13 +44,14 @@ extension TailnetNode {
         }
         if change == .restartSTUN {
             Self.log.debug("Same default interface (\(interface.name, privacy: .public)): restarting STUN")
+            interfaceAddresses = (try? LocalInterfaceAddresses.current()) ?? interfaceAddresses
             let now = ContinuousClock.now
             process(magicsock?.restartSTUN(at: now) ?? [], at: now)
         } else {
             Self.log.info("Rebinding default interface: \(interface.name, privacy: .public)")
             defaultInterface = interface
             defaultLink = link
-            interfaceAddresses = (link.addresses, link.loopbackAddresses)
+            interfaceAddresses = (try? LocalInterfaceAddresses.current()) ?? interfaceAddresses
             closeAllDERPLinks()
             if homeRegion != 0 { openDERPLink(to: homeRegion) }
             rebindRequests.yield(())
