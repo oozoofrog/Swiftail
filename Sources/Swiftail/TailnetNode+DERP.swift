@@ -26,8 +26,25 @@ extension TailnetNode {
         )
 
         func push(_ datagram: DERPDatagram) { queue.push(datagram) }
-        func close() { queue.finish(discardingBuffered: true) }
+        func push(contentsOf datagrams: [DERPDatagram]) { queue.push(contentsOf: datagrams) }
+        private let closedSignal = AsyncStream.makeStream(of: Void.self)
+
+        func close() {
+            queue.finish(discardingBuffered: true)
+            closedSignal.continuation.finish()
+        }
+
+        func waitUntilClosed() async {
+            for await _ in closedSignal.stream {}
+        }
+
         func next() async -> DERPDatagram? { await queue.next() }
+
+        func nextBatch() async -> [(peer: NodePublicKey, packet: [UInt8])]? {
+            guard let first = await queue.next() else { return nil }
+            return ([first] + queue.take(upTo: DERPClient.queuedPacketLimit - 1)).map { ($0.peer, $0.bytes) }
+        }
+
         var backlog: (count: Int, bytes: Int) { queue.backlog }
     }
 
@@ -57,7 +74,13 @@ extension TailnetNode {
     }
 
     func sendDERP(_ bytes: [UInt8], to peer: NodePublicKey, region: Int64) {
-        openDERPLink(to: region)?.outbox.push(DERPDatagram(bytes: bytes, peer: peer))
+        outgoingDERP[region, default: []].append(DERPDatagram(bytes: bytes, peer: peer))
+    }
+
+    func flushDERP() {
+        guard !outgoingDERP.isEmpty else { return }
+        for (region, datagrams) in outgoingDERP { openDERPLink(to: region)?.outbox.push(contentsOf: datagrams) }
+        outgoingDERP.removeAll(keepingCapacity: true)
     }
 
     func maintainDERP() async {
@@ -75,18 +98,26 @@ extension TailnetNode {
                 for await event in link.client.events { await self.handle(event, from: link) }
             }
             group.addTask {
-                while let datagram = await link.outbox.next() { await link.client.send(datagram.bytes, to: datagram.peer) }
+                while let batch = await link.outbox.nextBatch() { await link.client.send(batch) }
             }
+            group.addTask { await link.outbox.waitUntilClosed() }
             await group.next()
             group.cancelAll()
         }
     }
 
-    private func handle(_ event: DERPClient.Event, from link: DERPLink) {
+    private func handle(_ first: DERPClient.Event, from link: DERPLink) {
+        let now = ContinuousClock.now
+        beginProcessing()
+        handle(first, from: link, at: now)
+        for event in link.client.takeQueuedEvents() { handle(event, from: link, at: now) }
+        endProcessing(at: now)
+    }
+
+    private func handle(_ event: DERPClient.Event, from link: DERPLink, at now: ContinuousClock.Instant) {
         let isCurrent = derpLinks[link.region]?.client === link.client
         switch event {
         case let .packet(bytes, from: peer):
-            let now = ContinuousClock.now
             process(magicsock?.receiveDERP(bytes, from: peer, region: link.region, at: now) ?? [], at: now)
         case .connected:
             guard isCurrent else { return }

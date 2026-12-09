@@ -84,7 +84,11 @@ public struct DERPConnection: Sendable {
         case .ready: break
         }
         guard packet.count <= Self.maximumPacketSize else { throw .packetTooLarge }
-        outbound += DERPFrame.encoded(.sendPacket, body: peer.rawValue + packet)
+        let length = UInt32(DERPFrame.keySize + packet.count)
+        outbound.append(DERPFrame.Kind.sendPacket.rawValue)
+        for shift in stride(from: 24, through: 0, by: -8) { outbound.append(UInt8(truncatingIfNeeded: length >> shift)) }
+        outbound.append(contentsOf: peer.rawValue)
+        outbound.append(contentsOf: packet)
     }
 
     public mutating func takeOutboundBytes() -> [UInt8] {

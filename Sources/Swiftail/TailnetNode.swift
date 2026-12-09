@@ -68,6 +68,7 @@ public actor TailnetNode {
     var localStatus = ControlClient.LocalStatus()
     var blockedUDPPorts: Set<UInt16> = []
     var outgoingUDP: [DatagramSocket.OutgoingDatagram] = []
+    var outgoingDERP: [Int64: [DERPDatagram]] = [:]
     var pathEventTally = PathEventTally()
 
     var defaultInterface: NWInterface?

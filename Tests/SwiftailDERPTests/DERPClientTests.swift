@@ -181,6 +181,97 @@ struct DERPClientTests {
         #expect(ContinuousClock.now - cancelled < .seconds(2))
     }
 
+    @Test("A batch larger than the queue limit waits for room while connected, and every packet reaches the server in order")
+    func batchSendKeepsEveryPacket() async throws {
+        let server = try FakeDERPServer(.reading(keep: true))
+        defer { server.close() }
+        let client = try Self.client(port: try await server.port(), writeTimeout: .seconds(5))
+        let log = EventLog()
+        let peer = try DERPFixtures.nodeKey(7)
+        let total = DERPClient.queuedPacketLimit * 20
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await client.run() }
+            group.addTask { await log.record(client.events) }
+            try await log.wait(for: ["connected"], within: .seconds(10))
+            await client.send((0..<total).map { (peer: peer, packet: Self.indexed($0, size: 1_400)) })
+            #expect(await client.queuedPackets.count <= DERPClient.queuedPacketLimit)
+            let deadline = ContinuousClock.now + .seconds(10)
+            while server.sentPacketIndices().count < total, ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        #expect(server.sentPacketIndices() == Array(0..<total))
+    }
+
+    @Test("Cancelling a batch send that waits for room at the queue limit returns at once instead of waiting for the write deadline")
+    func cancelledBatchSendReturnsPromptly() async throws {
+        let server = try FakeDERPServer(.silent)
+        defer { server.close() }
+        let client = try Self.client(port: try await server.port(), writeTimeout: .seconds(60))
+        let log = EventLog()
+        let peer = try DERPFixtures.nodeKey(7)
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await client.run() }
+            group.addTask { await log.record(client.events) }
+            try await log.wait(for: ["connected"], within: .seconds(10))
+            var isStalled = false
+            for _ in 0..<10_000 where !isStalled {
+                await client.send(Self.packet, to: peer)
+                guard await client.queuedPackets.count == DERPClient.queuedPacketLimit else { continue }
+                try await Task.sleep(for: .milliseconds(50))
+                isStalled = await client.queuedPackets.count == DERPClient.queuedPacketLimit
+            }
+            try #require(isStalled)
+
+            let sender = Task { () -> ContinuousClock.Instant in
+                await client.send([(peer: peer, packet: Self.packet)])
+                return .now
+            }
+            try await Task.sleep(for: .milliseconds(200))
+            let cancelled = ContinuousClock.now
+            sender.cancel()
+            let returned = await sender.value
+            #expect(returned >= cancelled, "The batch send waited while the queue was full")
+            #expect(returned - cancelled < .milliseconds(500))
+            #expect(await client.queuedPackets.count == DERPClient.queuedPacketLimit)
+        }
+    }
+
+    @Test("While disconnected, a batch returns at once, skips oversized packets, and keeps the newest 32")
+    func batchWhileDisconnectedKeepsNewest() async throws {
+        let client = try Self.client(port: 9, writeTimeout: .seconds(5))
+        let peer = try DERPFixtures.nodeKey(7)
+        var batch = (0..<40).map { (peer: peer, packet: Self.indexed($0, size: 8)) }
+        batch.append((peer: peer, packet: [UInt8](repeating: 0, count: DERPConnection.maximumPacketSize + 1)))
+        await client.send(batch)
+        let held = await client.queuedPackets.map { $0.packet.prefix(4).reduce(0) { $0 << 8 | Int($1) } }
+        #expect(held == Array((40 - DERPClient.queuedPacketLimit)..<40))
+    }
+
+    @Test("takeQueuedEvents returns every queued event in order, with connected ahead of the packets that followed it")
+    func takeQueuedEventsDrainsInOrder() async throws {
+        let sent = 10
+        let server = try FakeDERPServer(.packets(sent))
+        defer { server.close() }
+        let client = try Self.client(port: try await server.port(), writeTimeout: .seconds(5))
+        var events: [String] = []
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            defer { group.cancelAll() }
+            group.addTask { await client.run() }
+            let deadline = ContinuousClock.now + .seconds(10)
+            while events.count < sent + 1, ContinuousClock.now < deadline {
+                events += client.takeQueuedEvents().map { event in
+                    guard case let .packet(bytes, from: _) = event else { return EventLog.name(event) }
+                    return "packet \(Int(bytes[0]) << 8 | Int(bytes[1]))"
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        #expect(events == ["connected"] + (0..<sent).map { "packet \($0)" })
+    }
+
     private static func footprint() -> Int? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)

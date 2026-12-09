@@ -166,6 +166,21 @@ struct TailnetNodeDeviceTests {
         #expect(large.backlog.count == 0, "Discards entries after closing")
     }
 
+    @Test("A DERP send batch holds at most 32 datagrams in order, and waitUntilClosed returns when the queue closes")
+    func derpOutboxBatchesAreCapped() async throws {
+        let outbox = TailnetNode.DERPOutbox()
+        let peer = try #require(NodePublicKey(rawValue: [UInt8](repeating: 0x22, count: 32)))
+        outbox.push(contentsOf: (0..<40).map { TailnetNode.DERPDatagram(bytes: [UInt8($0)], peer: peer) })
+        let first = try #require(await outbox.nextBatch())
+        #expect(first.map(\.packet) == (0..<32).map { [UInt8($0)] })
+        let second = try #require(await outbox.nextBatch())
+        #expect(second.map(\.packet) == (32..<40).map { [UInt8($0)] })
+        let waiter = Task { await outbox.waitUntilClosed() }
+        outbox.close()
+        await waiter.value
+        #expect(await outbox.nextBatch() == nil)
+    }
+
     private static func expectInvalidConfiguration(containing text: String, _ configuration: NodeConfiguration, device: TunnelDevice) {
         do throws(NodeError) {
             _ = try TailnetNode(configuration: configuration, device: device)

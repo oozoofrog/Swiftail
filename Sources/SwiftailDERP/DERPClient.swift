@@ -34,7 +34,7 @@ public actor DERPClient {
 
     static let eventBufferLimit = 256
     static let eventBufferByteLimit = 1 << 20
-    static let queuedPacketLimit = 32
+    package static let queuedPacketLimit = 32
     static let maximumWriteBytes = 64 * 1024
     static let writeTimeout = Duration.seconds(5)
     static let tcpTimeout = Duration.milliseconds(1500)
@@ -55,6 +55,8 @@ public actor DERPClient {
     private var connection: DERPConnection?
     private(set) var queuedPackets: [(peer: NodePublicKey, packet: [UInt8])] = []
     private var writeSignal: AsyncStream<Void>.Continuation?
+    private var capacityWaiters: [(id: UInt64, continuation: CheckedContinuation<Void, Never>)] = []
+    private var nextCapacityWaiterID: UInt64 = 0
     private var writeStartedAt: ContinuousClock.Instant?
     private var lastReceive = ContinuousClock.now
     private var consecutiveFailures = 0
@@ -104,10 +106,57 @@ public actor DERPClient {
     }
 
     public func send(_ packet: [UInt8], to peer: NodePublicKey) {
+        enqueue(packet, to: peer)
+        writeSignal?.yield()
+    }
+
+    package func send(_ batch: [(peer: NodePublicKey, packet: [UInt8])]) async {
+        for (peer, packet) in batch {
+            while writeSignal != nil, queuedPackets.count == Self.queuedPacketLimit {
+                guard !Task.isCancelled else { return }
+                writeSignal?.yield()
+                await waitForCapacity()
+            }
+            enqueue(packet, to: peer)
+        }
+        writeSignal?.yield()
+    }
+
+    private func waitForCapacity() async {
+        let id = nextCapacityWaiterID
+        nextCapacityWaiterID &+= 1
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume()
+                } else {
+                    capacityWaiters.append((id, continuation))
+                }
+            }
+        } onCancel: {
+            Task { await self.cancelCapacityWait(id) }
+        }
+    }
+
+    private func cancelCapacityWait(_ id: UInt64) {
+        guard let index = capacityWaiters.firstIndex(where: { $0.id == id }) else { return }
+        capacityWaiters.remove(at: index).continuation.resume()
+    }
+
+    package nonisolated func takeQueuedEvents() -> [Event] {
+        eventQueue.takeAll()
+    }
+
+    private func enqueue(_ packet: [UInt8], to peer: NodePublicKey) {
         guard packet.count <= DERPConnection.maximumPacketSize else { return }
         if queuedPackets.count == Self.queuedPacketLimit { queuedPackets.removeFirst() }
         queuedPackets.append((peer, packet))
-        writeSignal?.yield()
+    }
+
+    private func resumeCapacityWaiters() {
+        let waiters = capacityWaiters
+        capacityWaiters = []
+        for waiter in waiters { waiter.continuation.resume() }
     }
 
     private func serveOneConnection() async -> Bool {
@@ -153,6 +202,7 @@ public actor DERPClient {
         opened.socket.close()
         signal.finish()
         writeSignal = nil
+        resumeCapacityWaiters()
         let receivedFrame = connection?.hasReceivedFrameAfterHandshake ?? false
         connection = nil
         eventQueue.push(.disconnected)
@@ -191,7 +241,12 @@ public actor DERPClient {
         for next in queuedPackets.prefix(count) {
             try? connection?.send(next.packet, to: next.peer)
         }
-        queuedPackets.removeFirst(count)
+        if count == queuedPackets.count {
+            queuedPackets.removeAll(keepingCapacity: true)
+        } else {
+            queuedPackets.removeFirst(count)
+        }
+        if count > 0 { resumeCapacityWaiters() }
         let bytes = connection?.takeOutboundBytes() ?? []
         return bytes.isEmpty ? nil : bytes
     }
@@ -249,6 +304,7 @@ extension DERPClient {
         )
 
         func push(_ event: Event) { queue.push(event) }
+        func takeAll() -> [Event] { queue.takeAll() }
         func finish() { queue.finish() }
         func next() async -> Event? { await queue.next() }
         func makeStream() -> AsyncStream<Event> { queue.makeStream() }
