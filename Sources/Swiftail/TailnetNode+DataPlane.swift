@@ -64,6 +64,7 @@ extension TailnetNode {
             socket?.enqueue(outgoingUDP)
             outgoingUDP.removeAll(keepingCapacity: true)
         }
+        flushDERP()
         rearmTimer()
     }
 
@@ -73,7 +74,15 @@ extension TailnetNode {
     }
 
     private var nextDeadline: ContinuousClock.Instant? {
-        engine?.nextDeadline.earlier(magicsock?.nextDeadline).earlier(netstack?.stack.nextDeadline)
+        Self.earliestDeadline(engine: &engine, magicsock: &magicsock, netstack: &netstack)
+    }
+
+    private static func earliestDeadline(
+        engine: inout TailnetEngine?, magicsock: inout Magicsock?, netstack: inout Netstack?
+    ) -> ContinuousClock.Instant? {
+        let magicsockDeadline = magicsock?.nextDeadline
+        let netstackDeadline = netstack?.stack.nextDeadline
+        return engine?.nextDeadline.earlier(magicsockDeadline).earlier(netstackDeadline)
     }
 
     func runTimer() async {

@@ -148,6 +148,7 @@ package extension Duration {
 }
 
 package extension Optional where Wrapped == ContinuousClock.Instant {
+    @inlinable
     func earlier(_ other: ContinuousClock.Instant?) -> ContinuousClock.Instant? {
         switch (self, other) {
         case (nil, let right): right

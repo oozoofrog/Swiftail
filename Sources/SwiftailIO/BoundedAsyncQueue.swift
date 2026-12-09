@@ -50,6 +50,22 @@ package final class BoundedAsyncQueue<Element: Sendable>: Sendable {
         waiter?.resume(returning: element)
     }
 
+    package func push(contentsOf elements: [Element]) {
+        let handed: [(waiter: CheckedContinuation<Element?, Never>, element: Element)] = state.withLock { state in
+            guard !state.isFinished else { return [] }
+            var handed: [(waiter: CheckedContinuation<Element?, Never>, element: Element)] = []
+            for element in elements {
+                if state.waiters.isEmpty {
+                    append(element, into: &state)
+                } else {
+                    handed.append((state.waiters.removeFirst().continuation, element))
+                }
+            }
+            return handed
+        }
+        for (waiter, element) in handed { waiter.resume(returning: element) }
+    }
+
     package func append(contentsOf elements: [Element]) -> Bool {
         state.withLock { state in
             guard !state.isFinished, !elements.isEmpty else { return false }

@@ -22,6 +22,24 @@ struct DERPFramingTests {
         #expect(connection.takeOutboundBytes() == expected)
     }
 
+    @Test("SendPacket encodes the same bytes as a generic frame for empty, small, and maximum-size packets")
+    func sendPacketMatchesGenericFrame() throws {
+        for size in [0, 1, 1_280, 65_536] {
+            var connection = try DERPFixtures.readyConnection()
+            let packet = (0..<size).map { UInt8(truncatingIfNeeded: $0) }
+            let peer = try DERPFixtures.nodeKey(0x33)
+            try connection.send(packet, to: peer)
+            #expect(connection.takeOutboundBytes() == DERPFixtures.Server.frame(0x04, peer.rawValue + packet))
+        }
+    }
+
+    @Test("A maximum-size SendPacket carries the big-endian length 65,568")
+    func sendPacketMaximumLength() throws {
+        var connection = try DERPFixtures.readyConnection()
+        try connection.send([UInt8](repeating: 0, count: 65_536), to: DERPFixtures.nodeKey(0x44))
+        #expect(Array(connection.takeOutboundBytes().prefix(5)) == [0x04, 0x00, 0x01, 0x00, 0x20])
+    }
+
     @Test("The first 32 bytes of RecvPacket are the sender's key and the rest is the packet. A key alone yields an empty packet")
     func recvPacket() throws {
         var connection = try DERPFixtures.readyConnection()
