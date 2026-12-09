@@ -73,7 +73,9 @@ extension FixedWidthInteger {
         (0..<(Self.bitWidth / 8)).map { UInt8(truncatingIfNeeded: self >> (8 * $0)) }
     }
 
-    func appendLittleEndian(to output: inout [UInt8]) { output.append(contentsOf: littleEndianBytes) }
+    func appendLittleEndian(to output: inout [UInt8]) {
+        for i in 0..<(Self.bitWidth / 8) { output.append(UInt8(truncatingIfNeeded: self >> (8 * i))) }
+    }
 
     func writeLittleEndian(to output: inout [UInt8], at offset: Int) {
         for i in 0..<(Self.bitWidth / 8) { output[offset + i] = UInt8(truncatingIfNeeded: self >> (8 * i)) }
