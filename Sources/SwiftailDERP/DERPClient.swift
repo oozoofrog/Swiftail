@@ -34,8 +34,8 @@ public actor DERPClient {
 
     static let eventBufferLimit = 256
     static let eventBufferByteLimit = 1 << 20
-    package static let queuedPacketLimit = 32
-    static let maximumWriteBytes = 64 * 1024
+    package static let queuedPacketLimit = 128
+    static let maximumWriteBytes = 256 * 1024
     static let writeTimeout = Duration.seconds(5)
     static let tcpTimeout = Duration.milliseconds(1500)
     static let readyTimeout = Duration.seconds(10)
@@ -238,6 +238,10 @@ public actor DERPClient {
 
     private func nextWrite() -> [UInt8]? {
         let count = Self.packetCountForNextWrite(queuedPackets.lazy.map(\.packet.count))
+        if count > 0 {
+            let totalBytes = queuedPackets.prefix(count).reduce(0) { $0 + DERPFrame.headerSize + DERPFrame.keySize + $1.packet.count }
+            connection?.reserveOutboundCapacity(totalBytes)
+        }
         for next in queuedPackets.prefix(count) {
             try? connection?.send(next.packet, to: next.peer)
         }

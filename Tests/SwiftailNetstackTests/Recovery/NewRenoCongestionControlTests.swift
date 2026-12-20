@@ -287,7 +287,7 @@ struct NewRenoCongestionControlTests {
         return scoreboard
     }
 
-    @Test("SACK connection: IsLost(SND.UNA) enters fast retransmit on the first duplicate ACK with cwnd = ssthresh + 3·SMSS")
+    @Test("SACK connection: IsLost(SND.UNA) enters fast retransmit on the first duplicate ACK with cwnd = ssthresh")
     func sackLossEntersOnFirstDuplicateACK() {
         var control = control()
         let sendNext = windowEnd
@@ -296,7 +296,7 @@ struct NewRenoCongestionControlTests {
             == .retransmitFirstUnacknowledgedSegment)
         #expect(control.isInFastRecovery)
         #expect(control.slowStartThreshold == 12_200)
-        #expect(control.congestionWindow == 12_200 + 3 * 1_220)
+        #expect(control.congestionWindow == 12_200)
         #expect(control.recover == sendNext)
     }
 

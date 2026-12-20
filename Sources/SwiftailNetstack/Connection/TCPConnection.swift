@@ -55,8 +55,11 @@ package struct TCPConnection: Sendable {
         }
     }
 
+    package static let defaultReceiveBufferCapacity = ReceiveBuffer.defaultCapacity
+    package static let defaultSendBufferCapacity = SendBuffer.defaultCapacity
+
     static let maximumTransmissionUnit = 1280
-    static let ownWindowShift = 3
+    static let ownWindowShift = 5
     static let maximumWindowShift = 14
     static let synchronizeWindow = min(Int(UInt16.max), ReceiveBuffer.defaultCapacity)
     static let unacceptedReceiveWindow = 16 * 1024
@@ -108,6 +111,14 @@ package struct TCPConnection: Sendable {
     var retransmissionEstimator = RTOEstimator()
     var congestionControl: NewRenoCongestionControl
     var sackScoreboard = SACKScoreboard()
+    var isInSACKRecovery = false
+    var retransmittedEnd: SequenceNumber
+    var sentSegments: [SentSegment] = []
+    var rackXmitTimestamp: ContinuousClock.Instant?
+    var rackEndSequence: SequenceNumber?
+    var rackReorderingSeen = false
+    var tlpInFlight = false
+    var tlpHighSequence: SequenceNumber?
     var retransmissionCount = 0
     var isFastRetransmitPending = false
     var isLimitedTransmitPending = false
@@ -124,6 +135,13 @@ package struct TCPConnection: Sendable {
     var zeroWindowProbeInterval = Duration.zero
     var keepaliveProbeCount = 0
     var challengeLimiter = ChallengeACKLimiter()
+
+    struct SentSegment: Sendable {
+        var start: SequenceNumber
+        var end: SequenceNumber
+        var sentAt: ContinuousClock.Instant
+        var isRetransmit: Bool
+    }
 
     struct RoundTripSample: Sendable {
         var start: SequenceNumber
@@ -159,8 +177,9 @@ package struct TCPConnection: Sendable {
         receiveBuffer = ReceiveBuffer(initialSequence: receiveNext)
         self.receiveWindowLimit = receiveWindowLimit
         advertisedWindowEnd = receiveNext.advanced(by: UInt32(min(Self.synchronizeWindow, receiveWindowLimit)))
+        retransmittedEnd = sendUnacknowledged
         congestionControl = NewRenoCongestionControl(
-            maximumSegmentSize: ownSize, initialSequenceNumber: initialSendSequence)
+            maximumSegmentSize: ownSize, initialSequenceNumber: initialSendSequence, usesCUBIC: true)
         synchronizeSentAt = now
         statistics = Statistics(openedAt: now)
     }
@@ -193,6 +212,12 @@ package struct TCPConnection: Sendable {
         timers.removeAll()
         roundTripSample = nil
         sackScoreboard.clear()
+        isInSACKRecovery = false
+        sentSegments.removeAll()
+        rackXmitTimestamp = nil
+        rackEndSequence = nil
+        tlpInFlight = false
+        tlpHighSequence = nil
         if reason != .finished {
             receiveBuffer = ReceiveBuffer(initialSequence: receiveBuffer.nextSequence)
         }

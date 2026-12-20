@@ -985,3 +985,28 @@ Measured with the opt-in release A/B harness (`Tests/SwiftailInteropTests/Netsta
 | 25 ms RTT, 5% loss 2 MiB (`swift-to-go`) | 0.06 MiB/s (34.24s); 64 RTOs (34 tail, 19 dupACK), 36 SACK-excluded | 0.10 MiB/s (20.81s); median 21 RTOs (8 tail, 1 dupACK), 0 SACK-excluded | 0.12 MiB/s (16.29s); `go-to-swift` 0.09 MiB/s (21.36s) |
 
 Same-day real-device Wi-Fi and cellular remeasurements after S2(b) + RFC 3042 remain unmeasured.
+
+### 0.1.5 Relay Throughput Upgrade and Release A/B Results (2026-12-20)
+
+Zero public API changes. Upgraded `SwiftailNetstack`, `SwiftailDERP`, `SwiftailIO`, `SwiftailLoopback`, and `TailnetNode` data plane:
+
+- **RFC 6675 `SetPipe`/`NextSeg` (Rules 1–3) + SR9 post-RTO skipping** (`SACKScoreboard.swift`, `TCPConnection+Receiving/+Sending/+Timers.swift`): full recovery retransmission of lost holes with initial unconditional step (4.3) retransmit, empty-scoreboard fallback, and SACK skipping during post-RTO go-back-N.
+- **RFC 9438 CUBIC + RFC 3465 ABC** (`TCPBuffers.swift`): `usesCUBIC: true` on live `TCPConnection` instances (`beta = 0.7`, `C = 0.4`, fast convergence, `2 * SMSS` slow-start ABC cap); default `false` preserved so `NewRenoCongestionControlTests` continues to cover pure NewReno.
+- **RFC 8985 RACK-TLP** (`TCPConnection+Sending/+Timers.swift`): non-zero-RTT `srtt > 0` RACK loss detection and `.lossProbe` timer gated by `sendWindow >= flight` and `!transmitNext.precedes(sendNext)` (with `if sendNext.precedes(end)` invariant protection).
+- **Buffers, Window Scale & Batching**: `ReceiveBuffer`/`SendBuffer` `256 KiB → 1 MiB`, `ownWindowShift` `3 → 5`, earlier `windowUpdateIsDue` (`min(cap/4, 128 KiB)`), `DERPClient.queuedPacketLimit` `32 → 128`, `maximumWriteBytes` `64 KiB → 256 KiB`, `TailnetNode.outboundDatagramLimit` `256 → 1024`, `outboundByteLimit` `1 MiB → 2 MiB`, `NetworkSocket.maximumReadSize` `64 KiB → 256 KiB`, `LoopbackBridge.chunkSize` `64 KiB → 256 KiB`, and `UTUNDevice` `BoundedAsyncQueue` + `writev` / `writeBatch` with batched `readTunnel` draining.
+
+Measured with `Tests/SwiftailInteropTests/NetstackBenchmarkTests.swift` (`SWIFTAIL_RUN_BENCHMARKS=1`, `-c release`, `SWIFTAIL_BENCH_RUNS=5`, all runs verified `bytes+sha256-ok`; host load averages 4.79–12.02 during the run):
+
+| Scenario (median of 5 interleaved runs, release) | `0.1.3` / `0.1.4` baseline | `0.1.5` (range) | Same-run `go-to-go` | Gain vs baseline |
+| --- | --- | --- | --- | --- |
+| Direct 100 MiB (`swift-to-go` / `go-to-swift` / `bidir`) | 100.09 / 96.70 / 106.12 MiB/s (`0.1.3`) | 85.65 / 97.08 / 99.85 MiB/s | 81.13 / 112.86 MiB/s | load 8.59 |
+| DERP-only 100 MiB `swift-to-go` | 38.01 MiB/s (`0.1.3` pre-batch) / 101.16 (`0.1.4`) | **77.72 MiB/s** (59.69–85.95, load 10.30) | 109.03 MiB/s | **2.04× vs `0.1.3`** |
+| DERP-only 100 MiB `go-to-swift` / `bidir` | — | 96.46 / 74.74 MiB/s | 109.03 MiB/s | — |
+| 25 ms RTT, 0% loss 10 MiB (`swift-to-go` / `go-to-swift`) | 6.91 / 4.86 MiB/s (`0.1.4`) | **20.14 / 22.22 MiB/s** | 2.19 MiB/s (max 30.12) | **2.91× / 4.57×** |
+| 60 ms RTT, 0% loss 10 MiB (`swift-to-go` / `go-to-swift`) | ~4.1 MiB/s (256 KiB BDP ceiling) | **8.44 / 9.74 MiB/s** | 15.24 MiB/s | **2.06× / 2.38×** |
+| 25 ms RTT, 1% loss 10 MiB (`swift-to-go`) | 0.27 MiB/s (`0.1.3` & `0.1.4`) | **0.50 MiB/s** (0.49–0.54, load 12.02) | 0.42 MiB/s (`go-to-swift` 0.45) | **1.85× vs `0.1.3`** (1.19× Go; 86% of ~0.58 MiB/s Mathis ceiling) |
+| 25 ms RTT, 5% loss 2 MiB (`swift-to-go`) | 0.06 MiB/s (`0.1.3`) / 0.08 (`0.1.4`) | **0.16 MiB/s** (0.14–0.16) | 0.10 MiB/s (`go-to-swift` 0.11) | **2.67× vs `0.1.3`** / **2.00× vs `0.1.4`** |
+| 60 ms RTT, 1% loss 10 MiB (`swift-to-go` / `go-to-swift`) | — | 0.22 / 0.20 MiB/s | 0.20 MiB/s | 1.10× Go |
+| `loopback-bridge-derp-tls` / `loopback-bridge-tls` (100 MiB) | — | 62.01 / 87.60 MiB/s | — | — |
+
+On `25 ms RTT, 1% loss`, `0.50 MiB/s` is below the raw `2.0×` (`0.54 MiB/s`) target relative to `0.1.3`, while outperforming Go gVisor (`0.42 MiB/s`) by +19% and reaching ~86% of the Mathis upper bound (~`0.58 MiB/s` for 1240 B MSS, 25 ms RTT, 1% random loss). RFC 9438 CUBIC `beta = 0.7` was kept unchanged to preserve fairness and spec compliance. In `RealisticRoundTripBaselineTests` (12 scenarios, 1 MiB, random 1% and burst `k=5/15/30` at 5/30/80 ms RTT), all 12 completed with `RTO=0`. Real-device 5G/Wi-Fi remeasurements remain unmeasured until app rollout.

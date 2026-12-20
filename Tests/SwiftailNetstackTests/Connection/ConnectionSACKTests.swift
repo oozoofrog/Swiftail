@@ -51,7 +51,7 @@ struct ConnectionSACKTests {
         var connection = opened.connection
         let syn = try #require(opened.outputs.segments.first)
         #expect(syn.sackPermitted)
-        #expect(syn.maximumSegmentSize == 1_240 && syn.windowScale == 3)
+        #expect(syn.maximumSegmentSize == 1_240 && syn.windowScale == 5)
         #expect(syn.ipPacket().map { $0.count } == 20 + 20 + 12, "12 bytes of options: MSS 4 + SACK-Permitted 4 + Window Scale 4")
         let retransmitted = try #require(connection.advance(to: start + .seconds(1)).segments.first)
         #expect(retransmitted == syn)

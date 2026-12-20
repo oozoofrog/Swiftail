@@ -91,6 +91,10 @@ public struct DERPConnection: Sendable {
         outbound.append(contentsOf: packet)
     }
 
+    package mutating func reserveOutboundCapacity(_ minimumCapacity: Int) {
+        outbound.reserveCapacity(outbound.count + minimumCapacity)
+    }
+
     public mutating func takeOutboundBytes() -> [UInt8] {
         pendingReplyBytes = 0
         defer { outbound = [] }

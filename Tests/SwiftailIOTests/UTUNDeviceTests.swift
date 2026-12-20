@@ -86,8 +86,19 @@ struct UTUNDeviceTests {
         var numbers: [UInt8] = []
         while numbers.count < 50, case .packet(let packet) = await Self.next(from: device) {
             numbers.append(packet[1])
+            for queued in device.takeQueuedPackets() { numbers.append(queued[1]) }
         }
         #expect(numbers == (0..<50).map(UInt8.init))
+    }
+
+    @Test("writeBatch sends multiple IPv4/IPv6 packets with frame headers via writev")
+    func writeBatchFramesAllPackets() throws {
+        let pair = try SocketPair()
+        defer { pair.closeAll() }
+        let device = try Self.device(on: pair.caller)
+        device.writeBatch([Self.ipv4Packet, [0x50, 1], Self.ipv6Packet])
+        #expect(pair.receive() == [0, 0, 0, 2] + Self.ipv4Packet)
+        #expect(pair.receive() == [0, 0, 0, 30] + Self.ipv6Packet)
     }
 
     @Test("Discards shorter-than-header and header-only reads, then keeps reading")

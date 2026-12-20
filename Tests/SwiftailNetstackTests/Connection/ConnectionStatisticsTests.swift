@@ -36,7 +36,7 @@ struct ConnectionStatisticsTests {
             == NewRenoCongestionControl.initialWindow(maximumSegmentSize: 1_240))
     }
 
-    @Test("One RTO at the tail: three segments in flight allow only two duplicate ACKs carrying SACK, so one segment is retransmitted by RTO")
+    @Test("Three segments in flight with the first lost: RFC 8985 TLP prompts a third SACK ACK and recovers via fast retransmit with zero RTOs")
     func retransmissionTimeout() throws {
         var pair = try ConnectionPair.established()
         dropFirstDataSegment(&pair)
@@ -46,12 +46,12 @@ struct ConnectionStatisticsTests {
         #expect(pair.read(.server) == data)
         let statistics = pair.client.statistics
         #expect(statistics.sentBytes == data.count)
-        #expect(statistics.retransmittedBytes == 1_240)
-        #expect(statistics.retransmissionTimeouts == 1)
-        #expect(statistics.retransmissionTimeoutsAtTail == 1)
-        #expect(statistics.fastRetransmits == 0)
-        #expect(statistics.duplicateAcknowledgments == 2)
-        #expect(statistics.acknowledgmentsWithSACK == 2)
+        #expect(statistics.retransmittedBytes == 2_480)
+        #expect(statistics.retransmissionTimeouts == 0)
+        #expect(statistics.retransmissionTimeoutsAtTail == 0)
+        #expect(statistics.fastRetransmits == 1)
+        #expect(statistics.duplicateAcknowledgments == 3)
+        #expect(statistics.acknowledgmentsWithSACK == 3)
         #expect(statistics.sackExcludedDuplicateAcknowledgments == 0)
         #expect(statistics.slowStartThresholdReductions == 1)
     }

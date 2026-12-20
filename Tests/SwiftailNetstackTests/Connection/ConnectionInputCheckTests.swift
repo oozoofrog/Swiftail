@@ -26,16 +26,17 @@ struct ConnectionInputCheckTests {
         peer.peerNext = next.advanced(by: 5)
 
         var zero = try ManualPeer.established(windowScale: 7)
-        for _ in 0..<(256 * 1024 / 1_024) {
+        let cap = ReceiveBuffer.defaultCapacity
+        for _ in 0..<(cap / 1_024) {
             zero.send(flags: [.ack], payload: patternBytes(count: 1_024))
         }
-        #expect(zero.connection.readableByteCount == 256 * 1024)
+        #expect(zero.connection.readableByteCount == cap)
         #expect(zero.receive(zero.segment(flags: [.ack])).isEmpty)
         #expect(zero.receive(zero.segment(sequence: zero.peerNext.advanced(by: 1), flags: [.ack])).segments.count == 1)
         let probe = zero.receive(zero.segment(flags: [.ack], payload: [9]))
         #expect(probe.segments.first?.window == 0)
         #expect(probe.segments.first?.acknowledgmentNumber == zero.peerNext)
-        #expect(zero.connection.readableByteCount == 256 * 1024)
+        #expect(zero.connection.readableByteCount == cap)
     }
 
     @Test("Trims bytes beyond the advertised right edge")
@@ -154,8 +155,8 @@ struct ConnectionInputCheckTests {
                 _ = synSent.advance(to: peer.now)
                 if let deadline = peer.connection.nextDeadline { #expect(deadline > peer.now) }
                 if let deadline = synSent.nextDeadline { #expect(deadline > peer.now) }
-                #expect(peer.connection.readableByteCount <= 256 * 1024)
-                #expect(peer.connection.unacknowledgedSendByteCount <= 256 * 1024)
+                #expect(peer.connection.readableByteCount <= ReceiveBuffer.defaultCapacity)
+                #expect(peer.connection.unacknowledgedSendByteCount <= SendBuffer.defaultCapacity)
             }
         }
     }

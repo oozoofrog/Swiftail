@@ -144,21 +144,21 @@ struct TailnetNodeDeviceTests {
         #expect(after.networkSettings?.mtu == 1280)
     }
 
-    @Test("The DERP send queue drops the oldest entries first above the limits of 256 entries and 1MiB, and ends on close")
+    @Test("The DERP send queue drops the oldest entries first above the limits of 1024 entries and 2MiB, and ends on close")
     func derpOutboxBounds() async throws {
         let outbox = TailnetNode.DERPOutbox()
         let peer = try #require(NodePublicKey(rawValue: [UInt8](repeating: 0x22, count: 32)))
-        for index in 0..<300 {
+        for index in 0..<1100 {
             outbox.push(TailnetNode.DERPDatagram(bytes: [UInt8(index & 0xFF)], peer: peer))
         }
-        #expect(outbox.backlog.count == 256)
-        #expect(await outbox.next()?.bytes == [UInt8(44)], "The oldest 44 entries were dropped")
+        #expect(outbox.backlog.count == 1024)
+        #expect(await outbox.next()?.bytes == [UInt8(76)], "The oldest 76 entries were dropped")
 
         let large = TailnetNode.DERPOutbox()
         for byte in UInt8(1)...3 {
-            large.push(TailnetNode.DERPDatagram(bytes: [UInt8](repeating: byte, count: 400_000), peer: peer))
+            large.push(TailnetNode.DERPDatagram(bytes: [UInt8](repeating: byte, count: 800_000), peer: peer))
         }
-        #expect(large.backlog.count == 2 && large.backlog.bytes == 800_000)
+        #expect(large.backlog.count == 2 && large.backlog.bytes == 1_600_000)
         #expect(await large.next()?.bytes.first == 2)
         large.close()
         #expect(await large.next() == nil)
@@ -166,15 +166,15 @@ struct TailnetNodeDeviceTests {
         #expect(large.backlog.count == 0, "Discards entries after closing")
     }
 
-    @Test("A DERP send batch holds at most 32 datagrams in order, and waitUntilClosed returns when the queue closes")
+    @Test("A DERP send batch holds at most 128 datagrams in order, and waitUntilClosed returns when the queue closes")
     func derpOutboxBatchesAreCapped() async throws {
         let outbox = TailnetNode.DERPOutbox()
         let peer = try #require(NodePublicKey(rawValue: [UInt8](repeating: 0x22, count: 32)))
-        outbox.push(contentsOf: (0..<40).map { TailnetNode.DERPDatagram(bytes: [UInt8($0)], peer: peer) })
+        outbox.push(contentsOf: (0..<136).map { TailnetNode.DERPDatagram(bytes: [UInt8($0)], peer: peer) })
         let first = try #require(await outbox.nextBatch())
-        #expect(first.map(\.packet) == (0..<32).map { [UInt8($0)] })
+        #expect(first.map(\.packet) == (0..<128).map { [UInt8($0)] })
         let second = try #require(await outbox.nextBatch())
-        #expect(second.map(\.packet) == (32..<40).map { [UInt8($0)] })
+        #expect(second.map(\.packet) == (128..<136).map { [UInt8($0)] })
         let waiter = Task { await outbox.waitUntilClosed() }
         outbox.close()
         await waiter.value

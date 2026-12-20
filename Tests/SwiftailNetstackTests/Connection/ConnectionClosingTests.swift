@@ -191,7 +191,7 @@ struct ConnectionClosingTests {
         let receiveNext = pair.client.receiveNext
         let stray = TCPSegment(
             source: ConnectionHosts.server, destination: ConnectionHosts.client,
-            sequenceNumber: receiveNext.advanced(by: 1_000_000), acknowledgmentNumber: pair.client.sendNext,
+            sequenceNumber: receiveNext.advanced(by: UInt32(TCPConnection.defaultReceiveBufferCapacity + 1_000)), acknowledgmentNumber: pair.client.sendNext,
             flags: [.ack], window: 100, payload: [1, 2, 3])
         #expect((pair.client.receive(stray, at: pair.now) + pair.client.advance(to: pair.now)).segments.count == 1)
         let reset = TCPSegment(

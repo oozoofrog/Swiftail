@@ -5,7 +5,7 @@ import Testing
 
 @Suite("Connection establishment")
 struct ConnectionOpeningTests {
-    @Test("Active open SYN: MSS 1240, Window Scale 3, unscaled window, ISS")
+    @Test("Active open SYN: MSS 1240, Window Scale 5, unscaled window, ISS")
     func activeSynchronize() throws {
         let (connection, outputs) = TCPConnection.connect(
             from: ConnectionHosts.client, to: ConnectionHosts.server, initialSequenceNumber: SequenceNumber(77),
@@ -15,7 +15,7 @@ struct ConnectionOpeningTests {
         #expect(syn.flags == [.syn])
         #expect(syn.sequenceNumber == SequenceNumber(77))
         #expect(syn.maximumSegmentSize == 1_240)
-        #expect(syn.windowScale == 3)
+        #expect(syn.windowScale == 5)
         #expect(syn.window == 65_535)
         #expect(connection.state == .synSent)
         #expect(try syn.roundTripped() == syn)
@@ -43,7 +43,7 @@ struct ConnectionOpeningTests {
         #expect(synAck.flags == [.syn, .ack])
         #expect(synAck.acknowledgmentNumber == SequenceNumber(1_001))
         #expect(synAck.sequenceNumber == SequenceNumber(900_000))
-        #expect(synAck.windowScale == 3)
+        #expect(synAck.windowScale == 5)
         #expect(synAck.maximumSegmentSize == 1_240)
         let finalACK = pair.clientSent[1].segment
         #expect(finalACK.flags == [.ack])
@@ -77,7 +77,7 @@ struct ConnectionOpeningTests {
             flags: [.syn], window: 1_000, maximumSegmentSize: 1_240, windowScale: 20)
         var (connection, outputs) = try TCPConnection.accept(syn, initialSequenceNumber: SequenceNumber(9), at: start)
         #expect(connection.sendWindow == 1_000)
-        #expect(outputs.segments.first?.windowScale == 3)
+        #expect(outputs.segments.first?.windowScale == 5)
         let ack = TCPSegment(
             source: ConnectionHosts.client, destination: ConnectionHosts.server, sequenceNumber: SequenceNumber(2),
             acknowledgmentNumber: SequenceNumber(10), flags: [.ack], window: 1)

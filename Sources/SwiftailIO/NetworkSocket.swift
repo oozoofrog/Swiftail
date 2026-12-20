@@ -3,7 +3,7 @@ import Network
 import Synchronization
 
 package final class NetworkSocket: Sendable {
-    private static let maximumReadSize = 64 << 10
+    private static let maximumReadSize = 256 << 10
 
     let connection: NWConnection
     private let closesOnCancel: Bool

@@ -145,6 +145,11 @@ package extension Duration {
         let total = secondNanos.partialValue.addingReportingOverflow(attoseconds / 1_000_000_000)
         return total.overflow ? .max : total.partialValue
     }
+
+    var timeIntervalSeconds: Double {
+        let (seconds, attoseconds) = components
+        return Double(seconds) + Double(attoseconds) / 1e18
+    }
 }
 
 package extension Optional where Wrapped == ContinuousClock.Instant {

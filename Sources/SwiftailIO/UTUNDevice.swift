@@ -1,5 +1,6 @@
 import Darwin
 import Dispatch
+import SwiftailBase
 import Synchronization
 
 package final class UTUNDevice: Sendable {
@@ -8,6 +9,7 @@ package final class UTUNDevice: Sendable {
     private static let headerLength = 4
     private static let maximumPacketLength = 65_535
     private static let bufferedPacketCount = 256
+    private static let bufferedByteLimit = 1 << 20
 
     private static let systemAddressFamily = sa_family_t(32)
     private static let controlProtocol: Int32 = 2
@@ -16,7 +18,7 @@ package final class UTUNDevice: Sendable {
     private struct Open {
         let descriptor: Int32
         let source: any DispatchSourceRead
-        let continuation: AsyncStream<[UInt8]>.Continuation
+        let received: BoundedAsyncQueue<[UInt8]>
     }
 
     private final class Reader: Sendable {
@@ -59,17 +61,21 @@ package final class UTUNDevice: Sendable {
             throw error
         }
 
-        let (stream, output) = AsyncStream<[UInt8]>.makeStream(bufferingPolicy: .bufferingNewest(Self.bufferedPacketCount))
-        packets = stream
+        let received = BoundedAsyncQueue<[UInt8]>(
+            countLimit: Self.bufferedPacketCount,
+            byteLimit: Self.bufferedByteLimit,
+            byteCount: \.count
+        )
+        packets = received.makeStream()
         self.mtu = mtu
         let reader = Reader()
         self.reader = reader
         let queue = DispatchQueue(label: "Swiftail.UTUNDevice")
         let source = DispatchSource.makeReadSource(fileDescriptor: copy, queue: queue)
-        state = Mutex(Open(descriptor: copy, source: source, continuation: output))
+        state = Mutex(Open(descriptor: copy, source: source, received: received))
         source.setEventHandler { [weak self] in
             onReadEvent?()
-            let failure = reader.buffer.withLock { Self.drain(copy, using: &$0, mtu: mtu, into: output) }
+            let failure = reader.buffer.withLock { Self.drain(copy, using: &$0, mtu: mtu, into: received) }
             if let failure { self?.close(readFailure: failure) }
         }
         source.setCancelHandler {
@@ -82,13 +88,28 @@ package final class UTUNDevice: Sendable {
         close()
     }
 
+    package func takeQueuedPackets() -> [[UInt8]] {
+        state.withLock { $0?.received }?.takeAll() ?? []
+    }
+
     package func write(_ ipPacket: [UInt8]) throws(SocketError) {
-        guard let frame = Self.frame(ipPacket) else { throw .sendFailed(errnoName(EAFNOSUPPORT)) }
+        guard let family = Self.addressFamily(of: ipPacket) else { throw .sendFailed(errnoName(EAFNOSUPPORT)) }
         let failure: Int32? = state.withLock { state in
             guard let state else { return EBADF }
-            return Self.writeOne(frame, descriptor: state.descriptor)
+            return Self.writeOne(ipPacket, family: family, descriptor: state.descriptor)
         }
         if let failure { throw .sendFailed(errnoName(failure)) }
+    }
+
+    package func writeBatch(_ ipPackets: [[UInt8]]) {
+        guard !ipPackets.isEmpty else { return }
+        state.withLock { state in
+            guard let state else { return }
+            for packet in ipPackets {
+                guard let family = Self.addressFamily(of: packet) else { continue }
+                _ = Self.writeOne(packet, family: family, descriptor: state.descriptor)
+            }
+        }
     }
 
     package func close() {
@@ -102,7 +123,7 @@ package final class UTUNDevice: Sendable {
             state = nil
             return opened
         }
-        opened?.continuation.finish()
+        opened?.received.finish()
         opened?.source.cancel()
     }
 
@@ -111,14 +132,17 @@ package final class UTUNDevice: Sendable {
     }
 
     static func frame(_ ipPacket: [UInt8]) -> [UInt8]? {
+        guard let family = addressFamily(of: ipPacket) else { return nil }
+        return [0, 0, 0, family] + ipPacket
+    }
+
+    private static func addressFamily(of ipPacket: [UInt8]) -> UInt8? {
         guard let first = ipPacket.first else { return nil }
-        let family: Int32
         switch first >> 4 {
-        case 4: family = AF_INET
-        case 6: family = AF_INET6
+        case 4: return UInt8(AF_INET)
+        case 6: return UInt8(AF_INET6)
         default: return nil
         }
-        return [0, 0, 0, UInt8(family)] + ipPacket
     }
 
     static func ipPacket(inFrame frame: ArraySlice<UInt8>) -> [UInt8]? {
@@ -163,13 +187,13 @@ package final class UTUNDevice: Sendable {
         _ descriptor: Int32,
         using buffer: inout [UInt8],
         mtu: Int,
-        into output: AsyncStream<[UInt8]>.Continuation
+        into output: BoundedAsyncQueue<[UInt8]>
     ) -> SocketError? {
         while true {
             switch readOne(descriptor, into: &buffer) {
             case .frame(let count):
                 if let packet = ipPacket(inFrame: buffer[..<count]), packet.count <= mtu {
-                    output.yield(packet)
+                    output.push(packet)
                 }
             case .failed(EINTR):
                 continue
@@ -192,9 +216,23 @@ package final class UTUNDevice: Sendable {
         return count == 0 ? .failed(0) : .frame(count: count)
     }
 
-    private static func writeOne(_ frame: [UInt8], descriptor: Int32) -> Int32? {
-        let written = frame.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress, $0.count) }
+    private static func writeOne(_ ipPacket: [UInt8], family: UInt8, descriptor: Int32) -> Int32? {
+        var header: (UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, family)
+        let expected = headerLength + ipPacket.count
+        let written = withUnsafeBytes(of: &header) { headerRaw in
+            ipPacket.withUnsafeBytes { payloadRaw in
+                var vectors = (
+                    iovec(iov_base: UnsafeMutableRawPointer(mutating: headerRaw.baseAddress), iov_len: headerLength),
+                    iovec(iov_base: UnsafeMutableRawPointer(mutating: payloadRaw.baseAddress), iov_len: ipPacket.count)
+                )
+                return withUnsafePointer(to: &vectors) {
+                    $0.withMemoryRebound(to: iovec.self, capacity: 2) {
+                        Darwin.writev(descriptor, $0, 2)
+                    }
+                }
+            }
+        }
         if written < 0 { return errno }
-        return written == frame.count ? nil : EMSGSIZE
+        return written == expected ? nil : EMSGSIZE
     }
 }

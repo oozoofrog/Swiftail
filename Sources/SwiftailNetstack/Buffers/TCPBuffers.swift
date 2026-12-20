@@ -1,3 +1,6 @@
+import Foundation
+import SwiftailBase
+
 struct ByteRing: Sendable {
     private static let minimumAllocation = 4096
 
@@ -55,7 +58,7 @@ struct ByteRing: Sendable {
 }
 
 struct ReceiveBuffer: Sendable {
-    static let defaultCapacity = 256 * 1024
+    static let defaultCapacity = 1024 * 1024
     static let maximumOutOfOrderRanges = 32
 
     private struct Extent: Sendable {
@@ -167,7 +170,7 @@ struct ReceiveBuffer: Sendable {
 }
 
 struct SendBuffer: Sendable {
-    static let defaultCapacity = 256 * 1024
+    static let defaultCapacity = 1024 * 1024
 
     private var ring: ByteRing
 
@@ -216,12 +219,16 @@ struct RTOEstimator: Sendable, Equatable {
 
     private(set) var smoothedRoundTripTime: Duration?
     private(set) var roundTripTimeVariation = Duration.zero
+    private(set) var minimumRoundTripTime: Duration?
     private(set) var retransmissionTimeout = RTOEstimator.initialTimeout
 
     private var synTimerHasExpired = false
 
     mutating func recordSample(_ sample: Duration) {
         let measured = min(max(sample, .zero), Self.maximumTimeout)
+        if measured > .zero {
+            minimumRoundTripTime = minimumRoundTripTime.map { min($0, measured) } ?? measured
+        }
         if let smoothed = smoothedRoundTripTime {
             let deviation = smoothed > measured ? smoothed - measured : measured - smoothed
             roundTripTimeVariation = (roundTripTimeVariation * 3 + deviation) / 4
@@ -259,8 +266,12 @@ struct NewRenoCongestionControl: Sendable, Equatable {
     static let maximumWindow = 1 << 30
     static let duplicateACKThreshold = 3
     private static let maximumSegmentSizeRange = 1...65_535
+    private static let cubicBeta = 0.7
+    private static let cubicC = 0.4
+    private static let cubicAlpha = 3.0 * (1.0 - 0.7) / (1.0 + 0.7)
 
     let maximumSegmentSize: Int
+    let usesCUBIC: Bool
     private(set) var congestionWindow: Int
     private(set) var slowStartThreshold = NewRenoCongestionControl.maximumWindow
     private(set) var duplicateACKCount = 0
@@ -269,11 +280,19 @@ struct NewRenoCongestionControl: Sendable, Equatable {
 
     private var lastTimeoutSegment: SequenceNumber?
     private var limitedTransmitByteCount = 0
+    private var bytesAcknowledged = 0
+    private var cubicEpochStart: ContinuousClock.Instant?
+    private var cubicWMax = 0.0
+    private var cubicWLastMax = 0.0
+    private var cubicOriginPoint = 0.0
+    private var cubicK = 0.0
+    private var cubicWEst = 0.0
     private let initialWindow: Int
 
-    init(maximumSegmentSize: Int, initialSequenceNumber: SequenceNumber) {
+    init(maximumSegmentSize: Int, initialSequenceNumber: SequenceNumber, usesCUBIC: Bool = false) {
         let size = Self.clamped(maximumSegmentSize)
         self.maximumSegmentSize = size
+        self.usesCUBIC = usesCUBIC
         initialWindow = Self.initialWindow(maximumSegmentSize: size)
         congestionWindow = initialWindow
         recover = initialSequenceNumber
@@ -292,7 +311,10 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         max(0, min(congestionWindow, max(0, peerWindow)) - max(0, flightSize))
     }
 
-    mutating func acknowledgeNewData(bytes: Int, ackNumber: SequenceNumber, sendNext: SequenceNumber) -> Instruction {
+    mutating func acknowledgeNewData(
+        bytes: Int, ackNumber: SequenceNumber, sendNext: SequenceNumber,
+        at now: ContinuousClock.Instant? = nil, minRTT: Duration? = nil, sackRecovery: Bool = false
+    ) -> Instruction {
         guard bytes > 0 else { return .none }
         duplicateACKCount = 0
         limitedTransmitByteCount = 0
@@ -300,16 +322,29 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         var instruction = Instruction.none
         if isInFastRecovery {
             if ackNumber.precedes(recover) {
-                congestionWindow = max(maximumSegmentSize, congestionWindow - bytes)
-                if bytes >= maximumSegmentSize { grow(by: maximumSegmentSize) }
+                if !sackRecovery {
+                    congestionWindow = max(maximumSegmentSize, congestionWindow - bytes)
+                    if bytes >= maximumSegmentSize { grow(by: maximumSegmentSize) }
+                }
                 instruction = .retransmitFirstUnacknowledgedSegment
             } else {
                 let flightSize = Self.flightSize(from: ackNumber, to: sendNext)
-                congestionWindow = min(slowStartThreshold, max(flightSize, maximumSegmentSize) + maximumSegmentSize)
+                if sackRecovery {
+                    congestionWindow = min(slowStartThreshold, max(congestionWindow, max(flightSize, maximumSegmentSize)))
+                } else {
+                    congestionWindow = min(slowStartThreshold, max(flightSize, maximumSegmentSize) + maximumSegmentSize)
+                }
                 isInFastRecovery = false
+                if usesCUBIC {
+                    cubicEpochStart = nil
+                    bytesAcknowledged = 0
+                }
             }
         } else if congestionWindow < slowStartThreshold {
-            grow(by: min(bytes, maximumSegmentSize))
+            let cap = usesCUBIC ? 2 * maximumSegmentSize : maximumSegmentSize
+            grow(by: min(bytes, cap))
+        } else if usesCUBIC, let now {
+            growCUBIC(bytes: bytes, at: now, minRTT: minRTT)
         } else {
             grow(by: max(1, maximumSegmentSize * maximumSegmentSize / congestionWindow))
         }
@@ -320,15 +355,20 @@ struct NewRenoCongestionControl: Sendable, Equatable {
     }
 
     mutating func receiveDuplicateACK(
-        ackNumber: SequenceNumber, sendNext: SequenceNumber, sackScoreboard: SACKScoreboard? = nil
+        ackNumber: SequenceNumber, sendNext: SequenceNumber, sackScoreboard: SACKScoreboard? = nil,
+        forceLoss: Bool = false
     ) -> Instruction {
         if duplicateACKCount < Int.max { duplicateACKCount += 1 }
         if isInFastRecovery {
-            grow(by: maximumSegmentSize)
+            if !(sackScoreboard.map { !$0.ranges.isEmpty } ?? false) {
+                grow(by: maximumSegmentSize)
+            }
             return .none
         }
         let detectsLoss: Bool
-        if let sackScoreboard {
+        if forceLoss {
+            detectsLoss = recover.precedesOrEquals(ackNumber)
+        } else if let sackScoreboard {
             detectsLoss = recover.precedesOrEquals(ackNumber)
                 && (duplicateACKCount >= Self.duplicateACKThreshold
                     || sackScoreboard.isFirstUnacknowledgedLost(smss: maximumSegmentSize))
@@ -338,16 +378,30 @@ struct NewRenoCongestionControl: Sendable, Equatable {
         guard detectsLoss else { return .none }
         let flightSize = Self.flightSize(from: ackNumber, to: sendNext) - limitedTransmitByteCount
         slowStartThreshold = lossThreshold(flightSize: flightSize)
+        if usesCUBIC { recordCUBICLoss(flightSize: flightSize) }
         limitedTransmitByteCount = 0
         recover = sendNext
-        congestionWindow = min(slowStartThreshold + 3 * maximumSegmentSize, Self.maximumWindow)
+        let hasSACK = sackScoreboard.map { !$0.ranges.isEmpty } ?? false
+        if hasSACK {
+            congestionWindow = max(slowStartThreshold, maximumSegmentSize)
+        } else {
+            congestionWindow = min(slowStartThreshold + 3 * maximumSegmentSize, Self.maximumWindow)
+        }
         isInFastRecovery = true
         return .retransmitFirstUnacknowledgedSegment
     }
 
     mutating func retransmissionTimerExpired(sendUnacknowledged: SequenceNumber, sendNext: SequenceNumber) {
         if lastTimeoutSegment != sendUnacknowledged {
-            slowStartThreshold = lossThreshold(flightSize: Self.flightSize(from: sendUnacknowledged, to: sendNext))
+            let flight = Self.flightSize(from: sendUnacknowledged, to: sendNext)
+            slowStartThreshold = lossThreshold(flightSize: flight)
+            if usesCUBIC {
+                cubicWMax = 0
+                cubicWLastMax = 0
+                cubicEpochStart = nil
+                cubicWEst = 0
+                bytesAcknowledged = 0
+            }
         }
         lastTimeoutSegment = sendUnacknowledged
         congestionWindow = maximumSegmentSize
@@ -364,11 +418,72 @@ struct NewRenoCongestionControl: Sendable, Equatable {
     mutating func restartAfterIdle(idleDuration: Duration, retransmissionTimeout: Duration) {
         if idleDuration > retransmissionTimeout {
             congestionWindow = min(initialWindow, congestionWindow)
+            if usesCUBIC {
+                cubicEpochStart = nil
+                bytesAcknowledged = 0
+            }
+        }
+    }
+
+    private mutating func recordCUBICLoss(flightSize: Int) {
+        let current = max(Double(flightSize), Double(congestionWindow)) / Double(maximumSegmentSize)
+        cubicWMax = current
+        if cubicWMax < cubicWLastMax {
+            cubicWLastMax = cubicWMax
+            cubicWMax *= 0.85
+        } else {
+            cubicWLastMax = cubicWMax
+        }
+        cubicEpochStart = nil
+        bytesAcknowledged = 0
+    }
+
+    private mutating func growCUBIC(bytes: Int, at now: ContinuousClock.Instant, minRTT: Duration?) {
+        let mss = Double(maximumSegmentSize)
+        let cwndSegs = Double(congestionWindow) / mss
+        let epoch: ContinuousClock.Instant
+        if let existing = cubicEpochStart {
+            epoch = existing
+        } else {
+            epoch = now
+            cubicEpochStart = now
+            cubicWEst = cwndSegs
+            if cwndSegs < cubicWMax {
+                cubicOriginPoint = cubicWMax
+                cubicK = cbrt((cubicWMax - cwndSegs) / Self.cubicC)
+            } else {
+                cubicOriginPoint = cwndSegs
+                cubicK = 0
+            }
+        }
+        let rttSeconds = max(0.001, minRTT?.timeIntervalSeconds ?? 0.025)
+        let t = max(0.0, epoch.duration(to: now).timeIntervalSeconds) + rttSeconds
+        let delta = t - cubicK
+        let wCubic = Self.cubicC * delta * delta * delta + cubicOriginPoint
+        cubicWEst += Self.cubicAlpha * (Double(bytes) / Double(max(congestionWindow, maximumSegmentSize)))
+        bytesAcknowledged += bytes
+        if wCubic < cubicWEst {
+            let targetBytes = Int((cubicWEst * mss).rounded(.down))
+            if targetBytes > congestionWindow {
+                grow(by: targetBytes - congestionWindow)
+            } else {
+                let renoIncrement = Int((Double(bytes) * mss / Double(max(congestionWindow, maximumSegmentSize))).rounded(.down))
+                if renoIncrement > 0 { grow(by: renoIncrement) }
+                else if bytesAcknowledged >= congestionWindow {
+                    bytesAcknowledged -= congestionWindow
+                    grow(by: maximumSegmentSize)
+                }
+            }
+        } else {
+            let target = min(wCubic, cwndSegs * 1.5)
+            let increment = Int(((target - cwndSegs) / max(cwndSegs, 1.0) * Double(bytes)).rounded(.down))
+            grow(by: max(1, increment))
         }
     }
 
     private func lossThreshold(flightSize: Int) -> Int {
-        max(flightSize / 2, 2 * maximumSegmentSize)
+        let factor = usesCUBIC ? Double(flightSize) * Self.cubicBeta : Double(flightSize / 2)
+        return max(Int(factor), 2 * maximumSegmentSize)
     }
 
     private mutating func grow(by increment: Int) {

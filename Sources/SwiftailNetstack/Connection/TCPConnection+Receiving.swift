@@ -8,11 +8,18 @@ extension TCPConnection {
             receiveSynchronized(segment, at: now, into: &outputs)
             if isFastRetransmitPending {
                 isFastRetransmitPending = false
-                if state != .closed { retransmitFirstUnacknowledgedSegment(at: now, into: &outputs) }
+                if state != .closed {
+                    if isInSACKRecovery {
+                        retransmitFirstLostSegmentForSACK(at: now, into: &outputs)
+                    } else {
+                        retransmitFirstUnacknowledgedSegment(at: now, into: &outputs)
+                    }
+                }
             }
             refreshKeepalive(at: now)
         }
         transmit(at: now, into: &outputs)
+        updateLossProbeTimer(at: now)
         flushAcknowledgment(at: now, into: &outputs)
         return outputs
     }
@@ -128,8 +135,14 @@ extension TCPConnection {
             && sackScoreboard.update(
                 with: segment.sackBlocks, sendUnacknowledged: sendUnacknowledged, sendNext: sendNext,
                 dataEnd: dataSendNext)
+        if isInSACKRecovery, hasOutstandingData, sackScoreboard.ranges.isEmpty {
+            isInSACKRecovery = false
+            isFastRetransmitPending = true
+        }
         if hasOutstandingData, hasNewSACKInformation || meetsDuplicateDefinition {
-            receiveDuplicateAcknowledgment(ack, carriesNewSACKInformation: hasNewSACKInformation)
+            if hasNewSACKInformation { updateRACKFromSACK(at: now) }
+            receiveDuplicateAcknowledgment(
+                ack, carriesNewSACKInformation: hasNewSACKInformation, at: now)
         } else if isAtSendUnacknowledged, hasOutstandingData, !segment.sackBlocks.isEmpty {
             statistics.sackExcludedDuplicateAcknowledgments += 1
             hasDuplicateAcknowledgmentSignal = true
@@ -154,16 +167,32 @@ extension TCPConnection {
         return true
     }
 
-    private mutating func receiveDuplicateAcknowledgment(_ ack: SequenceNumber, carriesNewSACKInformation: Bool) {
+    private mutating func receiveDuplicateAcknowledgment(
+        _ ack: SequenceNumber, carriesNewSACKInformation: Bool, at now: ContinuousClock.Instant
+    ) {
         statistics.duplicateAcknowledgments += 1
         hasDuplicateAcknowledgmentSignal = true
+        let forceRACK = !congestionControl.isInFastRecovery && peerPermitsSACK && carriesNewSACKInformation
+            && isFirstUnacknowledgedRACKLost(at: now)
+        let wasInRecovery = congestionControl.isInFastRecovery
         let threshold = congestionControl.slowStartThreshold
         let instruction = congestionControl.receiveDuplicateACK(
-            ackNumber: ack, sendNext: sendNext, sackScoreboard: peerPermitsSACK ? sackScoreboard : nil)
+            ackNumber: ack, sendNext: sendNext, sackScoreboard: peerPermitsSACK ? sackScoreboard : nil,
+            forceLoss: forceRACK)
         if instruction == .retransmitFirstUnacknowledgedSegment {
             isFastRetransmitPending = true
             statistics.fastRetransmits += 1
             if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
+            if !wasInRecovery {
+                tlpInFlight = false
+                tlpHighSequence = nil
+                timers[.lossProbe] = nil
+                if peerPermitsSACK, !sackScoreboard.ranges.isEmpty {
+                    isInSACKRecovery = true
+                    retransmittedEnd = sendUnacknowledged
+                    transmitNext = sendNext
+                }
+            }
         } else if congestionControl.permitsLimitedTransmit, !peerPermitsSACK || carriesNewSACKInformation {
             isLimitedTransmitPending = true
         }
@@ -171,24 +200,44 @@ extension TCPConnection {
 
     mutating func acknowledge(upTo ack: SequenceNumber, at now: ContinuousClock.Instant, into outputs: inout [Output]) {
         let acknowledgedCount = Int(ack.distance(from: sendUnacknowledged))
+        advanceRACKForCumulativeAck(upTo: ack)
         sackScoreboard.advance(by: acknowledgedCount)
         let finAcked = finRequested && ack == finSequence.advanced(by: 1)
         let released = sendBuffer.acknowledge(upTo: finAcked ? finSequence : ack)
         sendUnacknowledged = ack
         if transmitNext.precedes(ack) { transmitNext = ack }
+        if retransmittedEnd.precedes(ack) { retransmittedEnd = ack }
+        if let tlpHigh = tlpHighSequence, tlpHigh.precedesOrEquals(ack) {
+            tlpInFlight = false
+            tlpHighSequence = nil
+        }
         retransmissionCount = 0
         hasDuplicateAcknowledgmentSignal = false
         if let sample = roundTripSample, sample.end.precedesOrEquals(ack) {
             retransmissionEstimator.recordSample(now - sample.sentAt)
             roundTripSample = nil
         }
+        let wasInSACKRecovery = isInSACKRecovery
         let instruction = congestionControl.acknowledgeNewData(
-            bytes: acknowledgedCount, ackNumber: ack, sendNext: sendNext)
+            bytes: acknowledgedCount, ackNumber: ack, sendNext: sendNext,
+            at: now, minRTT: retransmissionEstimator.minimumRoundTripTime, sackRecovery: wasInSACKRecovery)
         timers[.retransmission] = hasOutstandingData ? now + retransmissionTimeout : nil
+        if !hasOutstandingData {
+            timers[.lossProbe] = nil
+            tlpInFlight = false
+            tlpHighSequence = nil
+        }
         if instruction == .retransmitFirstUnacknowledgedSegment {
-            isFastRetransmitPending = true
-            statistics.partialAcknowledgmentRetransmits += 1
+            if wasInSACKRecovery {
+                statistics.partialAcknowledgmentRetransmits += 1
+            } else {
+                isFastRetransmitPending = true
+                statistics.partialAcknowledgmentRetransmits += 1
+            }
         } else if !congestionControl.isInFastRecovery {
+            if wasInSACKRecovery {
+                isInSACKRecovery = false
+            }
             statistics.maximumCongestionWindow = max(
                 statistics.maximumCongestionWindow, congestionControl.congestionWindow)
         }
@@ -263,6 +312,11 @@ extension TCPConnection {
         timeWaitEnteredAt = now
         roundTripSample = nil
         sackScoreboard.clear()
+        isInSACKRecovery = false
+        sentSegments.removeAll()
+        tlpInFlight = false
+        tlpHighSequence = nil
+        timers[.lossProbe] = nil
     }
 
     mutating func refreshKeepalive(at now: ContinuousClock.Instant) {

@@ -107,13 +107,21 @@ struct ConnectionDataTests {
     @Test("Retransmits from SND.UNA when RTO expires (200ms, then doubles)")
     func retransmissionTimeout() throws {
         var pair = try ConnectionPair.established()
-        var dropped = false
-        pair.drop = { side, segment in
-            guard side == .client, !segment.payload.isEmpty, !dropped else { return false }
-            dropped = true
-            return true
-        }
         let sentAt = pair.now
+        var droppedFirst = false
+        var seen3481 = 0
+        pair.drop = { side, segment in
+            guard side == .client, !segment.payload.isEmpty else { return false }
+            if !droppedFirst, segment.sequenceNumber == SequenceNumber(1_001) {
+                droppedFirst = true
+                return true
+            }
+            if segment.sequenceNumber == SequenceNumber(3_481) {
+                seen3481 += 1
+                if seen3481 == 2 { return true }
+            }
+            return false
+        }
         let data = patternBytes(count: 3 * 1_240)
         _ = pair.write(data, from: .client)
         try pair.deliver()
@@ -141,7 +149,7 @@ struct ConnectionDataTests {
         let copies = pair.clientSent.filter { $0.segment.sequenceNumber == SequenceNumber(1_001) && !$0.segment.payload.isEmpty }
         #expect(copies.count == 2)
         #expect(copies.allSatisfy { $0.at == copies[0].at })
-        #expect(pair.client.congestionWindow == 2 * 1_240)
+        #expect(pair.client.congestionWindow == Int(Double(8 * 1_240) * 0.7))
     }
 
     @Test("An ACK with a changed window is not a duplicate ACK (RFC 5681 2). With the same window, the third triggers fast retransmit")
@@ -167,10 +175,10 @@ struct ConnectionDataTests {
     @Test("Karn: ACKs for retransmitted segments do not provide RTT samples, so the backed-off RTO remains")
     func karn() throws {
         var pair = try ConnectionPair.established()
-        var dropped = false
+        var dropped = 0
         pair.drop = { side, segment in
-            guard side == .client, !segment.payload.isEmpty, !dropped else { return false }
-            dropped = true
+            guard side == .client, !segment.payload.isEmpty, dropped < 2 else { return false }
+            dropped += 1
             return true
         }
         #expect(pair.client.retransmissionTimeout == .milliseconds(200))
@@ -189,7 +197,7 @@ struct ConnectionDataTests {
         _ = pair.write(patternBytes(count: 100), from: .client)
         try pair.run(for: .seconds(1_000))
         let dataSegments = pair.clientSent.filter { !$0.segment.payload.isEmpty }
-        #expect(dataSegments.count == 16)
+        #expect(dataSegments.count == 17) // 1 initial + 1 TLP probe + 15 RTO retransmissions
         #expect(pair.clientEvents.last == .closed(.timedOut))
         let lastRetransmission = try #require(dataSegments.last).at - start
         #expect(lastRetransmission == .milliseconds(804_600))
@@ -214,9 +222,9 @@ struct ConnectionDataTests {
         try pair.deliver()
         try pair.run(for: .milliseconds(100))
         #expect(pair.serverEvents.filter { $0 == .readable }.count == 1)
-        let big = patternBytes(count: 300 * 1024)
+        let big = patternBytes(count: SendBuffer.defaultCapacity + 44 * 1024)
         let accepted = pair.write(big, from: .client)
-        #expect(accepted == 256 * 1024)
+        #expect(accepted == SendBuffer.defaultCapacity)
         #expect(!pair.clientEvents.contains(.writable))
         try pair.run(for: .milliseconds(100))
         #expect(pair.clientEvents.contains(.writable))

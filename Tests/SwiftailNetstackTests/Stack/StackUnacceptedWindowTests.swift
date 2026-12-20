@@ -99,7 +99,9 @@ struct StackUnacceptedWindowTests {
         var sent = pair.write(upload, to: clientID, from: .client)
         try pair.run(for: .seconds(2))
         let queued = try #require(pair.server.listeners[listener]?.queue.first)
-        #expect(pair.server.connection(queued)?.readableByteCount == Self.unacceptedWindow)
+        let queuedReadable = try #require(pair.server.connection(queued)?.readableByteCount)
+        let windowStep = 1 << TCPConnection.ownWindowShift
+        #expect(((Self.unacceptedWindow - 2 * windowStep)...Self.unacceptedWindow).contains(queuedReadable))
 
         let popped = pair.server.accept(from: listener, at: pair.now)
         let accepted = try #require(popped)

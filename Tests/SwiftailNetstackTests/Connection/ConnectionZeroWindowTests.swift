@@ -131,7 +131,7 @@ struct ConnectionZeroWindowTests {
 
     private func fillReceiveWindow(_ peer: inout ManualPeer) -> [UInt8] {
         var sent: [UInt8] = []
-        for index in 0..<(256 * 1024 / 1_024) {
+        for index in 0..<(ReceiveBuffer.defaultCapacity / 1_024) {
             let chunk = patternBytes(count: 1_024, seed: UInt8(truncatingIfNeeded: index))
             sent += chunk
             peer.send(flags: [.ack], payload: chunk)
@@ -144,7 +144,7 @@ struct ConnectionZeroWindowTests {
     func bareFinOnZeroWindow() throws {
         var peer = try ManualPeer.established(windowScale: 7)
         let sent = fillReceiveWindow(&peer)
-        #expect(peer.connection.readableByteCount == 256 * 1024)
+        #expect(peer.connection.readableByteCount == ReceiveBuffer.defaultCapacity)
         let outputs = peer.send(flags: [.fin, .ack])
         #expect(outputs.events == [.endOfStream])
         #expect(outputs.segments.map(\.acknowledgmentNumber) == [peer.peerNext])

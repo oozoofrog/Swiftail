@@ -89,14 +89,16 @@ struct DERPClientTests {
         }
     }
 
-    @Test("A batch always includes the first packet and adds more until the combined packet frames would exceed 64KiB")
+    @Test("A batch always includes the first packet and adds more until the combined packet frames would exceed 256KiB")
     func packetsPerWrite() {
         let frameOverhead = DERPFrame.headerSize + DERPFrame.keySize
         #expect(DERPClient.packetCountForNextWrite([]) == 0)
-        #expect(DERPClient.packetCountForNextWrite(Array(repeating: 1_400, count: DERPClient.queuedPacketLimit)) == 32)
+        #expect(DERPClient.packetCountForNextWrite(Array(repeating: 1_400, count: DERPClient.queuedPacketLimit)) == DERPClient.queuedPacketLimit)
         let largest = DERPConnection.maximumPacketSize
-        #expect(DERPClient.packetCountForNextWrite([largest, largest, 1]) == 1)
-        #expect(DERPClient.packetCountForNextWrite([1, largest]) == 1)
+        let fit = DERPClient.maximumWriteBytes / (largest + frameOverhead)
+        #expect(DERPClient.packetCountForNextWrite(Array(repeating: largest, count: fit + 1)) == fit)
+        #expect(DERPClient.packetCountForNextWrite([DERPClient.maximumWriteBytes, 1]) == 1)
+        #expect(DERPClient.packetCountForNextWrite([1, DERPClient.maximumWriteBytes]) == 1)
         let half = DERPClient.maximumWriteBytes / 2 - frameOverhead
         #expect(DERPClient.packetCountForNextWrite([half, half, 0]) == 2)
         #expect(DERPClient.packetCountForNextWrite([half, half + 1]) == 1)
@@ -243,11 +245,11 @@ struct DERPClientTests {
     func batchWhileDisconnectedKeepsNewest() async throws {
         let client = try Self.client(port: 9, writeTimeout: .seconds(5))
         let peer = try DERPFixtures.nodeKey(7)
-        var batch = (0..<40).map { (peer: peer, packet: Self.indexed($0, size: 8)) }
+        var batch = (0..<200).map { (peer: peer, packet: Self.indexed($0, size: 8)) }
         batch.append((peer: peer, packet: [UInt8](repeating: 0, count: DERPConnection.maximumPacketSize + 1)))
         await client.send(batch)
         let held = await client.queuedPackets.map { $0.packet.prefix(4).reduce(0) { $0 << 8 | Int($1) } }
-        #expect(held == Array((40 - DERPClient.queuedPacketLimit)..<40))
+        #expect(held == Array((batch.count - 1 - DERPClient.queuedPacketLimit)..<(batch.count - 1)))
     }
 
     @Test("takeQueuedEvents returns every queued event in order, with connected ahead of the packets that followed it")

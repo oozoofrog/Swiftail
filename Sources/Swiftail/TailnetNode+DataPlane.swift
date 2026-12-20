@@ -64,6 +64,10 @@ extension TailnetNode {
             socket?.enqueue(outgoingUDP)
             outgoingUDP.removeAll(keepingCapacity: true)
         }
+        if !outgoingUTUN.isEmpty {
+            tunnel?.writeBatch(outgoingUTUN)
+            outgoingUTUN.removeAll(keepingCapacity: true)
+        }
         flushDERP()
         rearmTimer()
     }

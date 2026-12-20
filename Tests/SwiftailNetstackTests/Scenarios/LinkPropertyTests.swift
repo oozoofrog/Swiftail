@@ -70,21 +70,23 @@ struct LinkPropertyTests {
     func unreadReceiverAppliesBackpressure() throws {
         var link = try LinkSimulator(seed: 53)
         try link.open()
-        let bytes = scenarioBytes(786_432)
+        let cap = TCPConnection.defaultReceiveBufferCapacity
+        let bytes = scenarioBytes(cap * 3)
         var accepted = 0
         try link.run(for: .seconds(10), application: { link in
             if try link.connection(.client).writableByteCount > 0, accepted < bytes.count {
                 accepted += try link.write(bytes[accepted...], from: .client)
             }
         }, until: { link in
-            link.connections[1]?.readableByteCount == 262_144
+            ((cap - 64)...cap).contains(link.connections[1]?.readableByteCount ?? -1)
                 && link.connections[0]?.writableByteCount == 0
                 && link.connections[0]?.sendWindow == 0
         })
-        #expect(accepted == 524_288)
+        let stalledReadable = try link.connection(.server).readableByteCount
+        #expect(accepted == stalledReadable + TCPConnection.defaultSendBufferCapacity)
         try link.advance(by: .seconds(3))
-        #expect(try link.connection(.server).readableByteCount == 262_144)
-        #expect(try link.connection(.client).unacknowledgedSendByteCount == 262_144)
+        #expect(try link.connection(.server).readableByteCount == stalledReadable)
+        #expect(try link.connection(.client).unacknowledgedSendByteCount == TCPConnection.defaultSendBufferCapacity)
         var received = 0
         try link.run(for: .seconds(60), application: { link in
             while case let chunk = try link.read(from: .server), !chunk.isEmpty {

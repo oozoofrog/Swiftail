@@ -25,16 +25,85 @@ struct NetstackBenchmarkTests {
         }
     }
 
-    @Test("DERP only: 100MiB one-way Swift→Go and Go→Go, interleaved")
+    @Test("DERP only: 100MiB Swift→Go, Go→Swift, Swift↔Go, and Go→Go, interleaved")
     func derpOneWay() async throws {
         let settings = try BenchSettings()
         try await withBenchGate(impaired: false, neverDirectUDP: true) { gate in
             let fqdn = try await netstackPrepare(gate, relayed: true)
             try await benchConfirmPaths(gate, .relayed, fqdn: fqdn)
             var report = BenchReport(scenario: "derp", settings: settings)
-            try await report.run(gate, arms: [.swiftToGo, .goToGo], size: Self.large)
+            try await report.run(gate, arms: [.swiftToGo, .goToSwift, .swiftGoBidirectional, .goToGo], size: Self.large)
             try await benchConfirmPaths(gate, .relayed, fqdn: fqdn)
             report.summarize()
+        }
+    }
+
+    @Test("60ms RTT with 0% and 1% loss through the same UDP impairment proxy: one-way Swift→Go, Go→Swift, Go→Go, interleaved")
+    func impairedLoss60msRTT() async throws {
+        let settings = try BenchSettings()
+        try await withBenchGate(impaired: true, neverDirectUDP: false) { gate in
+            let fqdn = try await netstackPrepare(gate)
+            try await benchConfirmPaths(gate, .proxied, fqdn: fqdn)
+            let cases: [(loss: Double, size: UInt64)] = [
+                (0.0, settings.impairedBytes),
+                (0.01, settings.loss1Bytes),
+            ]
+            for entry in cases {
+                let impairment = BenchImpairment(loss: entry.loss, oneWayDelayMs: 30.0)
+                var report = BenchReport(scenario: "impaired-rtt60ms-loss\(Int(entry.loss * 100))pct", settings: settings)
+                try await report.run(gate, arms: [.swiftToGo, .goToSwift, .goToGo], size: entry.size, impairment: impairment)
+                try await benchConfirmPaths(gate, .proxied, fqdn: fqdn)
+                report.summarize()
+            }
+        }
+    }
+
+    @Test("LoopbackBridge over DERP only: one-way TLS download from the Swift .inProcess node through LoopbackBridge to a Go tsnet peer")
+    func loopbackBridgeDERP() async throws {
+        let settings = try BenchSettings()
+        let length = settings.bridgeBytes
+        let seed: UInt64 = 0x4252_4448
+        let expected = IPAContent(seed: seed).digest(offset: 0, length: length)
+        try await withHostGate { gate in
+            _ = try await gate.tool.command(.init(cmd: "setNeverDirectUDP", enabled: true), expecting: "neverDirectUDP")
+            let fqdn = try await netstackPrepare(gate.gate, relayed: true)
+            try await benchConfirmPaths(gate.gate, .relayed, fqdn: fqdn)
+            let manager = try gate.makeManager(transport: gate.makeTransport())
+            let (task, certificate, _) = try await runManager(manager)
+            let bridge = LoopbackBridge(node: gate.node)
+            let sessions = HostSessions()
+            let server = try await MinimalHTTPServer.start(.tls, certificate: certificate, label: "bench-derp", bridge: bridge, sessions: sessions,
+                                                           domain: HostGate.fqdn, ipaSeed: seed, ipaLength: length)
+            let acceptor = BridgeAcceptor(listener: try await gate.node.listen(port: 443), bridge: bridge, port: server.port)
+            do {
+                _ = try await gate.http("go-peer-a", path: "/sessions", method: "POST")
+                let token = try requireValue(sessions.issued.last, "POST /sessions issued no token").token
+                let warmup = min(length, 8_388_608)
+                let warm = try await gate.http("go-peer-a", path: "/ipa?token=\(token)", range: "bytes=0-\(warmup - 1)", timeout: 600)
+                try #require(warm.status == 206 && warm.bodyLength == warmup)
+                var report = BenchReport(scenario: "loopback-bridge-derp-tls", settings: settings)
+                report.environment()
+                for run in 1...settings.bridgeRuns {
+                    let probe = try await BenchProbe.start(gate.tool)
+                    let started = ContinuousClock.now
+                    let response = try await gate.http("go-peer-a", path: "/ipa?token=\(token)", timeout: 3_600)
+                    let seconds = started.duration(to: .now).netstackSeconds
+                    let verified = response.status == 200 && response.bodyLength == length && response.bodySHA256 == expected
+                    let sample = try await probe.finish(gate.tool, bytes: length, seconds: seconds, verified: verified,
+                                                        detail: "goElapsedMs=\(response.elapsedMs ?? -1)")
+                    report.record(.bridgeDownload, run: run, sample)
+                    try #require(verified, "DERP LoopbackBridge download: status \(response.status ?? 0), \(response.bodyLength ?? 0) of \(length) bytes, SHA-256 match \(response.bodySHA256 == expected)")
+                }
+                report.summarize()
+            } catch {
+                await acceptor.close()
+                server.close()
+                await stopManager(task)
+                throw error
+            }
+            await acceptor.close()
+            server.close()
+            await stopManager(task)
         }
     }
 

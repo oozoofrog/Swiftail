@@ -20,7 +20,7 @@ struct NetstackBoundaryTests {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
-            let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
+            let writer = Task { () async throws in try await pair.client.write(Support.pattern(3 << 20)) }
             try await Support.waitUntil("read and write are waiting") {
                 let reading = await node.isReading(pair.client), writing = await node.isWriting(pair.client)
                 return reading && writing
@@ -37,7 +37,7 @@ struct NetstackBoundaryTests {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
-            let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
+            let writer = Task { () async throws in try await pair.client.write(Support.pattern(3 << 20)) }
             try await Support.waitUntil("read and write are waiting") {
                 let reading = await node.isReading(pair.client), writing = await node.isWriting(pair.client)
                 return reading && writing
@@ -118,7 +118,7 @@ struct NetstackBoundaryTests {
     func finishWritingWakesWaitingWrite() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
-            let upload = Support.pattern(1 << 20, seed: 9)
+            let upload = Support.pattern(3 << 20, seed: 9)
             let writer = Task { () async throws in try await pair.client.write(upload) }
             try await Support.waitUntil("write is waiting") { await node.isWriting(pair.client) }
             try await pair.client.finishWriting()

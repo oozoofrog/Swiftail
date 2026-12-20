@@ -305,10 +305,10 @@ struct LinkSimulator {
 
     private func checkInvariants() throws {
         for connection in connections.compactMap({ $0 }) {
-            guard (0...262_144).contains(connection.readableByteCount),
-                  (0...262_144).contains(connection.unacknowledgedSendByteCount),
-                  connection.writableByteCount + connection.unacknowledgedSendByteCount == 262_144 else {
-                throw Failure.invariant(seed: seed, detail: "256KiB buffer limit")
+            guard (0...TCPConnection.defaultReceiveBufferCapacity).contains(connection.readableByteCount),
+                  (0...TCPConnection.defaultSendBufferCapacity).contains(connection.unacknowledgedSendByteCount),
+                  connection.writableByteCount + connection.unacknowledgedSendByteCount == TCPConnection.defaultSendBufferCapacity else {
+                throw Failure.invariant(seed: seed, detail: "Buffer limit")
             }
             if connection.state == .closed, connection.nextDeadline != nil {
                 throw Failure.invariant(seed: seed, detail: "Timer retained in CLOSED")

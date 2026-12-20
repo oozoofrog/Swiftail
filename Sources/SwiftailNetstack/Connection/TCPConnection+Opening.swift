@@ -104,8 +104,16 @@ extension TCPConnection {
         }
         retransmissionEstimator.handshakeCompleted()
         retransmissionCount = 0
+        retransmittedEnd = sendUnacknowledged
+        isInSACKRecovery = false
+        sentSegments.removeAll()
+        rackXmitTimestamp = nil
+        rackEndSequence = nil
+        rackReorderingSeen = false
+        tlpInFlight = false
+        tlpHighSequence = nil
         congestionControl = NewRenoCongestionControl(
-            maximumSegmentSize: sendMaximumSegmentSize, initialSequenceNumber: initialSendSequence)
+            maximumSegmentSize: sendMaximumSegmentSize, initialSequenceNumber: initialSendSequence, usesCUBIC: true)
         statistics.maximumCongestionWindow = congestionControl.congestionWindow
         timers[.retransmission] = nil
         timers[.keepalive] = now + Self.keepaliveIdle

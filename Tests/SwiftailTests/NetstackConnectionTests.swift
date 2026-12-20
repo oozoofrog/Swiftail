@@ -94,7 +94,7 @@ struct NetstackConnectionTests {
     func cancelledWriteResetsConnection() async throws {
         try await Support.withRunningNode(try Support.netmap()) { node in
             let pair = try await Support.connectedPair(node)
-            let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
+            let writer = Task { () async throws in try await pair.client.write(Support.pattern(3 << 20)) }
             try await Support.waitUntil("write is waiting") { await node.isWriting(pair.client) }
             writer.cancel()
             #expect(await Support.error { try await writer.value } == .cancelled)
@@ -118,7 +118,7 @@ struct NetstackConnectionTests {
             try await Support.waitUntil("read is waiting") { await node.isReading(pair.server) }
             #expect(await Support.error { try await pair.server.read() } == .concurrentUse)
 
-            let writer = Task { () async throws in try await pair.server.write(Support.pattern(1 << 20)) }
+            let writer = Task { () async throws in try await pair.server.write(Support.pattern(3 << 20)) }
             try await Support.waitUntil("write is waiting") { await node.isWriting(pair.server) }
             #expect(await Support.error { try await pair.server.write([1]) } == .concurrentUse)
 
@@ -157,7 +157,7 @@ struct NetstackConnectionTests {
 
             let pair = try await Support.connectedPair(node)
             let reader = Task { () async throws -> [UInt8]? in try await pair.client.read() }
-            let writer = Task { () async throws in try await pair.client.write(Support.pattern(1 << 20)) }
+            let writer = Task { () async throws in try await pair.client.write(Support.pattern(3 << 20)) }
             let other = try await node.listen(port: 9_001)
             let accepter = Task { () async -> TailnetConnection? in
                 var connections = other.makeAsyncIterator()

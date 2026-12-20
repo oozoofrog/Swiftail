@@ -20,7 +20,7 @@ public final class LoopbackBridge: Sendable {
     private enum LoopbackEnding { case close, reset }
 
     private let forwarding = Mutex(0)
-    private static let chunkSize = 65_536
+    private static let chunkSize = 262_144
     private static let connectTimeout = Duration.seconds(5)
     private static let connectAttempts = 3
 

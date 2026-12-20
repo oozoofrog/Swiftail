@@ -8,10 +8,11 @@ struct ConnectionFlowControlTests {
     @Test("If the receiver does not read, the sender stalls at 256KiB and resumes when the receiver reads")
     func receiverBackpressure() throws {
         var pair = try ConnectionPair.established()
-        let data = patternBytes(count: 600 * 1024)
+        let data = patternBytes(count: ReceiveBuffer.defaultCapacity + 344 * 1024)
         var offset = pair.write(data, from: .client)
         try pair.run(for: .seconds(2))
-        #expect(pair.server.readableByteCount == 256 * 1024)
+        let windowStep = 1 << TCPConnection.ownWindowShift
+        #expect(((ReceiveBuffer.defaultCapacity - 2 * windowStep)...ReceiveBuffer.defaultCapacity).contains(pair.server.readableByteCount))
         #expect(pair.client.sendWindow == 0)
         #expect(pair.client.state == .established)
         var received: [UInt8] = []
@@ -87,7 +88,7 @@ struct ConnectionFlowControlTests {
     @Test("Receiver SWS avoidance: sends a window update ACK only after reading opens at least one MSS of space")
     func receiverSillyWindowAvoidance() throws {
         var peer = try ManualPeer.established(windowScale: 7)
-        for _ in 0..<(256 * 1024 / 1_024) {
+        for _ in 0..<(ReceiveBuffer.defaultCapacity / 1_024) {
             peer.send(flags: [.ack], payload: patternBytes(count: 1_024))
         }
         _ = peer.advance(by: .milliseconds(40))
@@ -99,7 +100,7 @@ struct ConnectionFlowControlTests {
         let (second, update) = peer.connection.read(upTo: 300, at: peer.now)
         #expect(second.count == 300)
         let segment = try #require(update.segments.first)
-        #expect(segment.window == 162)
+        #expect(Int(segment.window) << TCPConnection.ownWindowShift == (1_300 >> TCPConnection.ownWindowShift) << TCPConnection.ownWindowShift)
         #expect(segment.acknowledgmentNumber == peer.peerNext)
     }
 
@@ -114,8 +115,9 @@ struct ConnectionFlowControlTests {
 
     @Test("Window update: reading does not send a pure ACK if the advertised remaining window exceeds half the buffer (just above the boundary)")
     func noWindowUpdateWhileRemainingWindowAboveHalf() throws {
-        var peer = try Self.peer(holding: 127 * 1_024)
-        #expect(peer.connection.advertisedWindowEnd.distance(from: peer.connection.receiveNext) == 129 * 1_024)
+        let half = ReceiveBuffer.defaultCapacity / 2
+        var peer = try Self.peer(holding: half - 1_024)
+        #expect(peer.connection.advertisedWindowEnd.distance(from: peer.connection.receiveNext) == half + 1_024)
         let (bytes, outputs) = peer.connection.read(upTo: 64 * 1_024, at: peer.now)
         #expect(bytes.count == 64 * 1_024)
         #expect(outputs.segments.isEmpty)
@@ -123,13 +125,15 @@ struct ConnectionFlowControlTests {
         let acknowledgment = peer.send(flags: [.ack], payload: patternBytes(count: 1_240)).segments
         #expect(acknowledgment.count == 1)
         #expect(acknowledgment.first?.acknowledgmentNumber == peer.peerNext)
-        let held = 127 * 1_024 - 64 * 1_024 + 2_480
-        #expect(acknowledgment.first.map { Int($0.window) << 3 } == ((256 * 1_024 - held) >> 3) << 3)
+        let held = half - 1_024 - 64 * 1_024 + 2_480
+        let shift = TCPConnection.ownWindowShift
+        #expect(acknowledgment.first.map { Int($0.window) << shift } == ((ReceiveBuffer.defaultCapacity - held) >> shift) << shift)
     }
 
     @Test("Window update: when the advertised remaining window is at most half the buffer, sends a pure ACK as soon as reading reaches the threshold (just below the boundary)")
     func windowUpdateWhenRemainingWindowAtMostHalf() throws {
-        var peer = try Self.peer(holding: 129 * 1_024)
+        let half = ReceiveBuffer.defaultCapacity / 2
+        var peer = try Self.peer(holding: half + 1_024)
         let (small, quiet) = peer.connection.read(upTo: 1_000, at: peer.now)
         #expect(small.count == 1_000)
         #expect(quiet.segments.isEmpty)
@@ -138,12 +142,14 @@ struct ConnectionFlowControlTests {
         let segment = try #require(update.segments.first)
         #expect(segment.payload.isEmpty)
         #expect(segment.acknowledgmentNumber == peer.peerNext)
-        #expect(Int(segment.window) << 3 == ((256 * 1_024 - (129 * 1_024 - 2_000)) >> 3) << 3)
+        let shift = TCPConnection.ownWindowShift
+        #expect(Int(segment.window) << shift == ((ReceiveBuffer.defaultCapacity - (half + 1_024 - 2_000)) >> shift) << shift)
     }
 
     @Test("Reading opens the window even with a gap, so the connection does not get stuck at a window that scales down to 0")
     func windowOpensWhileReceiveGap() throws {
-        var peer = try Self.peer(holding: 255 * 1_024)
+        let cap = ReceiveBuffer.defaultCapacity
+        var peer = try Self.peer(holding: cap - 1_024)
         peer.send(flags: [.ack], payload: patternBytes(count: 1_022))
         let base = peer.peerNext
         let ahead = peer.segment(sequence: base.advanced(by: 1), flags: [.ack], payload: [7])
@@ -151,8 +157,8 @@ struct ConnectionFlowControlTests {
         #expect(duplicate.acknowledgmentNumber == base)
         #expect(duplicate.window == 0)
 
-        let (bytes, outputs) = peer.connection.read(upTo: 256 * 1_024, at: peer.now)
-        #expect(bytes.count == 256 * 1_024 - 2)
+        let (bytes, outputs) = peer.connection.read(upTo: cap, at: peer.now)
+        #expect(bytes.count == cap - 2)
         let update = try #require(outputs.segments.first)
         #expect(update.payload.isEmpty)
         #expect(update.acknowledgmentNumber == base)

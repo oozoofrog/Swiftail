@@ -1,6 +1,6 @@
 # Swiftail AI Reference
 
-Source-verified reference for integrating the Swiftail Swift package (`https://github.com/oozoofrog/Swiftail.git`, pre-1.0 `0.1.4`).
+Source-verified reference for integrating the Swiftail Swift package (`https://github.com/oozoofrog/Swiftail.git`, pre-1.0 `0.1.5`).
 
 ## 1. Requirements & Installation
 
@@ -12,11 +12,11 @@ Source-verified reference for integrating the Swiftail Swift package (`https://g
 ```swift
 // Package.swift
 dependencies: [
-    .package(url: "https://github.com/oozoofrog/Swiftail.git", .upToNextMinor(from: "0.1.4"))
+    .package(url: "https://github.com/oozoofrog/Swiftail.git", .upToNextMinor(from: "0.1.5"))
 ]
 ```
 
-Use `.upToNextMinor(from: "0.1.4")` while pre-1.0: patch releases preserve API compatibility, minor releases may break it.
+Use `.upToNextMinor(from: "0.1.5")` while pre-1.0: patch releases preserve API compatibility, minor releases may break it.
 
 ## 2. Products & Imports
 

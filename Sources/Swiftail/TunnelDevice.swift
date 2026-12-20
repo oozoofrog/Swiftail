@@ -26,8 +26,7 @@ public enum TunnelDevice: Sendable {
 }
 
 extension TailnetNode {
-    func deliverFromDevice(_ ipPacket: [UInt8]) {
-        let now = ContinuousClock.now
+    func deliverFromDevice(_ ipPacket: [UInt8], at now: ContinuousClock.Instant = .now) {
         process(engine?.send(ipPacket, at: now) ?? [], at: now)
     }
 
@@ -38,13 +37,19 @@ extension TailnetNode {
         case .inProcess:
             deliverToNetstack(ipPacket)
         case .utun:
-            _ = try? tunnel?.write(ipPacket)
+            outgoingUTUN.append(ipPacket)
         }
     }
 
     func readTunnel(_ tunnel: UTUNDevice) async -> NodeError? {
         for await packet in tunnel.packets {
-            deliverFromDevice(packet)
+            let now = ContinuousClock.now
+            beginProcessing()
+            deliverFromDevice(packet, at: now)
+            for queued in tunnel.takeQueuedPackets() {
+                deliverFromDevice(queued, at: now)
+            }
+            endProcessing(at: now)
         }
         guard let failure = tunnel.readFailure else { return nil }
         Self.log.error("utun read ended: \(failure.message, privacy: .public)")

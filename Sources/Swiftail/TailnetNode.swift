@@ -25,8 +25,8 @@ struct StreamChannel<Element: Sendable>: Sendable {
 public actor TailnetNode {
     static let eventBufferLimit = 64
     static let inboundPacketLimit = 256
-    static let outboundDatagramLimit = 256
-    static let outboundByteLimit = 1 << 20
+    static let outboundDatagramLimit = 1024
+    static let outboundByteLimit = 2 << 20
 
     static let log = Logger(subsystem: "Swiftail", category: "node")
 
@@ -69,6 +69,7 @@ public actor TailnetNode {
     var blockedUDPPorts: Set<UInt16> = []
     var outgoingUDP: [DatagramSocket.OutgoingDatagram] = []
     var outgoingDERP: [Int64: [DERPDatagram]] = [:]
+    var outgoingUTUN: [[UInt8]] = []
     var pathEventTally = PathEventTally()
 
     var defaultInterface: NWInterface?

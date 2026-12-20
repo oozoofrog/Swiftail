@@ -6,7 +6,7 @@ struct ConnectionInputScenarioTests {
     @Test("Ignores out-of-window RST, challenges another in-window RST, and resets on an exact RST", arguments: [0, 1, 2])
     func resetValidation(_ position: Int) throws {
         var peer = try ScriptedTCPPeer()
-        let sequence = peer.peerStart.advanced(by: position == 0 ? 1_000_000 : position == 1 ? 1 : 0)
+        let sequence = peer.peerStart.advanced(by: position == 0 ? UInt32(TCPConnection.defaultReceiveBufferCapacity + 1_000) : position == 1 ? 1 : 0)
         let output = peer.receive(peer.segment(sequence: sequence, flags: .rst))
         if position == 2 {
             #expect(peer.connection.state == .closed)
@@ -145,30 +145,31 @@ struct ConnectionInputScenarioTests {
     @Test("Four receive window cases and right-edge trimming")
     func segmentAcceptabilityAndRightClipping() throws {
         var peer = try ScriptedTCPPeer()
-        let edge = peer.peerStart.advanced(by: 262_144)
+        let cap = TCPConnection.defaultReceiveBufferCapacity
+        let edge = peer.peerStart.advanced(by: UInt32(cap))
         let outside = peer.receive(peer.segment(sequence: edge, payload: [9]))
         #expect(outside.scenarioSegments.first?.acknowledgmentNumber == peer.peerStart)
         #expect(peer.connection.readableByteCount == 0)
         _ = peer.receive(peer.segment(sequence: edge.advanced(by: UInt32.max), payload: [7, 8]))
-        let prefix = [UInt8](repeating: 1, count: 262_143)
+        let prefix = [UInt8](repeating: 1, count: cap - 1)
         for offset in stride(from: 0, to: prefix.count, by: 1240) {
             _ = peer.receive(peer.segment(sequence: peer.peerStart.advanced(by: UInt32(offset)),
                                          payload: Array(prefix[offset..<min(offset + 1240, prefix.count)])))
         }
-        let read = peer.connection.read(upTo: 262_144, at: peer.now).bytes
+        let read = peer.connection.read(upTo: cap, at: peer.now).bytes
         #expect(read == prefix + [7])
 
         peer = try ScriptedTCPPeer()
         _ = peer.receive(peer.segment())
         #expect(peer.connection.state == .established)
         var offset = 0
-        while offset < 262_144 {
-            let count = min(1240, 262_144 - offset)
+        while offset < cap {
+            let count = min(1240, cap - offset)
             _ = peer.receive(peer.segment(sequence: peer.peerStart.advanced(by: UInt32(offset)),
                                          payload: [UInt8](repeating: 1, count: count)))
             offset += count
         }
-        #expect(peer.connection.readableByteCount == 262_144)
+        #expect(peer.connection.readableByteCount == cap)
         let receiveNext = peer.connection.receiveNext
         #expect(peer.receive(peer.segment(sequence: receiveNext)).scenarioSegments.isEmpty)
         let dataAtZero = peer.receive(peer.segment(sequence: receiveNext, payload: [8]))
@@ -234,7 +235,7 @@ struct ConnectionInputScenarioTests {
         for index in 0..<10_000 {
             _ = peer.receive(peer.segment(sequence: peer.peerStart.advanced(by: UInt32(index)), payload: [UInt8(truncatingIfNeeded: index)]))
             received += peer.connection.read(upTo: 10_000, at: peer.now).bytes
-            #expect(peer.connection.readableByteCount <= 262_144)
+            #expect(peer.connection.readableByteCount <= TCPConnection.defaultReceiveBufferCapacity)
         }
         #expect(received == (0..<10_000).map { UInt8(truncatingIfNeeded: $0) })
     }
@@ -251,7 +252,7 @@ struct ConnectionInputScenarioTests {
             let kind = index % 4
             let offset = UInt32(truncatingIfNeeded: state >> 32) % 1000 + 1
             let segment = TCPSegment(source: server.localEndpoint, destination: client.localEndpoint,
-                                     sequenceNumber: client.receiveNext.advanced(by: kind == 0 ? 1_000_000 + offset : offset),
+                                     sequenceNumber: client.receiveNext.advanced(by: kind == 0 ? UInt32(TCPConnection.defaultReceiveBufferCapacity + 1_000) + offset : offset),
                                      acknowledgmentNumber: kind == 3 ? client.sendNext.advanced(by: offset) : client.sendUnacknowledged,
                                      flags: kind == 1 ? .rst : kind == 2 ? .syn : .ack,
                                      window: UInt16(truncatingIfNeeded: state), payload: kind == 0 || kind == 3 ? [99] : [])

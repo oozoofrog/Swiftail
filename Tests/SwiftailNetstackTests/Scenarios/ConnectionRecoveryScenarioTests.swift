@@ -31,25 +31,41 @@ struct ConnectionRecoveryScenarioTests {
         #expect(try link.connection(.client).nextDeadline == nil)
     }
 
-    @Test("Loss of the first data or the window's last segment retransmits at the 200ms RTO after ACK progress", arguments: [1, 10])
+    @Test("Loss of the first data or the window's last segment (including its TLP probe) retransmits at the 200ms RTO after ACK progress", arguments: [1, 10])
     func dataAndTailLoss(_ segmentCount: Int) throws {
         var link = try LinkSimulator(seed: 120 + UInt64(segmentCount))
         try link.open()
         let start = link.elapsed
         let first = try link.connection(.client).sendNext
         let lostSequence = first.advanced(by: UInt32((segmentCount - 1) * 1240))
-        link.policies[0].rules = [.init(matches: { !$0.payload.isEmpty && $0.sequenceNumber == lostSequence })]
+        link.policies[0].rules = [.init(occurrences: [1, 2], matches: { !$0.payload.isEmpty && $0.sequenceNumber == lostSequence })]
         let bytes = scenarioBytes(segmentCount * 1240)
         #expect(try link.write(bytes[...], from: .client) == bytes.count)
         try link.run(for: .seconds(2), until: { $0.connections[0]?.unacknowledgedSendByteCount == 0 })
         let lost = link.transmissions.filter { $0.side == .client && $0.segment.sequenceNumber == lostSequence && !$0.segment.payload.isEmpty }
-        #expect(lost.count == 2)
+        #expect(lost.count == 3)
         let retransmission = try #require(lost.last)
         let timerStart = segmentCount == 1 ? start : start + .milliseconds(42)
         #expect(retransmission.time - timerStart == .milliseconds(200))
         #expect(link.elapsed - start == .milliseconds(segmentCount == 1 ? 242 : 284))
         #expect(try link.read(from: .server).elementsEqual(bytes))
         print("Recovery data segments=\(segmentCount), seed=\(link.seed): retransmit=\(retransmission.time - start), ACK=\(link.elapsed - start)")
+    }
+
+    @Test("Single tail segment loss recovers via RFC 8985 TLP in under 100ms with zero RTOs")
+    func tailLossProbeRecovery() throws {
+        var link = try LinkSimulator(seed: 125)
+        try link.open()
+        let start = link.elapsed
+        let first = try link.connection(.client).sendNext
+        let lostSequence = first.advanced(by: UInt32(9 * 1240))
+        link.policies[0].rules = [.init(occurrences: [1], matches: { !$0.payload.isEmpty && $0.sequenceNumber == lostSequence })]
+        let bytes = scenarioBytes(10 * 1240)
+        #expect(try link.write(bytes[...], from: .client) == bytes.count)
+        try link.run(for: .seconds(2), until: { $0.connections[0]?.unacknowledgedSendByteCount == 0 })
+        #expect(try link.connection(.client).statistics.retransmissionTimeouts == 0)
+        #expect(link.elapsed - start < .milliseconds(100))
+        #expect(try link.read(from: .server).elementsEqual(bytes))
     }
 
     @Test("Recovers from loss of FIN or its ACK with a retransmission at 200ms and an immediate ACK", arguments: [false, true])
@@ -93,7 +109,7 @@ struct ConnectionRecoveryScenarioTests {
     func lastAcknowledgmentLossWithLongRetransmissionTimeout() throws {
         var link = try LinkSimulator(seed: 134)
         try link.open()
-        link.policies[1].rules = [.init(occurrences: Set(1...10), matches: { !$0.payload.isEmpty })]
+        link.policies[1].rules = [.init(occurrences: Set(1...11), matches: { !$0.payload.isEmpty })]
         #expect(try link.write([7][...], from: .server) == 1)
         try link.run(for: .seconds(300), until: { $0.connections[1]?.unacknowledgedSendByteCount == 0 })
         #expect(try link.read(from: .client) == [7])
@@ -212,17 +228,18 @@ struct ConnectionRecoveryScenarioTests {
             #expect(peer.receive(acknowledgment).scenarioSegments.allSatisfy { $0.payload.isEmpty })
         }
         let sent = peer.connection.advance(to: peer.now.advanced(by: .milliseconds(200))).scenarioSegments
-        #expect(sent.first(where: { !$0.payload.isEmpty })?.sequenceNumber == peer.localStart)
+        #expect(sent.contains(where: { !$0.payload.isEmpty && $0.sequenceNumber == peer.localStart }))
     }
 
     @Test("The first persist probe recovers from a lost window update ACK")
     func lostWindowUpdate() throws {
         var link = try blockedLink(seed: 140)
+        let stalled = try link.connection(.server).readableByteCount
         let start = link.elapsed
         let rto = try link.connection(.client).retransmissionTimeout
         link.policies[1].rules = [.init(matches: { $0.flags == .ack && $0.window > 0 && $0.payload.isEmpty })]
         #expect(try link.read(from: .server, upTo: 1240).count == 1240)
-        try link.run(for: .seconds(2), until: { $0.connections[1]?.readableByteCount == 262_144 })
+        try link.run(for: .seconds(2), until: { ($0.connections[1]?.readableByteCount ?? 0) >= stalled })
         let probe = try #require(link.transmissions.first { $0.side == .client && $0.time > start && $0.segment.payload.count == 1 })
         #expect(probe.time - start == rto)
         #expect(link.elapsed - start == rto + .milliseconds(3))
@@ -246,13 +263,14 @@ struct ConnectionRecoveryScenarioTests {
     private func blockedLink(seed: UInt64) throws -> LinkSimulator {
         var link = try LinkSimulator(seed: seed)
         try link.open()
-        let bytes = scenarioBytes(524_288)
+        let bytes = scenarioBytes(TCPConnection.defaultReceiveBufferCapacity * 2)
         var accepted = 0
+        let cap = TCPConnection.defaultReceiveBufferCapacity
         try link.run(for: .seconds(10), application: { link in
             if accepted < bytes.count, try link.connection(.client).writableByteCount > 0 {
                 accepted += try link.write(bytes[accepted...], from: .client)
             }
-        }, until: { $0.connections[1]?.readableByteCount == 262_144 && $0.connections[0]?.sendWindow == 0 })
+        }, until: { ((cap - 64)...cap).contains($0.connections[1]?.readableByteCount ?? -1) && $0.connections[0]?.sendWindow == 0 })
         return link
     }
 }

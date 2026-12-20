@@ -1,6 +1,6 @@
 struct ConnectionTimers: Sendable, Equatable {
     enum Kind: CaseIterable, Sendable {
-        case timeWait, finWait2Linger, retransmission, zeroWindowProbe, sillyWindowOverride, keepalive, acknowledgment
+        case timeWait, finWait2Linger, retransmission, lossProbe, zeroWindowProbe, sillyWindowOverride, keepalive, acknowledgment
     }
 
     private var deadlines: [Kind: ContinuousClock.Instant] = [:]
@@ -44,6 +44,7 @@ extension TCPConnection {
         case .timeWait: terminate(.finished, into: &outputs)
         case .finWait2Linger: terminate(.timedOut, into: &outputs)
         case .retransmission: retransmissionTimerExpired(at: now, into: &outputs)
+        case .lossProbe: sendLossProbe(at: now, into: &outputs)
         case .zeroWindowProbe: sendZeroWindowProbe(at: now, into: &outputs)
         case .sillyWindowOverride: transmit(at: now, overridingSillyWindowAvoidance: true, into: &outputs)
         case .keepalive: sendKeepalive(at: now, into: &outputs)
@@ -81,11 +82,50 @@ extension TCPConnection {
             congestionControl.retransmissionTimerExpired(sendUnacknowledged: sendUnacknowledged, sendNext: sendNext)
             if congestionControl.slowStartThreshold < threshold { statistics.slowStartThresholdReductions += 1 }
             sackScoreboard.clear()
+            isInSACKRecovery = false
+            tlpInFlight = false
+            tlpHighSequence = nil
+            timers[.lossProbe] = nil
             roundTripSample = nil
             transmitNext = sendUnacknowledged
             timers[.retransmission] = now + retransmissionTimeout
             transmit(at: now, into: &outputs)
         }
+    }
+
+    private mutating func sendLossProbe(at now: ContinuousClock.Instant, into outputs: inout [Output]) {
+        guard hasOutstandingData, !congestionControl.isInFastRecovery, !transmitNext.precedes(sendNext), retransmissionCount == 0, !tlpInFlight else { return }
+        let flight = max(0, Int(dataSendNext.distance(from: sendUnacknowledged)))
+        guard flight > 0 else { return }
+        tlpInFlight = true
+        tlpHighSequence = dataSendNext
+        let payloadLimit = segmentPayloadLimit
+        let windowRoom = max(0, Int(sendWindowEnd.distance(from: transmitNext)))
+        if unsentDataCount > 0, windowRoom > 0 {
+            let length = min(payloadLimit, unsentDataCount, windowRoom)
+            let start = transmitNext
+            let segmentEnd = start.advanced(by: UInt32(length))
+            let fin = finRequested && segmentEnd == finSequence && windowRoom > length
+            let end = segmentEnd.advanced(by: fin ? 1 : 0)
+            outputs.append(.segment(dataSegment(from: start, length: length, fin: fin)))
+            recordSentSegment(start: start, end: segmentEnd, at: now, isRetransmit: false)
+            statistics.sentBytes += length
+            if sendNext.precedes(end) { sendNext = end }
+            transmitNext = end
+            lastDataSentAt = now
+            if fin {
+                if state == .established { state = .finWait1 }
+                if state == .closeWait { state = .lastAck }
+            }
+            return
+        }
+        let length = min(payloadLimit, flight)
+        let start = dataSendNext.advanced(by: UInt32(truncatingIfNeeded: -length))
+        let fin = finSent && dataSendNext == finSequence
+        outputs.append(.segment(dataSegment(from: start, length: length, fin: fin)))
+        recordSentSegment(start: start, end: dataSendNext, at: now, isRetransmit: true)
+        statistics.retransmittedBytes += length
+        discardRoundTripSample(overlapping: start, dataSendNext.advanced(by: fin ? 1 : 0))
     }
 
     private mutating func recordRetransmissionTimeoutCause(isRepeated: Bool) {

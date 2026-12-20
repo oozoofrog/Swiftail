@@ -52,7 +52,7 @@ struct ConnectionLongTransferTests {
         var windowEnd = peer.peerNext.advanced(by: 65_535)
         func note(_ outputs: [TCPConnection.Output]) {
             for segment in outputs.segments {
-                windowEnd = segment.acknowledgmentNumber.advanced(by: UInt32(segment.window) << 3)
+                windowEnd = segment.acknowledgmentNumber.advanced(by: UInt32(segment.window) << TCPConnection.ownWindowShift)
             }
         }
         while readCount < Self.transferLength {

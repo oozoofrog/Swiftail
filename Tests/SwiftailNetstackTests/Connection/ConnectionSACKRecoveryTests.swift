@@ -115,8 +115,8 @@ struct ConnectionSACKRecoveryTests {
         #expect(peer.connection.statistics.duplicateAcknowledgments == 1)
         if scenario.entersRecovery {
             #expect(sent.first?.sequenceNumber == una)
-            #expect(control.slowStartThreshold == 8 * Self.mss / 2)
-            #expect(control.congestionWindow == 8 * Self.mss / 2 + 3 * Self.mss)
+            #expect(control.slowStartThreshold == Int(Double(8 * Self.mss) * 0.7))
+            #expect(control.congestionWindow == control.slowStartThreshold)
             #expect(peer.connection.statistics.fastRetransmits == 1)
         } else {
             #expect(sent.isEmpty)
@@ -199,13 +199,13 @@ struct ConnectionLimitedTransmitTests {
 
     private func smallWindowPeer(permitsSACK: Bool) throws -> ManualPeer {
         var peer = try negotiatedPeer(permitsSACK: permitsSACK)
-        _ = peer.connection.write(patternBytes(count: 2 * Self.mss)[...], at: peer.now)
+        _ = peer.connection.write(patternBytes(count: Self.mss)[...], at: peer.now)
         _ = peer.advance(by: peer.connection.retransmissionTimeout)
         _ = try peer.acknowledge(peer.connection.sendNext)
         _ = peer.connection.write(patternBytes(count: Self.mss)[...], at: peer.now)
         _ = try peer.acknowledge(peer.connection.sendNext)
         #expect(peer.connection.unacknowledgedSendByteCount == 0)
-        #expect(peer.connection.congestionWindow == 2 * Self.mss + Self.mss / 2)
+        #expect((2 * Self.mss ..< 3 * Self.mss).contains(peer.connection.congestionWindow))
         #expect(peer.connection.statistics.retransmissionTimeouts == 1)
         return peer
     }
@@ -235,7 +235,7 @@ struct ConnectionLimitedTransmitTests {
         let control = peer.connection.congestionControl
         #expect(control.isInFastRecovery)
         #expect(control.slowStartThreshold == 2 * Self.mss)
-        #expect(control.congestionWindow == 5 * Self.mss)
+        #expect(control.congestionWindow == (permitsSACK ? 2 * Self.mss : 5 * Self.mss))
         let statistics = peer.connection.statistics
         #expect(statistics.fastRetransmits == 1)
         #expect(statistics.retransmissionTimeouts == 1)
