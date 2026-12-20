@@ -197,7 +197,7 @@ struct ConnectionDataTests {
         _ = pair.write(patternBytes(count: 100), from: .client)
         try pair.run(for: .seconds(1_000))
         let dataSegments = pair.clientSent.filter { !$0.segment.payload.isEmpty }
-        #expect(dataSegments.count == 17) // 1 initial + 1 TLP probe + 15 RTO retransmissions
+        #expect(dataSegments.count == 17)
         #expect(pair.clientEvents.last == .closed(.timedOut))
         let lastRetransmission = try #require(dataSegments.last).at - start
         #expect(lastRetransmission == .milliseconds(804_600))

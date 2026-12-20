@@ -151,7 +151,6 @@ extension TCPConnection {
         updateTransmissionTimers(at: now, blockedBySillyWindow: blockedBySillyWindow)
     }
 
-    /// RFC 6675 §5 step (4.3): unconditionally retransmit the first unsacked segment from `SND.UNA` on SACK recovery entry.
     mutating func retransmitFirstLostSegmentForSACK(at now: ContinuousClock.Instant, into outputs: inout [Output]) {
         let sendLimit = max(0, Int(dataSendNext.distance(from: sendUnacknowledged)))
         let firstSACK = sackScoreboard.ranges.first?.lowerBound ?? sendLimit

@@ -40,7 +40,6 @@ struct SACKScoreboard: Sendable, Equatable {
         isLost(offset: 0, smss: smss)
     }
 
-    /// RFC 6675 §4 `IsLost(SeqNum)` on offsets relative to `SND.UNA`.
     func isLost(offset: Int, smss: Int) -> Bool {
         guard smss > 0, !ranges.isEmpty else { return false }
         var higherRanges = 0
@@ -61,13 +60,11 @@ struct SACKScoreboard: Sendable, Equatable {
         ranges.contains { $0.lowerBound <= offset && offset < $0.upperBound }
     }
 
-    /// Returns whether `[start, end)` is completely covered by a single SACK range.
     func covers(_ span: Range<Int>) -> Bool {
         guard !span.isEmpty else { return false }
         return ranges.contains { $0.lowerBound <= span.lowerBound && span.upperBound <= $0.upperBound }
     }
 
-    /// RFC 6675 §4 `SetPipe()` on half-open offsets `[0, sendLimit)`.
     func pipe(sendLimit: Int, retransmittedEnd: Int, smss: Int) -> Int {
         guard sendLimit > 0 else { return 0 }
         var total = 0
@@ -99,7 +96,6 @@ struct SACKScoreboard: Sendable, Equatable {
         return total
     }
 
-    /// RFC 6675 §5 `NextSeg()` rules (1) and (3) over unsacked holes `[retransmittedEnd, min(sendLimit, highestSACKedOffset))`.
     func nextRetransmitSegment(
         sendLimit: Int, retransmittedEnd: Int, smss: Int, payloadLimit: Int, allowNonLost: Bool
     ) -> Range<Int>? {
@@ -124,7 +120,6 @@ struct SACKScoreboard: Sendable, Equatable {
         return nil
     }
 
-    /// SR9: returns the first unsacked offset at or after `offset`, clamped to `limit`.
     func firstUnsackedOffset(atOrAfter offset: Int, limit: Int) -> Int {
         var cursor = max(0, offset)
         guard cursor < limit else { return limit }

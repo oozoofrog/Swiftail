@@ -67,13 +67,9 @@ struct SACKRecoveryOracleTests {
                 .init(leftEdge: base.advanced(by: 5_000), rightEdge: base.advanced(by: 6_000)),
             ],
             sendUnacknowledged: base, sendNext: end, dataEnd: end)
-        // Rule 1: offset 0 is lost (3 higher ranges).
         #expect(scoreboard.nextRetransmitSegment(sendLimit: sendLimit, retransmittedEnd: 0, smss: 1_000, payloadLimit: 1_200, allowNonLost: false) == 0..<1_000)
-        // Advance past offset 0: offset 2000 has only 2 higher ranges, 2000 bytes (not > 2*1000).
         #expect(scoreboard.nextRetransmitSegment(sendLimit: sendLimit, retransmittedEnd: 1_000, smss: 1_000, payloadLimit: 1_200, allowNonLost: false) == nil)
-        // Rule 3 allows non-lost unsacked hole below highestSACKedOffset (6000).
         #expect(scoreboard.nextRetransmitSegment(sendLimit: sendLimit, retransmittedEnd: 1_000, smss: 1_000, payloadLimit: 1_200, allowNonLost: true) == 2_000..<3_000)
-        // SR9 skipping advances over SACKed ranges.
         #expect(scoreboard.firstUnsackedOffset(atOrAfter: 1_200, limit: sendLimit) == 2_000)
         #expect(scoreboard.firstUnsackedOffset(atOrAfter: 5_000, limit: sendLimit) == 6_000)
     }
@@ -91,7 +87,6 @@ struct SACKRecoveryOracleTests {
         #expect(cubic.congestionWindow == NewRenoCongestionControl.initialWindow(maximumSegmentSize: mss) + 2 * mss)
         #expect(reno.congestionWindow == NewRenoCongestionControl.initialWindow(maximumSegmentSize: mss) + mss)
 
-        // Trigger loss at 100 segments flight, exit recovery, then run 10 RTTs of 60ms.
         let flight = UInt32(100 * mss)
         var ack = una.advanced(by: UInt32(3 * mss))
         let highNext = ack.advanced(by: flight)
@@ -148,7 +143,7 @@ struct SACKRecoveryOracleTests {
 
     @Test("Non-zero RTT: RFC 8985 TLP recovers a 3-segment tail drop in ~2*RTT with zero RTOs")
     func tlpAndRACKOnNonZeroRTT() throws {
-        let delay = Duration.milliseconds(10) // 20ms RTT
+        let delay = Duration.milliseconds(10)
         let rule = LinkSimulator.DropRule(occurrences: [1]) { !$0.payload.isEmpty }
         var link = try LinkSimulator(
             seed: 0x7190,
