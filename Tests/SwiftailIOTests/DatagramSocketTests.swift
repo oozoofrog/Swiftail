@@ -443,6 +443,33 @@ struct DatagramSocketTests {
         #expect(try #require(await Self.next(from: bound)).bytes == [2])
     }
 
+    @Test("Configures kernel send and receive buffers above the macOS 9 KiB default")
+    func configuresLargeSocketBuffers() throws {
+        let socket = try DatagramSocket()
+        #expect(socket.sendBufferSize >= 256 << 10)
+        #expect(socket.receiveBufferSize >= 256 << 10)
+    }
+
+    @Test("Delivers a 200-datagram 1,400-byte burst without dropping packets on send")
+    func deliversLargeMTUBurstWithoutSendDrops() async throws {
+        let receiver = try DatagramSocket()
+        let sender = try DatagramSocket()
+        let count = 200
+        let batch: [DatagramSocket.OutgoingDatagram] = (0..<count).map { index in
+            var payload = [UInt8](repeating: 0x5a, count: 1400)
+            payload[0] = UInt8(index >> 8)
+            payload[1] = UInt8(index & 0xff)
+            return (payload, Self.destination(receiver))
+        }
+        sender.enqueue(batch)
+        var receivedIndices: [Int] = []
+        while receivedIndices.count < count, let datagram = await Self.next(from: receiver, within: .seconds(5)) {
+            #expect(datagram.bytes.count == 1400)
+            receivedIndices.append(Int(datagram.bytes[0]) << 8 | Int(datagram.bytes[1]))
+        }
+        #expect(receivedIndices == Array(0..<count))
+    }
+
     @Test("Sending from a socket bound to lo0 to a non-loopback destination yields sendFailed(ENETUNREACH)")
     func loopbackBoundSocketCannotReachNonLoopback() throws {
         let socket = try DatagramSocket(interfaceIndex: if_nametoindex("lo0"))

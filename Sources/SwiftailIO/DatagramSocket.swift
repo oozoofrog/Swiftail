@@ -6,6 +6,9 @@ import Synchronization
 package final class DatagramSocket: Sendable {
     private static let maximumDatagramSize = 65_535
     private static let queuedDatagramLimit = 256
+    private static let preferredSocketBufferSizes: [Int32] = [4 << 20, 2 << 20, 1 << 20, 512 << 10, 256 << 10]
+    private static let transientSendRetryLimit = 4
+    private static let transientSendRetryDelayMicroseconds: useconds_t = 1_000
     static let queuedByteLimit = 1 << 20
 
     package typealias Datagram = (bytes: [UInt8], source: IPEndpoint)
@@ -20,6 +23,7 @@ package final class DatagramSocket: Sendable {
 
     private let state: Mutex<Open?>
     private let queue: DispatchQueue
+    private let sendQueue: DispatchQueue
 
     package let localPort: UInt16
 
@@ -35,6 +39,7 @@ package final class DatagramSocket: Sendable {
         }
 
         let queue = DispatchQueue(label: "Swiftail.DatagramSocket")
+        let sendQueue = DispatchQueue(label: "Swiftail.DatagramSocket.send")
         let received = BoundedAsyncQueue<Datagram>(
             countLimit: Self.queuedDatagramLimit, byteLimit: Self.queuedByteLimit, byteCount: { $0.bytes.count }
         )
@@ -52,6 +57,7 @@ package final class DatagramSocket: Sendable {
         }
         localPort = boundPort
         self.queue = queue
+        self.sendQueue = sendQueue
         state = Mutex(Open(descriptor: descriptor, source: source, received: received, outgoing: outgoing))
         source.activate()
     }
@@ -73,13 +79,21 @@ package final class DatagramSocket: Sendable {
         guard let outgoing = state.withLock({ $0?.outgoing }) else { return }
         let eligible = datagrams.filter { $0.bytes.count <= Self.maximumDatagramSize }
         guard outgoing.append(contentsOf: eligible) else { return }
-        queue.async {
+        sendQueue.async {
             self.sendQueued()
         }
     }
 
     package func takeQueuedDatagrams() -> [Datagram] {
         state.withLock { $0?.received }?.takeAll() ?? []
+    }
+
+    var sendBufferSize: Int32 {
+        socketBufferSize(option: SO_SNDBUF)
+    }
+
+    var receiveBufferSize: Int32 {
+        socketBufferSize(option: SO_RCVBUF)
     }
 
     package func close() {
@@ -93,18 +107,41 @@ package final class DatagramSocket: Sendable {
     }
 
     package func closeAfterSending() {
-        queue.async {
+        sendQueue.async {
             self.sendQueued()
             self.close()
         }
     }
 
     private func sendQueued() {
-        guard let opened = state.withLock({ $0 }) else { return }
-        for datagram in opened.outgoing.takeAll() {
-            guard state.withLock({ $0 != nil }) else { return }
-            guard datagram.destination.address.isIPv4 else { continue }
-            _ = Self.sendOne(datagram.bytes, to: datagram.destination, descriptor: opened.descriptor)
+        while let opened = state.withLock({ $0 }) {
+            let batch = opened.outgoing.takeAll()
+            guard !batch.isEmpty else { return }
+            for datagram in batch {
+                guard datagram.destination.address.isIPv4 else { continue }
+                var attempt = 0
+                while true {
+                    let result: Int32? = state.withLock { current in
+                        guard let current, current.descriptor == opened.descriptor else { return EBADF }
+                        return Self.sendOne(datagram.bytes, to: datagram.destination, descriptor: current.descriptor)
+                    }
+                    guard let result else { break }
+                    if result == EBADF { return }
+                    guard (result == ENOBUFS || result == EAGAIN), attempt < Self.transientSendRetryLimit else { break }
+                    attempt += 1
+                    usleep(Self.transientSendRetryDelayMicroseconds)
+                }
+            }
+        }
+    }
+
+    private func socketBufferSize(option: Int32) -> Int32 {
+        state.withLock { current in
+            guard let current else { return 0 }
+            var value: Int32 = 0
+            var length = socklen_t(MemoryLayout<Int32>.size)
+            guard getsockopt(current.descriptor, SOL_SOCKET, option, &value, &length) == 0 else { return 0 }
+            return value
         }
     }
 
@@ -114,6 +151,7 @@ package final class DatagramSocket: Sendable {
         if let setupError = configureNonBlockingAndNoSIGPIPE(descriptor) {
             return (nil, errnoName(setupError))
         }
+        configureSocketBuffers(descriptor)
         if var interfaceIndex {
             guard setsockopt(
                 descriptor, IPPROTO_IP, IP_BOUND_IF, &interfaceIndex, socklen_t(MemoryLayout<UInt32>.size)
@@ -146,6 +184,17 @@ package final class DatagramSocket: Sendable {
             return errno
         }
         return nil
+    }
+
+    private static func configureSocketBuffers(_ descriptor: Int32) {
+        for option in [SO_SNDBUF, SO_RCVBUF] {
+            for size in preferredSocketBufferSizes {
+                var requested = size
+                if setsockopt(descriptor, SOL_SOCKET, option, &requested, socklen_t(MemoryLayout<Int32>.size)) == 0 {
+                    break
+                }
+            }
+        }
     }
 
     private static func drain(_ descriptor: Int32, using buffer: ReadBuffer, into output: BoundedAsyncQueue<Datagram>) {
