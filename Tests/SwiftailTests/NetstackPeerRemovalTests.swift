@@ -41,6 +41,7 @@ struct NetstackPeerRemovalTests {
     func ownerKeyExpires() async throws {
         var low = WhoIsTestSupport.phone
         low.stableID = "nStableLow"
+        low.keyExpiry = Date().addingTimeInterval(3_600)
         var high = WhoIsTestSupport.phone
         high.id = 5
         high.stableID = "nStableHigh"
@@ -51,12 +52,10 @@ struct NetstackPeerRemovalTests {
         ]
         try await Support.withRunningNode(try WhoIsTestSupport.netmap(peers: [owner, heir])) { node in
             let address = try #require(IPAddress("100.64.0.2"))
-            var expiring = owner
-            expiring.keyExpiry = Date().addingTimeInterval(2)
-            await node.apply(try WhoIsTestSupport.netmap(peers: [expiring, heir]))
             let connector = try await Self.pendingConnect(node)
             #expect(await node.ownerViews(of: address).identity == "nStableLow")
 
+            try await node.moveEngineClockToKeyExpiry()
             try await Support.waitUntil("Key expiration was processed") {
                 let views = await node.ownerViews(of: address)
                 #expect(views.identity == views.stackOwner.flatMap { stableIDs[$0.description] })
@@ -100,5 +99,12 @@ struct NetstackPeerRemovalTests {
 extension TailnetNode {
     func ownerViews(of address: IPAddress) -> (identity: String?, stackOwner: NodePublicKey?) {
         (whoIs(address)?.stableID, netstack?.addressOwners[address])
+    }
+
+    func moveEngineClockToKeyExpiry() throws {
+        let netmap = try #require(lastNetmap)
+        let expiry = try #require(netmap.peers.compactMap(\.keyExpiry).min())
+        _ = engine?.apply(netmap, at: .now, wallClock: expiry.addingTimeInterval(-0.01))
+        rearmTimer()
     }
 }

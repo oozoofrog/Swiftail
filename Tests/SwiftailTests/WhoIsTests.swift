@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import SwiftailBase
 import SwiftailControl
@@ -250,16 +251,16 @@ struct WhoIsTests {
     func answerDoesNotDependOnQueryTime() async throws {
         var low = Support.phone
         low.stableID = "nStableLow"
-        low.keyExpiry = Date().addingTimeInterval(2)
+        low.keyExpiry = Date().addingTimeInterval(-1)
         var high = Support.phone
         high.id = 5
         high.stableID = "nStableHigh"
         high.key = 0x55
         let node = try Self.node()
-        await node.apply(try Support.netmap(peers: [low, high]))
+        let netmap = try Support.netmap(peers: [low, high])
+        try await node.applyBeforeKeyExpiry(netmap)
         let address = try Self.address("100.64.0.2")
-        #expect(await node.whoIs(address)?.stableID == "nStableLow")
-        try await Task.sleep(for: .seconds(3))
+        #expect(EnginePeer.addressOwners(in: netmap, at: Date())[address]?.stableID == "nStableHigh")
         #expect(await node.whoIs(address)?.stableID == "nStableLow")
     }
 
@@ -281,5 +282,17 @@ struct WhoIsTests {
             #expect(await NetstackTestSupport.error { try await connector.value } == .peerRemoved)
             #expect(await node.whoIs(phoneAddress)?.stableID == "nStableHeir")
         }
+    }
+}
+
+extension TailnetNode {
+    fileprivate func applyBeforeKeyExpiry(_ netmap: Netmap) throws {
+        let expiry = try #require(netmap.peers.compactMap(\.keyExpiry).min())
+        let now = ContinuousClock.now
+        let wallClock = expiry.addingTimeInterval(-1)
+        engine = TailnetEngine(nodeKey: Curve25519.KeyAgreement.PrivateKey(), discoKey: .zero, now: now, wallClock: wallClock)
+        _ = engine?.apply(netmap, at: now, wallClock: wallClock)
+        lastNetmap = netmap
+        updateAddressOwners(for: netmap)
     }
 }
