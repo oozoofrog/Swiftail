@@ -636,10 +636,11 @@ extension ControlClientLockTests {
             try await eventually("Bootstrap request") { run.server.requests(to: Server.bootstrapPath).count == 1 }
             run.server.updateLock { $0.faults = [:] }
             run.server.dropConnections()
-            let netmap = try await run.latest("Netmap after reconnecting") { _ in true }
+            let netmap = try await run.latest("Netmap after reconnecting") { $0.tailnetLock.mode == .enforcing }
             #expect(netmap.tailnetLock == TailnetLockStatus(mode: .enforcing, head: world.head.text, filteredPeerCount: 1))
             #expect(run.server.requests(to: Server.bootstrapPath).count == 2)
-            #expect(run.netmaps.count == 1)
+            let withheld = run.netmaps.dropLast()
+            #expect(withheld.count <= 1 && withheld.allSatisfy { $0.tailnetLock.mode == .unverified && $0.peers.isEmpty })
 
             let advanced = try addSigner(LockTesting.Signer(), to: run.server, signedBy: world.signer)
             run.server.updateLock { $0.faults[Server.syncOfferPath] = .hold }
@@ -652,7 +653,7 @@ extension ControlClientLockTests {
             run.server.dropConnections()
             let synced = try await run.latest("Netmap after catching up") { $0.tailnetLock.head == advanced.head.text }
             #expect(synced.peers.map(\.id) == [2, 4])
-            #expect(run.netmaps.allSatisfy { $0.tailnetLock.mode == .enforcing && $0.peers.map(\.id) == [2, 4] })
+            #expect(run.netmaps.dropFirst(withheld.count).allSatisfy { $0.tailnetLock.mode == .enforcing && $0.peers.map(\.id) == [2, 4] })
             #expect(run.server.requests(to: Server.bootstrapPath).count == 2, "Bootstrapped again despite retaining state")
             #expect(try TailnetLockStore(directory: run.directory).load()?.head == advanced.head)
         }

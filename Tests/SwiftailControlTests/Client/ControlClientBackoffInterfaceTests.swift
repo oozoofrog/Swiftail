@@ -18,17 +18,20 @@ struct ControlClientBackoffInterfaceTests {
             configuration: .init(serverURL: try #require(URL(string: "http://127.0.0.1:\(try await server.port())")), hostname: "rd-mac-1a2b3c4d"),
             identityStore: NodeIdentityStore(directory: directory)
         )
+        let failures = 100
+        await client.setConsecutiveFailures(failures)
         let running = Task { try await client.run() }
         defer { running.cancel() }
 
-        try await server.waitForAttempts(12, within: .seconds(30))
-        let before = server.attempts
+        try await eventually("The client waits after a failure") { await client.consecutiveFailures == failures + 1 }
+        #expect(server.attempts == 1)
         await client.setNetworkInterface(interface)
-        let start = ContinuousClock.now
-        try await server.waitForAttempts(before + 1, within: .seconds(10))
-        let elapsed = ContinuousClock.now - start
-        #expect(elapsed < .milliseconds(400), "Waited for the entire backoff: \(elapsed)")
+        try await server.waitForAttempts(2, within: RetryPolicy.maximumBackoff / 3)
     }
+}
+
+extension ControlClient {
+    fileprivate func setConsecutiveFailures(_ count: Int) { consecutiveFailures = count }
 }
 
 private func loopbackInterface() async -> NWInterface? {
