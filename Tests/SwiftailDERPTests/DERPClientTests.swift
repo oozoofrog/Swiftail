@@ -29,7 +29,7 @@ struct DERPClientTests {
         return seen
     }
 
-    @Test("Repeatedly sending to a server that does not read retains at most 32 packets, then disconnects and reconnects when the write deadline passes")
+    @Test("Repeatedly sending to a server that does not read retains at most 128 packets, then disconnects and reconnects when the write deadline passes")
     func blockedWritesAreBoundedAndReconnect() async throws {
         let server = try FakeDERPServer(.silent)
         defer { server.close() }
@@ -241,7 +241,7 @@ struct DERPClientTests {
         }
     }
 
-    @Test("While disconnected, a batch returns at once, skips oversized packets, and keeps the newest 32")
+    @Test("While disconnected, a batch returns at once, skips oversized packets, and keeps the newest 128")
     func batchWhileDisconnectedKeepsNewest() async throws {
         let client = try Self.client(port: 9, writeTimeout: .seconds(5))
         let peer = try DERPFixtures.nodeKey(7)
