@@ -131,17 +131,14 @@ struct TKAReviewTests {
         let depth = Self.isOptimized ? 1_999 : 49
         var authority = try Authority(bootstrappingWith: T.checkpoint(T.checkpointState([signer.trusted()]), by: [signer]))
         let chain = T.noOpChain(after: authority.head, count: depth, by: signer)
-        try authority.inform(chain)
         let last = try #require(chain.last)
-        let losing = try #require(
-            (2...64).lazy.map { count in
-                var variant = last
-                variant.signatures = Array(repeating: last.signatures[0], count: count)
-                return variant
-            }.first { last.hash.bytes.lexicographicallyPrecedes($0.hash.bytes) }
-        )
+        var variant = last
+        variant.signatures = [last.signatures[0], last.signatures[0]]
+        let isLastWinner = last.hash.bytes.lexicographicallyPrecedes(variant.hash.bytes)
+        let (winner, losing) = isLastWinner ? (last, variant) : (variant, last)
+        try authority.inform(chain.dropLast() + [winner])
         try authority.inform([losing])
-        #expect(authority.head == last.hash)
+        #expect(authority.head == winner.hash)
 
         let unknown = try #require(AUMHash(Array(repeating: 0x5a, count: 32)))
         let worstCount = 8 * 1_024 * 1_024 / 55
